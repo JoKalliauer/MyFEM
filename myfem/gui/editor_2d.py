@@ -12,9 +12,21 @@
 # 2026-11-24 23:15 CET: Copilot: Emits node context-menu requests on right-click
 # 2026-11-24 23:22 CET: Copilot: Allows node context menus in every tool mode
 # 2026-11-24 23:24 CET: Copilot: Adds mouse-wheel zoom to the 2D canvas
+# 2026-11-25 19:18 CET: Copilot: Displays distributed beam loads in the 2D canvas
+# 2026-11-27 19:49 CET: Copilot: Uses red nodes and outlined distributed load regions
+# 2026-11-27 19:55 CET: Copilot: Displays support reaction forces after calculation
+# 2026-11-27 20:06 CET: Copilot: Adds load editing and result diagrams
+# 2026-11-27 19:52 CET: Copilot: Uses blue distributed load regions
+# 2026-11-27 20:22 CET: Copilot: Handles zero result diagrams and toolbar placement
+# 2026-11-28 06:36 CET: Copilot: Adds automatic beam endpoints and doubled node snap radius
+# 2026-11-28 06:45 CET: Copilot: Creates a beam node when no existing node is within snap radius
+# 2026-11-28 22:03 CET: Copilot: Displays nodal and point loads
+# 2026-12-01 19:42 CET: Copilot: Prioritizes loads for canvas selection and editing
+# 2026-12-01 20:12 CET: Copilot: Exposes the selected canvas object for Delete key handling
 
 """Interactive 2D canvas for entering nodes and beams."""
 
+import itertools
 import math
 from typing import Literal
 
@@ -33,12 +45,21 @@ from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 _PIXELS_PER_METER = 30.0
 _GRID_STEP = 0.5
 _GRID_PIXELS = _PIXELS_PER_METER * _GRID_STEP
+_NODE_SNAP_RADIUS = 15.0
+_BEAM_NODE_SNAP_RADIUS = 2 * _NODE_SNAP_RADIUS
 _SCENE_RECT = QRectF(-900, -600, 1800, 1200)
 _REFERENCE_FIBER_COLOR = "#747c85"
 _REFERENCE_FIBER_OFFSET = 7.0
 _ZOOM_FACTOR = 1.15
 _MIN_ZOOM = 0.2
 _MAX_ZOOM = 8.0
+_LOAD_COLOR = "#1976d2"
+_LOAD_ARROW_LENGTH = 24.0
+_LOAD_ARROW_HEAD = 7.0
+_NODE_COLOR = "#c62828"
+_NODE_PEN_COLOR = "#8e1b1b"
+_REACTION_COLOR = "#2e7d32"
+_REACTION_ARROW_LENGTH = 42.0
 
 
 class ModelCanvas2D(QGraphicsView):
@@ -49,6 +70,7 @@ class ModelCanvas2D(QGraphicsView):
     object_selected = Signal(str, str)
     object_double_clicked = Signal(str, str)
     node_context_requested = Signal(str, QPoint)
+    load_context_requested = Signal(str, QPoint)
     message_requested = Signal(str)
 
     def __init__(self) -> None:
@@ -67,6 +89,10 @@ class ModelCanvas2D(QGraphicsView):
         self._node_positions: dict[str, QPointF] = {}
         self._beam_endpoints: list[tuple[str, str, str]] = []
         self._supports: list[tuple[str, bool, bool, bool]] = []
+        self._loads: list[dict[str, object]] = []
+        self._support_reactions: dict[str, tuple[float, float]] = {}
+        self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
+        self._result_diagram: Literal["N", "V", "M"] | None = None
         self._selected_object: tuple[str, str] | None = None
         self._pending_node_id: str | None = None
         self.setMinimumSize(360, 300)
@@ -115,6 +141,10 @@ class ModelCanvas2D(QGraphicsView):
         self._node_positions = {}
         self._beam_endpoints = []
         self._supports = []
+        self._loads = []
+        self._support_reactions = {}
+        self._beam_diagrams = {}
+        self._result_diagram = None
         self._scene.clear()
         if model is None:
             self._selected_object = None
@@ -182,15 +212,107 @@ class ModelCanvas2D(QGraphicsView):
             ):
                 raise TypeError("Each 2D support must define node, DX, DZ, and RY")
             self._supports.append((node_id, dx, dz, ry))
+
+        load_records = model.get("loads")
+        if not isinstance(load_records, list):
+            raise TypeError("Model loads must be a list")
+        beam_ids = {beam_id for beam_id, _, _ in self._beam_endpoints}
+        for record in load_records:
+            if not isinstance(record, dict):
+                raise TypeError("Each model load must be an object")
+            load_type = record.get("type")
+            direction = record.get("direction")
+            case = record.get("case")
+            if load_type == "node":
+                node_id = record.get("node")
+                if (
+                    not isinstance(node_id, str)
+                    or node_id not in self._node_positions
+                    or direction not in ("FX", "FZ", "MY")
+                    or not isinstance(case, str)
+                    or not self._is_number(record.get("value"))
+                ):
+                    raise TypeError(
+                        "Each nodal load must define a valid node and value"
+                    )
+            elif load_type == "beam_point":
+                beam_id = record.get("beam")
+                if (
+                    not isinstance(beam_id, str)
+                    or beam_id not in beam_ids
+                    or direction not in ("FX", "FZ", "MY")
+                    or not isinstance(case, str)
+                    or not self._is_number(record.get("value"))
+                    or not self._is_number(record.get("position"))
+                ):
+                    raise TypeError(
+                        "Each point load must define a valid beam and value"
+                    )
+            elif load_type == "beam_distributed":
+                beam_id = record.get("beam")
+                if (
+                    not isinstance(beam_id, str)
+                    or beam_id not in beam_ids
+                    or direction not in ("FX", "FZ")
+                    or not isinstance(case, str)
+                    or any(
+                        not self._is_number(record.get(key))
+                        for key in (
+                            "value_start",
+                            "value_end",
+                            "position_start",
+                            "position_end",
+                        )
+                    )
+                ):
+                    raise TypeError(
+                        "Each distributed load must define a valid beam, "
+                        "FX/FZ values, and positions"
+                    )
+            else:
+                raise TypeError(f"Unsupported 2D load type: {load_type!r}")
+            self._loads.append(record)
         if self._selected_object is not None:
             kind, identifier = self._selected_object
             available_ids = {
                 "node": set(self._node_positions),
                 "beam": {beam_id for beam_id, _, _ in self._beam_endpoints},
                 "support": {node_id for node_id, _, _, _ in self._supports},
+                "load": {str(index) for index in range(len(self._loads))},
             }
             if identifier not in available_ids.get(kind, set()):
                 self._selected_object = None
+        self._redraw_model()
+
+    def set_support_reactions(self, reactions: dict[str, tuple[float, float]]) -> None:
+        """Display calculated FX/FZ support reactions in kN."""
+        validated: dict[str, tuple[float, float]] = {}
+        for node_id, values in reactions.items():
+            if (
+                not isinstance(node_id, str)
+                or not isinstance(values, tuple)
+                or len(values) != 2
+                or any(
+                    isinstance(value, bool) or not isinstance(value, (int, float))
+                    for value in values
+                )
+            ):
+                raise TypeError("Support reactions must map node IDs to FX/FZ values")
+            validated[node_id] = (float(values[0]), float(values[1]))
+        self._support_reactions = validated
+        self._redraw_model()
+
+    def set_beam_diagrams(
+        self,
+        diagrams: dict[str, dict[str, list[tuple[float, float]]]],
+    ) -> None:
+        """Set sampled beam N/V/M diagrams in kN or kNm."""
+        self._beam_diagrams = diagrams
+        self._redraw_model()
+
+    def set_result_diagram(self, diagram: Literal["N", "V", "M"] | None) -> None:
+        """Select one of the N, V, or M diagrams."""
+        self._result_diagram = diagram
         self._redraw_model()
 
     def _draw_grid(self) -> None:
@@ -246,6 +368,49 @@ class ModelCanvas2D(QGraphicsView):
                     start.y() + unit_z * dash_end + offset_z,
                     fiber_pen,
                 )
+            if self._result_diagram is not None:
+                samples = self._beam_diagrams.get(beam_id, {}).get(self._result_diagram)
+                if samples:
+                    self._draw_result_diagram(start, end, samples)
+
+        for load in self._loads:
+            load_type = load["type"]
+            if load_type == "node":
+                self._draw_nodal_load(
+                    self._node_positions[str(load["node"])],
+                    str(load["direction"]),
+                    float(load["value"]),
+                )
+                continue
+            for beam_record_id, start_id, end_id in self._beam_endpoints:
+                if beam_record_id == load["beam"]:
+                    start = self._node_positions[start_id]
+                    end = self._node_positions[end_id]
+                    if load_type == "beam_point":
+                        fraction = float(load["position"]) / (
+                            math.hypot(end.x() - start.x(), end.y() - start.y())
+                            / _PIXELS_PER_METER
+                        )
+                        position = QPointF(
+                            start.x() + (end.x() - start.x()) * fraction,
+                            start.y() + (end.y() - start.y()) * fraction,
+                        )
+                        self._draw_point_load(
+                            position, str(load["direction"]), float(load["value"])
+                        )
+                    else:
+                        self._draw_distributed_load(
+                            str(load["beam"]),
+                            str(load["direction"]),
+                            float(load["value_start"]),
+                            float(load["value_end"]),
+                            float(load["position_start"]),
+                            float(load["position_end"]),
+                            str(load["case"]),
+                            start,
+                            end,
+                        )
+                    break
 
         for node_id, dx, dz, ry in self._supports:
             pen = (
@@ -255,10 +420,25 @@ class ModelCanvas2D(QGraphicsView):
             )
             self._draw_support(self._node_positions[node_id], dx, dz, ry, pen)
 
+        for node_id, (fx, fz) in self._support_reactions.items():
+            if node_id not in self._node_positions:
+                continue
+            support = next(
+                (support for support in self._supports if support[0] == node_id),
+                None,
+            )
+            if support is not None:
+                _, dx, dz, _ = support
+                self._draw_support_reactions(
+                    self._node_positions[node_id],
+                    fx if dx else 0.0,
+                    fz if dz else 0.0,
+                )
+
         support_states = {
             node_id: (dx, dz, ry) for node_id, dx, dz, ry in self._supports
         }
-        node_pen = QPen(QColor("#153f73"), 1.5)
+        node_pen = QPen(QColor(_NODE_PEN_COLOR), 1.5)
         for identifier, position in self._node_positions.items():
             is_pending = identifier == self._pending_node_id or (
                 self._selected_object == ("node", identifier)
@@ -266,7 +446,7 @@ class ModelCanvas2D(QGraphicsView):
             self._scene.addEllipse(
                 QRectF(position.x() - 5, position.y() - 5, 10, 10),
                 node_pen,
-                QColor("#f2a541" if is_pending else "#1976d2"),
+                QColor("#f2a541" if is_pending else _NODE_COLOR),
             )
             label = self._scene.addSimpleText(identifier)
             label.setBrush(QColor("#24364b"))
@@ -282,6 +462,352 @@ class ModelCanvas2D(QGraphicsView):
                     )
                 else:
                     label.setPos(position.x() + 8, position.y() - 22)
+
+    def _draw_result_diagram(
+        self,
+        start: QPointF,
+        end: QPointF,
+        samples: list[tuple[float, float]],
+    ) -> None:
+        dx = end.x() - start.x()
+        dz = end.y() - start.y()
+        length = math.hypot(dx, dz)
+        if length == 0 or not samples:
+            return
+        unit_x = dx / length
+        unit_z = dz / length
+        normal_x = -unit_z
+        normal_z = unit_x
+        values = [value for _position, value in samples]
+        maximum_value = max((abs(value) for value in values), default=0.0)
+        scale = 60.0 / maximum_value if maximum_value > 1e-12 else 0.0
+        pen = QPen(QColor("#7b1fa2"), 2)
+        pen.setCosmetic(True)
+        brush = QBrush(QColor("#7b1fa2"))
+        points: list[QPointF] = []
+        for position, value in samples:
+            fraction = max(0.0, min(1.0, position / 10.0))
+            point = QPointF(
+                start.x() + dx * fraction,
+                start.y() + dz * fraction,
+            )
+            points.append(
+                QPointF(
+                    point.x() + normal_x * value * scale,
+                    point.y() + normal_z * value * scale,
+                )
+            )
+        if len(points) > 1:
+            for tail, tip in itertools.pairwise(points):
+                self._scene.addLine(tail.x(), tail.y(), tip.x(), tip.y(), pen)
+        for point in points:
+            self._scene.addEllipse(
+                QRectF(point.x() - 2.5, point.y() - 2.5, 5, 5),
+                pen,
+                brush,
+            )
+
+    def _draw_distributed_load(
+        self,
+        _beam_id: str,
+        direction: str,
+        value_start: float,
+        value_end: float,
+        position_start: float,
+        position_end: float,
+        _case: str,
+        start: QPointF,
+        end: QPointF,
+    ) -> None:
+        dx = end.x() - start.x()
+        dz = end.y() - start.y()
+        length = math.hypot(dx, dz)
+        if length == 0:
+            return
+
+        length_m = length / _PIXELS_PER_METER
+        fraction_start = max(0.0, min(1.0, position_start / length_m))
+        fraction_end = max(0.0, min(1.0, position_end / length_m))
+        if fraction_end < fraction_start:
+            fraction_start, fraction_end = fraction_end, fraction_start
+
+        loaded_start = QPointF(
+            start.x() + dx * fraction_start,
+            start.y() + dz * fraction_start,
+        )
+        loaded_end = QPointF(
+            start.x() + dx * fraction_end,
+            start.y() + dz * fraction_end,
+        )
+        load_pen = QPen(QColor(_LOAD_COLOR), 2)
+        load_pen.setCosmetic(True)
+        load_brush = QBrush(QColor(_LOAD_COLOR))
+
+        span = math.hypot(
+            loaded_end.x() - loaded_start.x(),
+            loaded_end.y() - loaded_start.y(),
+        )
+        max_value = max(abs(value_start), abs(value_end))
+        arrow_count = max(2, min(8, round(span / 45.0)))
+        tail_points: list[QPointF] = []
+        for index in range(arrow_count):
+            fraction = index / (arrow_count - 1) if arrow_count > 1 else 0.5
+            point = QPointF(
+                loaded_start.x() + (loaded_end.x() - loaded_start.x()) * fraction,
+                loaded_start.y() + (loaded_end.y() - loaded_start.y()) * fraction,
+            )
+            value = value_start + (value_end - value_start) * fraction
+            sign = 1.0 if value >= 0 else -1.0
+            relative_length = abs(value) / max_value if max_value != 0 else 1.0
+            arrow_length = _LOAD_ARROW_LENGTH * max(0.35, relative_length)
+            if direction == "FZ":
+                tail = QPointF(point.x(), point.y() - sign * arrow_length)
+            else:
+                tail = QPointF(point.x() - sign * arrow_length, point.y())
+            tail_points.append(tail)
+
+        if tail_points:
+            if direction == "FZ":
+                sign_start = 1.0 if value_start >= 0 else -1.0
+                sign_end = 1.0 if value_end >= 0 else -1.0
+                start_relative = abs(value_start) / max_value if max_value != 0 else 1.0
+                end_relative = abs(value_end) / max_value if max_value != 0 else 1.0
+                tail_start = QPointF(
+                    loaded_start.x(),
+                    loaded_start.y()
+                    - sign_start * _LOAD_ARROW_LENGTH * max(0.35, start_relative),
+                )
+                tail_end = QPointF(
+                    loaded_end.x(),
+                    loaded_end.y()
+                    - sign_end * _LOAD_ARROW_LENGTH * max(0.35, end_relative),
+                )
+            else:
+                sign_start = 1.0 if value_start >= 0 else -1.0
+                sign_end = 1.0 if value_end >= 0 else -1.0
+                start_relative = abs(value_start) / max_value if max_value != 0 else 1.0
+                end_relative = abs(value_end) / max_value if max_value != 0 else 1.0
+                tail_start = QPointF(
+                    loaded_start.x()
+                    - sign_start * _LOAD_ARROW_LENGTH * max(0.35, start_relative),
+                    loaded_start.y(),
+                )
+                tail_end = QPointF(
+                    loaded_end.x()
+                    - sign_end * _LOAD_ARROW_LENGTH * max(0.35, end_relative),
+                    loaded_end.y(),
+                )
+            self._scene.addPolygon(
+                QPolygonF(
+                    (
+                        loaded_start,
+                        loaded_end,
+                        tail_end,
+                        tail_start,
+                    )
+                ),
+                load_pen,
+                QBrush(Qt.BrushStyle.NoBrush),
+            )
+
+        for index, tail in enumerate(tail_points):
+            fraction = index / (arrow_count - 1) if arrow_count > 1 else 0.5
+            point = QPointF(
+                loaded_start.x() + (loaded_end.x() - loaded_start.x()) * fraction,
+                loaded_start.y() + (loaded_end.y() - loaded_start.y()) * fraction,
+            )
+            self._scene.addLine(tail.x(), tail.y(), point.x(), point.y(), load_pen)
+
+            unit_x = (point.x() - tail.x()) / math.hypot(
+                point.x() - tail.x(), point.y() - tail.y()
+            )
+            unit_z = (point.y() - tail.y()) / math.hypot(
+                point.x() - tail.x(), point.y() - tail.y()
+            )
+            perpendicular_x = -unit_z
+            perpendicular_z = unit_x
+            base_x = point.x() - unit_x * _LOAD_ARROW_HEAD
+            base_z = point.y() - unit_z * _LOAD_ARROW_HEAD
+            self._scene.addPolygon(
+                QPolygonF(
+                    (
+                        QPointF(point.x(), point.y()),
+                        QPointF(
+                            base_x + perpendicular_x * _LOAD_ARROW_HEAD * 0.6,
+                            base_z + perpendicular_z * _LOAD_ARROW_HEAD * 0.6,
+                        ),
+                        QPointF(
+                            base_x - perpendicular_x * _LOAD_ARROW_HEAD * 0.6,
+                            base_z - perpendicular_z * _LOAD_ARROW_HEAD * 0.6,
+                        ),
+                    )
+                ),
+                load_pen,
+                load_brush,
+            )
+
+        midpoint = QPointF(
+            (loaded_start.x() + loaded_end.x()) * 0.5,
+            (loaded_start.y() + loaded_end.y()) * 0.5,
+        )
+        start_value = abs(value_start)
+        end_value = abs(value_end)
+        if max(start_value, end_value) >= 1000:
+            start_text = f"{start_value / 1000:.3g}"
+            end_text = f"{end_value / 1000:.3g}"
+            unit = "kN/m"
+        else:
+            start_text = f"{start_value:.3g}"
+            end_text = f"{end_value:.3g}"
+            unit = "N/m"
+        label_text = (
+            f"{direction} {start_text}–{end_text} {unit}"
+            if value_start != value_end
+            else f"{direction} {start_text} {unit}"
+        )
+        label = self._scene.addSimpleText(label_text)
+        label.setBrush(QColor(_LOAD_COLOR))
+        label.setPos(midpoint.x() + 6, midpoint.y() - 28)
+
+    @staticmethod
+    def _is_number(value: object) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    def _draw_nodal_load(self, position: QPointF, direction: str, value: float) -> None:
+        self._draw_point_load(position, direction, value)
+
+    def _draw_point_load(self, position: QPointF, direction: str, value: float) -> None:
+        pen = QPen(QColor(_LOAD_COLOR), 2)
+        pen.setCosmetic(True)
+        if direction == "MY":
+            self._scene.addEllipse(
+                QRectF(position.x() - 9, position.y() - 9, 18, 18),
+                pen,
+                QBrush(Qt.BrushStyle.NoBrush),
+            )
+            label_position = QPointF(position.x() + 11, position.y() - 20)
+        else:
+            dx = (1.0 if direction == "FX" else 0.0) * (1 if value >= 0 else -1)
+            dy = (1.0 if direction == "FZ" else 0.0) * (1 if value >= 0 else -1)
+            tail = QPointF(
+                position.x() - dx * _LOAD_ARROW_LENGTH,
+                position.y() - dy * _LOAD_ARROW_LENGTH,
+            )
+            self._scene.addLine(tail.x(), tail.y(), position.x(), position.y(), pen)
+            perpendicular = QPointF(-dy, dx)
+            base = QPointF(
+                position.x() - dx * _LOAD_ARROW_HEAD,
+                position.y() - dy * _LOAD_ARROW_HEAD,
+            )
+            self._scene.addPolygon(
+                QPolygonF(
+                    (
+                        position,
+                        QPointF(
+                            base.x() + perpendicular.x() * _LOAD_ARROW_HEAD * 0.6,
+                            base.y() + perpendicular.y() * _LOAD_ARROW_HEAD * 0.6,
+                        ),
+                        QPointF(
+                            base.x() - perpendicular.x() * _LOAD_ARROW_HEAD * 0.6,
+                            base.y() - perpendicular.y() * _LOAD_ARROW_HEAD * 0.6,
+                        ),
+                    )
+                ),
+                pen,
+                QBrush(QColor(_LOAD_COLOR)),
+            )
+            label_position = QPointF(position.x() + 6, position.y() - 24)
+
+        if direction == "MY":
+            unit = "kN·m" if abs(value) >= 1000 else "N·m"
+            shown_value = value / 1000 if abs(value) >= 1000 else value
+            sign = "+" if value >= 0 else ""
+        else:
+            unit = "kN" if abs(value) >= 1000 else "N"
+            shown_value = abs(value) / 1000 if abs(value) >= 1000 else abs(value)
+            sign = ""
+        label = self._scene.addSimpleText(f"{direction} {sign}{shown_value:.3g} {unit}")
+        label.setBrush(QColor(_LOAD_COLOR))
+        label.setPos(label_position)
+
+    def _draw_support_reactions(self, position: QPointF, fx: float, fz: float) -> None:
+        reaction_pen = QPen(QColor(_REACTION_COLOR), 2.5)
+        reaction_pen.setCosmetic(True)
+        reaction_brush = QBrush(QColor(_REACTION_COLOR))
+        max_value = max(abs(fx), abs(fz))
+        if max_value == 0:
+            return
+
+        if abs(fx) > 1e-12:
+            length = _REACTION_ARROW_LENGTH * max(0.35, abs(fx) / max_value)
+            tip = position
+            tail = QPointF(
+                position.x() - (1.0 if fx >= 0 else -1.0) * length,
+                position.y(),
+            )
+            self._draw_reaction_arrow(
+                tail,
+                tip,
+                reaction_pen,
+                reaction_brush,
+            )
+            label = self._scene.addSimpleText(f"Rx = {fx:.2f} kN")
+            label.setBrush(QColor(_REACTION_COLOR))
+            label.setPos(tail.x() - 34, tail.y() - 34)
+
+        if abs(fz) > 1e-12:
+            length = _REACTION_ARROW_LENGTH * max(0.35, abs(fz) / max_value)
+            tip = position
+            tail = QPointF(
+                position.x(),
+                position.y() - (1.0 if fz >= 0 else -1.0) * length,
+            )
+            self._draw_reaction_arrow(
+                tail,
+                tip,
+                reaction_pen,
+                reaction_brush,
+            )
+            label = self._scene.addSimpleText(f"Rz = {fz:.2f} kN")
+            label.setBrush(QColor(_REACTION_COLOR))
+            label.setPos(tail.x() + 8, tail.y() - 18)
+
+    def _draw_reaction_arrow(
+        self,
+        tail: QPointF,
+        tip: QPointF,
+        pen: QPen,
+        brush: QBrush,
+    ) -> None:
+        self._scene.addLine(tail.x(), tail.y(), tip.x(), tip.y(), pen)
+        dx = tip.x() - tail.x()
+        dz = tip.y() - tail.y()
+        length = math.hypot(dx, dz)
+        if length == 0:
+            return
+        unit_x = dx / length
+        unit_z = dz / length
+        perpendicular_x = -unit_z
+        perpendicular_z = unit_x
+        base_x = tip.x() - unit_x * _LOAD_ARROW_HEAD
+        base_z = tip.y() - unit_z * _LOAD_ARROW_HEAD
+        self._scene.addPolygon(
+            QPolygonF(
+                (
+                    QPointF(tip.x(), tip.y()),
+                    QPointF(
+                        base_x + perpendicular_x * _LOAD_ARROW_HEAD * 0.6,
+                        base_z + perpendicular_z * _LOAD_ARROW_HEAD * 0.6,
+                    ),
+                    QPointF(
+                        base_x - perpendicular_x * _LOAD_ARROW_HEAD * 0.6,
+                        base_z - perpendicular_z * _LOAD_ARROW_HEAD * 0.6,
+                    ),
+                )
+            ),
+            pen,
+            brush,
+        )
 
     def _draw_support(
         self, position: QPointF, dx: bool, dz: bool, ry: bool, pen: QPen
@@ -348,9 +874,13 @@ class ModelCanvas2D(QGraphicsView):
             label.setBrush(pen.color())
             label.setPos(x + 22, z - 18)
 
-    def _nearest_node(self, position: QPointF) -> str | None:
+    def _nearest_node(
+        self,
+        position: QPointF,
+        maximum_distance: float = _NODE_SNAP_RADIUS,
+    ) -> str | None:
         nearest_id: str | None = None
-        nearest_distance = 15.0
+        nearest_distance = maximum_distance
         for identifier, node_position in self._node_positions.items():
             distance = (position - node_position).manhattanLength()
             if distance < nearest_distance:
@@ -400,16 +930,219 @@ class ModelCanvas2D(QGraphicsView):
                 nearest_distance = distance
         return nearest_id
 
+    def _nearest_load(self, position: QPointF) -> str | None:
+        nearest_index: str | None = None
+        nearest_distance = 30.0
+        for index, load in enumerate(self._loads):
+            distance = self._load_hit_distance(position, load)
+            if distance is None:
+                continue
+            if distance < nearest_distance:
+                nearest_index = str(index)
+                nearest_distance = distance
+        return nearest_index
+
+    @staticmethod
+    def _distance_to_segment(
+        position: QPointF,
+        start: QPointF,
+        end: QPointF,
+    ) -> float:
+        segment = end - start
+        length_squared = segment.x() ** 2 + segment.y() ** 2
+        if length_squared == 0:
+            return math.hypot(position.x() - start.x(), position.y() - start.y())
+        projection = (
+            (position - start).x() * segment.x() + (position - start).y() * segment.y()
+        ) / length_squared
+        projection = min(1.0, max(0.0, projection))
+        closest = start + segment * projection
+        return math.hypot(position.x() - closest.x(), position.y() - closest.y())
+
+    def _load_hit_distance(
+        self,
+        position: QPointF,
+        load: dict[str, object],
+    ) -> float | None:
+        load_type = load["type"]
+        if load_type == "node":
+            anchor = self._node_positions[str(load["node"])]
+            direction = str(load["direction"])
+            value = float(load["value"])
+            return self._point_load_hit_distance(position, anchor, direction, value)
+
+        beam_record = next(
+            (beam for beam in self._beam_endpoints if beam[0] == load["beam"]),
+            None,
+        )
+        if beam_record is None:
+            return None
+        _, start_id, end_id = beam_record
+        start = self._node_positions[start_id]
+        end = self._node_positions[end_id]
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+        length = math.hypot(dx, dy)
+        if length == 0:
+            return None
+
+        if load_type == "beam_point":
+            fraction = float(load["position"]) * _PIXELS_PER_METER / length
+            anchor = QPointF(
+                start.x() + dx * fraction,
+                start.y() + dy * fraction,
+            )
+            return self._point_load_hit_distance(
+                position,
+                anchor,
+                str(load["direction"]),
+                float(load["value"]),
+            )
+
+        if load_type != "beam_distributed":
+            return None
+        length_m = length / _PIXELS_PER_METER
+        fraction_start = max(
+            0.0,
+            min(1.0, float(load["position_start"]) / length_m),
+        )
+        fraction_end = max(
+            0.0,
+            min(1.0, float(load["position_end"]) / length_m),
+        )
+        loaded_start = QPointF(
+            start.x() + dx * fraction_start,
+            start.y() + dy * fraction_start,
+        )
+        loaded_end = QPointF(
+            start.x() + dx * fraction_end,
+            start.y() + dy * fraction_end,
+        )
+        value_start = float(load["value_start"])
+        value_end = float(load["value_end"])
+        max_value = max(abs(value_start), abs(value_end))
+        span = math.hypot(
+            loaded_end.x() - loaded_start.x(),
+            loaded_end.y() - loaded_start.y(),
+        )
+        arrow_count = max(2, min(8, round(span / 45.0)))
+        direction = str(load["direction"])
+        nearest: float | None = None
+        for index in range(arrow_count):
+            fraction = index / (arrow_count - 1) if arrow_count > 1 else 0.5
+            point = QPointF(
+                loaded_start.x() + (loaded_end.x() - loaded_start.x()) * fraction,
+                loaded_start.y() + (loaded_end.y() - loaded_start.y()) * fraction,
+            )
+            value = value_start + (value_end - value_start) * fraction
+            sign = 1.0 if value >= 0 else -1.0
+            relative_length = abs(value) / max_value if max_value != 0 else 1.0
+            arrow_length = _LOAD_ARROW_LENGTH * max(0.35, relative_length)
+            if direction == "FZ":
+                tail = QPointF(point.x(), point.y() - sign * arrow_length)
+            else:
+                tail = QPointF(point.x() - sign * arrow_length, point.y())
+            if (
+                math.hypot(
+                    position.x() - point.x(),
+                    position.y() - point.y(),
+                )
+                <= 8.0
+            ):
+                continue
+            distance = self._distance_to_segment(position, tail, point)
+            nearest = distance if nearest is None else min(nearest, distance)
+        return nearest
+
+    def _point_load_hit_distance(
+        self,
+        position: QPointF,
+        anchor: QPointF,
+        direction: str,
+        value: float,
+    ) -> float:
+        anchor_distance = math.hypot(
+            position.x() - anchor.x(),
+            position.y() - anchor.y(),
+        )
+        if anchor_distance <= 8.0:
+            return 1000.0
+        if direction == "MY":
+            return abs(anchor_distance - 9.0)
+        dx = (1.0 if direction == "FX" else 0.0) * (1 if value >= 0 else -1)
+        dy = (1.0 if direction == "FZ" else 0.0) * (1 if value >= 0 else -1)
+        tail = QPointF(
+            anchor.x() - dx * _LOAD_ARROW_LENGTH,
+            anchor.y() - dy * _LOAD_ARROW_LENGTH,
+        )
+        return self._distance_to_segment(position, tail, anchor)
+
     def _object_at(self, position: QPointF) -> tuple[str, str] | None:
         support_id = self._nearest_support(position)
         if support_id is not None:
             return "support", support_id
+
+        candidates: list[tuple[float, str, str]] = []
+
         node_id = self._nearest_node(position)
         if node_id is not None:
-            return "node", node_id
+            node_position = self._node_positions[node_id]
+            candidates.append(
+                (
+                    math.hypot(
+                        position.x() - node_position.x(),
+                        position.y() - node_position.y(),
+                    ),
+                    "node",
+                    node_id,
+                )
+            )
+
         beam_id = self._nearest_beam(position)
         if beam_id is not None:
-            return "beam", beam_id
+            start_id, end_id = next(
+                (start_id, end_id)
+                for identifier, start_id, end_id in self._beam_endpoints
+                if identifier == beam_id
+            )
+            start = self._node_positions[start_id]
+            end = self._node_positions[end_id]
+            direction = end - start
+            length_squared = direction.x() ** 2 + direction.y() ** 2
+            projection = (
+                (position - start).x() * direction.x()
+                + (position - start).y() * direction.y()
+            ) / length_squared
+            projection = min(1.0, max(0.0, projection))
+            closest = start + direction * projection
+            candidates.append(
+                (
+                    math.hypot(
+                        position.x() - closest.x(),
+                        position.y() - closest.y(),
+                    ),
+                    "beam",
+                    beam_id,
+                )
+            )
+
+        load_id = self._nearest_load(position)
+        if load_id is not None:
+            load_index = int(load_id)
+            load = self._loads[load_index]
+            distance = self._load_hit_distance(position, load)
+            if distance is not None:
+                candidates.append((distance, "load", load_id))
+
+        if candidates:
+            priority = {"load": 0, "node": 1, "beam": 2}
+            return min(
+                candidates,
+                key=lambda candidate: (
+                    candidate[0],
+                    priority[candidate[1]],
+                ),
+            )[1:]
         return None
 
     def _select_object(self, selected: tuple[str, str] | None) -> None:
@@ -417,16 +1150,28 @@ class ModelCanvas2D(QGraphicsView):
         self._redraw_model()
         self.object_selected.emit(*(selected or ("", "")))
 
+    def selected_object(self) -> tuple[str, str] | None:
+        """Return the currently selected canvas object."""
+        return self._selected_object
+
+    def clear_selection(self) -> None:
+        """Clear the selected object and redraw the canvas."""
+        self._select_object(None)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.RightButton:
             position = self.mapToScene(event.position().toPoint())
-            node_id = self._nearest_node(position)
-            if node_id is not None:
-                self._select_object(("node", node_id))
+            selected = self._object_at(position)
+            if selected is not None:
+                kind, identifier = selected
+                self._select_object(selected)
                 global_position = self.viewport().mapToGlobal(
                     event.position().toPoint()
                 )
-                self.node_context_requested.emit(node_id, global_position)
+                if kind == "node":
+                    self.node_context_requested.emit(identifier, global_position)
+                elif kind == "load":
+                    self.load_context_requested.emit(identifier, global_position)
                 event.accept()
                 return
         if event.button() != Qt.MouseButton.LeftButton:
@@ -443,11 +1188,16 @@ class ModelCanvas2D(QGraphicsView):
             else:
                 self.node_position_clicked.emit(x, z)
         elif self._mode == "beam":
-            node_id = self._nearest_node(position)
-            if node_id is None:
-                self.message_requested.emit("Click an existing node to enter a beam.")
-            else:
+            node_id = self._nearest_node(
+                position,
+                maximum_distance=_BEAM_NODE_SNAP_RADIUS,
+            )
+            if node_id is not None:
                 self.node_selected.emit(node_id)
+            else:
+                x = round(position.x() / _GRID_PIXELS) * _GRID_STEP
+                z = round(position.y() / _GRID_PIXELS) * _GRID_STEP
+                self.node_position_clicked.emit(x, z)
         elif self._mode == "select":
             self._select_object(self._object_at(position))
         event.accept()

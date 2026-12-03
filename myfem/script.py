@@ -5,14 +5,19 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-22 18:40 CET: Copilot: Added replayable model command scripts
-# 2026-11-23 21:17 CET: Copilot: Added default properties and provenance
 # 2026-11-23 21:33 CET: Copilot: Set model format version to 0.1
 # 2026-11-23 21:53 CET: Copilot: Added precision defaults while retaining format 0.1
 # 2026-11-24 22:02 CET: Copilot: Renamed model members to beams in format 0.2
 # 2026-11-24 23:05 CET: Copilot: Added node-on-beam splitting with load preservation
 # 2026-11-24 23:15 CET: Copilot: Added model declaration and concise GUI defaults
 # 2026-11-24 23:39 CET: Copilot: Writes timestamped 0.2 format versions
+# 2026-11-27 20:01 CET: Copilot: Makes default beams axially and shear rigid
+# 2026-11-28 22:05 CET: Copilot: Adds nodal and point load commands
+# 2026-12-02 15:07 CET: Copilot: Allows default options on distributed loads
+# 2026-12-02 16:37 CET: Copilot: Preloads materials and sections for forward beam references
+# 2026-12-02 23:40 CET: Copilot: Deduplicates identical support definitions
+# 2026-12-02 23:55 CET: Copilot: Deduplicates identical nodes and beams
+# 2026-12-02 23:59 CET: Copilot: Defaults distributed load direction and point-load case
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -31,7 +36,9 @@ _DEFAULT_MATERIAL = {
     "rho": 78_500,
 }
 _DEFAULT_SECTION = {
-    "A": 0.01491,
+    # Numerically infinite stiffness approximation for axial and shear actions.
+    # The moments of inertia remain finite, so EI stays constant.
+    "A": 1.0e12,
     "I_yy": 0.0002517,
     "I_zz": 0.00008563,
     "I_T": 0.00000185,
@@ -302,6 +309,42 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
         if (
             len(tokens) >= 4
             and tokens[0] == "load"
+            and tokens[1] == "point"
+            and tokens[2] in splits
+        ):
+            beam_id = tokens[2]
+            left_id, right_id, split_position, beam_length = splits[beam_id]
+            options = _required(
+                _parse_options(tokens[3:]),
+                ("direction", "value", "position", "case"),
+            )
+            position = _number(options["position"], "position")
+            if position < -_BEAM_SPLIT_TOLERANCE or position > (
+                beam_length + _BEAM_SPLIT_TOLERANCE
+            ):
+                raise ValueError(
+                    f"Point load on beam {beam_id!r} lies outside its length"
+                )
+            position = min(beam_length, max(0.0, position))
+            load_tokens = tokens.copy()
+            if position <= split_position:
+                load_tokens[2] = left_id
+                position_on_segment = position
+            else:
+                load_tokens[2] = right_id
+                position_on_segment = position - split_position
+            for index in range(3, len(load_tokens)):
+                key, separator, _ = load_tokens[index].partition("=")
+                if separator and key == "position":
+                    load_tokens[index] = (
+                        f"position={format(position_on_segment, '.15g')}"
+                    )
+            transformed_lines.append(_script_line(load_tokens, indentation, comment))
+            continue
+
+        if (
+            len(tokens) >= 4
+            and tokens[0] == "load"
             and tokens[1] == "distributed"
             and tokens[2] in splits
         ):
@@ -488,8 +531,13 @@ def delete_node_from_script(text: str, node_id: str) -> str:
         if (
             len(tokens) >= 3
             and tokens[0] == "load"
-            and tokens[1] == "distributed"
-            and tokens[2] in deleted_beam_ids
+            and (
+                (
+                    tokens[1] in ("distributed", "point")
+                    and tokens[2] in deleted_beam_ids
+                )
+                or (tokens[1] == "node" and tokens[2] == node_id)
+            )
         ):
             continue
         remaining_lines.append(line)
@@ -590,6 +638,15 @@ class CommandScript:
         node["x"] = _number(options["x"], "x")
         node["y"] = _number(options.get("y", 0.0), "y")
         node["z"] = _number(options["z"], "z")
+        existing = next(
+            (item for item in self._nodes if item.get("id") == args[0]), None
+        )
+        if existing is not None:
+            if existing == node:
+                return
+            raise ValueError(
+                f"Node {args[0]!r} is already defined with different coordinates"
+            )
         _record(self._nodes, node)
 
     def _beam(self, args: list[str]) -> None:
@@ -625,6 +682,15 @@ class CommandScript:
             beam["material_was_default"] = True
         if section_is_default:
             beam["section_was_default"] = True
+        existing = next(
+            (item for item in self._beams if item.get("id") == args[0]), None
+        )
+        if existing is not None:
+            if existing == beam:
+                return
+            raise ValueError(
+                f"Beam {args[0]!r} is already defined with different endpoints or properties"
+            )
         _record(self._beams, beam)
 
     def _support(self, args: list[str]) -> None:
@@ -640,32 +706,97 @@ class CommandScript:
         if any(not isinstance(value, bool) for value in dofs.values()):
             raise ValueError("Support options must be true or false")
         support = {"node": args[0], **dofs}
+        existing = next(
+            (item for item in self._supports if item.get("node") == args[0]),
+            None,
+        )
+        if existing is not None:
+            if existing == support:
+                return
+            raise ValueError(
+                f"Support at node {args[0]!r} is already defined with different restraints"
+            )
         _record(self._supports, support, "node")
 
     def _load(self, args: list[str]) -> None:
-        if len(args) < 2 or args[0] != "distributed":
-            raise ValueError("load syntax: load distributed BEAM key=value...")
+        if len(args) < 2:
+            raise ValueError(
+                "load syntax: load node NODE, load point BEAM, or load distributed BEAM"
+            )
+        load_type = args[0]
+        if load_type == "node":
+            options = _required(
+                _parse_options(args[2:]), ("direction", "value", "case")
+            )
+            self._find(self._nodes, args[1], "node")
+            direction = _identifier(options["direction"], "direction")
+            if direction not in ("FX", "FZ", "MY"):
+                raise ValueError("Nodal load direction must be FX, FZ, or MY")
+            load = {
+                "type": "node",
+                "node": args[1],
+                "direction": direction,
+                "value": _number(options["value"], "value"),
+                "case": _identifier(options["case"], "case"),
+            }
+            self._loads.append(load)
+            return
+
+        if load_type == "point":
+            options = _required(
+                _parse_options(args[2:]),
+                ("direction", "value", "position"),
+                ("case",),
+            )
+            beam = self._find(self._beams, args[1], "beam")
+            direction = _identifier(options["direction"], "direction")
+            if direction not in ("FX", "FZ", "MY"):
+                raise ValueError("Point load direction must be FX, FZ, or MY")
+            position = _number(options["position"], "position")
+            if position < 0 or position > float(beam["length"]):
+                raise ValueError(
+                    f"Point load position on beam {args[1]!r} must be between "
+                    f"0 and {beam['length']} m"
+                )
+            self._loads.append(
+                {
+                    "type": "beam_point",
+                    "beam": args[1],
+                    "direction": direction,
+                    "value": _number(options["value"], "value"),
+                    "position": position,
+                    "case": _identifier(options.get("case", "default"), "case"),
+                }
+            )
+            return
+
+        if load_type != "distributed":
+            raise ValueError(
+                "load syntax: load node NODE, load point BEAM, or load distributed BEAM"
+            )
         options = _required(
             _parse_options(args[2:]),
-            (
-                "direction",
-                "value_start",
-                "value_end",
-                "position_start",
-                "position_end",
-                "case",
-            ),
+            ("value_start", "value_end"),
+            ("direction", "position_start", "position_end", "case"),
         )
-        self._find(self._beams, args[1], "beam")
-        direction = _identifier(options["direction"], "direction")
-        case = _identifier(options["case"], "case")
+        beam = self._find(self._beams, args[1], "beam")
+        direction = _identifier(options.get("direction", "FZ"), "direction")
+        if direction not in ("FX", "FZ"):
+            raise ValueError("Distributed load direction must be FX or FZ")
+        case = _identifier(options.get("case", "default"), "case")
         load: dict[str, object] = {
             "type": "beam_distributed",
             "beam": args[1],
             "direction": direction,
         }
-        for key in ("value_start", "value_end", "position_start", "position_end"):
+        for key in ("value_start", "value_end"):
             load[key] = _number(options[key], key)
+        load["position_start"] = _number(
+            options.get("position_start", 0.0), "position_start"
+        )
+        load["position_end"] = _number(
+            options.get("position_end", float(beam["length"])), "position_end"
+        )
         load["case"] = case
         self._loads.append(load)
 
@@ -726,10 +857,7 @@ class CommandScript:
             return "default"
         if len(records) == 1:
             return _identifier(records[0]["id"], kind)
-        raise ValueError(
-            f"No {kind} named 'default' exists; {len(records)} different "
-            f"{kind}s are defined, so the default is ambiguous"
-        )
+        return _identifier(records[0]["id"], kind)
 
     @staticmethod
     def _find(
@@ -777,6 +905,17 @@ def compile_commands(text: str, source_name: str = "<commands>") -> dict[str, ob
     """Compile command text into a MyFEM model dictionary."""
     script = CommandScript()
     for line_number, line in enumerate(text.splitlines(), 1):
+        tokens = shlex.split(line, comments=True)
+        if tokens and tokens[0] in ("material", "section"):
+            try:
+                script.execute(line)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"{source_name}:{line_number}: {error}") from error
+
+    for line_number, line in enumerate(text.splitlines(), 1):
+        tokens = shlex.split(line, comments=True)
+        if tokens and tokens[0] in ("material", "section"):
+            continue
         try:
             script.execute(line)
         except (TypeError, ValueError) as error:

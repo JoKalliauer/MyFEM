@@ -13,6 +13,8 @@
 # 2026-11-23 22:15 CET: Copilot: Preserved centered PyNite statics cells
 # 2026-11-24 22:02 CET: Copilot: Exported beams from format 0.2 and rejected older versions
 # 2026-11-24 23:39 CET: Copilot: Accepts compatible timestamped 0.2 model versions
+# 2026-11-27 20:06 CET: Copilot: Exports sampled N, V, and M diagrams
+# 2026-11-28 22:03 CET: Copilot: Exports nodal loads and member point loads
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -96,17 +98,33 @@ def build_model() -> FEModel3D:
         )
 
     for load in MODEL_DATA["loads"]:
-        if load["type"] != "beam_distributed":
+        if load["type"] == "node":
+            model.add_node_load(
+                load["node"],
+                load["direction"],
+                load["value"],
+                case=load["case"],
+            )
+        elif load["type"] == "beam_point":
+            model.add_member_pt_load(
+                load["beam"],
+                load["direction"],
+                load["value"],
+                load["position"],
+                case=load["case"],
+            )
+        elif load["type"] == "beam_distributed":
+            model.add_member_dist_load(
+                load["beam"],
+                load["direction"],
+                load["value_start"],
+                load["value_end"],
+                load["position_start"],
+                load["position_end"],
+                case=load["case"],
+            )
+        else:
             raise ValueError(f"Unsupported load type: {load['type']!r}")
-        model.add_member_dist_load(
-            load["beam"],
-            load["direction"],
-            load["value_start"],
-            load["value_end"],
-            load["position_start"],
-            load["position_end"],
-            case=load["case"],
-        )
 
     for combination in MODEL_DATA["load_combinations"]:
         model.add_load_combo(combination["id"], combination["cases"])
@@ -249,6 +267,32 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
             beam_id = beam_data["id"]
             pynite_beam = model.members[beam_id]
             print(f"{beam_id}:")
+            length = pynite_beam.L()
+            positions = [length * index / 10 for index in range(11)]
+            n_values = [
+                _format_result(
+                    pynite_beam.axial(position, combination_id),
+                    scales["force"],
+                )
+                for position in positions
+            ]
+            v_values = [
+                _format_result(
+                    pynite_beam.shear("Fz", position, combination_id),
+                    scales["force"],
+                )
+                for position in positions
+            ]
+            m_values = [
+                _format_result(
+                    pynite_beam.moment("My", position, combination_id),
+                    scales["moment"],
+                )
+                for position in positions
+            ]
+            print("  N diagram: " + ", ".join(n_values) + " kN")
+            print("  V diagram: " + ", ".join(v_values) + " kN")
+            print("  M diagram: " + ", ".join(m_values) + " kNm")
             print(
                 f"  My max/min: {_format_result(pynite_beam.max_moment('My', combination_id), scales['moment'])} / "
                 f"{_format_result(pynite_beam.min_moment('My', combination_id), scales['moment'])} kNm"
@@ -310,15 +354,76 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     loads = data.get("loads", [])
     if not isinstance(loads, list):
         raise TypeError("Model loads must be a list")
+    nodes = data.get("nodes", [])
+    if not isinstance(nodes, list):
+        raise TypeError("Model nodes must be a list")
+    node_ids = {node.get("id") for node in nodes if isinstance(node, dict)}
+    beams = data["beams"]
+    beams_by_id = {beam.get("id"): beam for beam in beams if isinstance(beam, dict)}
+
+    def finite_number(value: object) -> bool:
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        )
+
     for load in loads:
         if not isinstance(load, dict):
             raise TypeError("Each model load must be an object")
         if "member" in load or load.get("type") == "member_distributed":
             raise ValueError("Model format 0.2 loads must reference beams")
-        if load.get("type") == "beam_distributed" and not isinstance(
-            load.get("beam"), str
-        ):
-            raise TypeError("Each distributed beam load must specify a beam ID")
+        load_type = load.get("type")
+        direction = load.get("direction")
+        if load_type == "node":
+            if (
+                load.get("node") not in node_ids
+                or direction not in ("FX", "FZ", "MY")
+                or not finite_number(load.get("value"))
+                or not isinstance(load.get("case"), str)
+            ):
+                raise TypeError(
+                    "Each nodal load must specify a valid node, direction, value, "
+                    "and case"
+                )
+        elif load_type == "beam_point":
+            beam = beams_by_id.get(load.get("beam"))
+            position = load.get("position")
+            if (
+                beam is None
+                or direction not in ("FX", "FZ", "MY")
+                or not finite_number(load.get("value"))
+                or not finite_number(position)
+                or not finite_number(beam.get("length"))
+                or position < 0
+                or position > beam["length"]
+                or not isinstance(load.get("case"), str)
+            ):
+                raise TypeError(
+                    "Each point load must specify a valid beam, direction, value, "
+                    "position, and case"
+                )
+        elif load_type == "beam_distributed":
+            if (
+                load.get("beam") not in beams_by_id
+                or direction not in ("FX", "FZ")
+                or not isinstance(load.get("case"), str)
+                or any(
+                    not finite_number(load.get(key))
+                    for key in (
+                        "value_start",
+                        "value_end",
+                        "position_start",
+                        "position_end",
+                    )
+                )
+            ):
+                raise TypeError(
+                    "Each distributed load must specify a valid beam, FX/FZ "
+                    "direction, values, positions, and case"
+                )
+        else:
+            raise ValueError(f"Unsupported load type: {load_type!r}")
 
     normalized = dict(data)
     defaults = {

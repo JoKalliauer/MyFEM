@@ -14,6 +14,7 @@
 # 2026-11-23 22:15 CET: Copilot: Tested centered statics output cells
 # 2026-11-24 22:02 CET: Copilot: Tested format 0.2 beam export and schema validation
 # 2026-11-24 23:39 CET: Copilot: Tests compatible timestamped format versions
+# 2026-11-28 22:03 CET: Copilot: Tests nodal and beam point load export
 
 import json
 from pathlib import Path
@@ -74,6 +75,43 @@ def test_generated_pynite_script_saves_results_to_log(tmp_path: Path) -> None:
     assert "N1: FX=0.00 kN, FZ=-40.00 kN" in log
     assert "My max/min: 80.00 / 0.00 kNm" in log
     assert "dz max: 10.09 mm" in log
+
+
+def test_generated_pynite_model_calculates_nodal_and_point_moments(
+    tmp_path: Path,
+) -> None:
+    model_data = json.loads(REFERENCE_JSON.read_text(encoding="utf-8"))
+    beam_id = model_data["beams"][0]["id"]
+    model_data["loads"].extend(
+        (
+            {
+                "type": "node",
+                "node": model_data["nodes"][0]["id"],
+                "direction": "MY",
+                "value": 500.0,
+                "case": "G",
+            },
+            {
+                "type": "beam_point",
+                "beam": beam_id,
+                "direction": "MY",
+                "value": 1000.0,
+                "position": 4.0,
+                "case": "G",
+            },
+        )
+    )
+    model_path = tmp_path / "model.json"
+    model_path.write_text(json.dumps(model_data), encoding="utf-8")
+    python_path = tmp_path / "model.py"
+    output_path = tmp_path / "model.out"
+
+    generate_and_run(model_path, python_path, output_path)
+
+    generated_script = python_path.read_text(encoding="utf-8")
+    assert "model.add_node_load(" in generated_script
+    assert "model.add_member_pt_load(" in generated_script
+    assert "=== RESULTS: SLS ===" in output_path.read_text(encoding="utf-8")
 
 
 def test_fallback_properties_omit_deformation_results(tmp_path: Path) -> None:

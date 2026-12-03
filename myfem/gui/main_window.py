@@ -5,31 +5,49 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-24 22:30 CET: Copilot: Added double-click node coordinate editing
-# 2026-11-24 22:40 CET: Copilot: Added undo toolbar action for script edits
-# 2026-11-24 22:50 CET: Copilot: Added selectable and editable beams and supports
-# 2026-11-24 23:05 CET: Copilot: Added prompted beam splitting for inserted nodes
-# 2026-11-24 23:15 CET: Copilot: Added node context actions and concise script defaults
-# 2026-11-24 23:24 CET: Copilot: Shortened node deletion menu label
-# 2026-11-24 23:39 CET: Copilot: Displays date-formatted package versions
-# 2026-11-24 23:47 CET: Copilot: Suggests timestamped model filenames
-# 2026-11-24 23:51 CET: Copilot: Orders split confirmation as Yes then No
-# 2026-11-25 00:01 CET: Copilot: Moves canvas instructions into the Help menu
+# 2026-11-28 06:32 CET: Copilot: Adds recent files, user path settings, and .mfs help
+# 2026-11-28 06:36 CET: Copilot: Creates beam endpoint nodes automatically and doubles node snap
+# 2026-11-28 06:45 CET: Copilot: Creates beam nodes outside the existing-node snap radius
+# 2026-11-28 22:03 CET: Copilot: Adds nodal and member point load input
+# 2026-12-01 19:42 CET: Copilot: Makes every load type editable in the canvas
+# 2026-12-01 20:12 CET: Copilot: Deletes the selected canvas object with Delete
+# 2026-12-01 20:24 CET: Copilot: Adds material and section management toolbar dialogs
+# 2026-12-02 14:53 CET: Copilot: Adds New buttons to material and section dialogs
+# 2026-12-02 15:04 CET: Copilot: Shortens the generated model version comment
+# 2026-12-02 15:07 CET: Copilot: Omits default distributed-load options
+# 2026-12-02 23:00 CET: Copilot: Moves selected property definitions before edited beams
+# 2026-12-02 23:40 CET: Copilot: Resolves duplicate support definitions in the GUI
+# 2026-12-02 23:55 CET: Copilot: Resolves duplicate node and beam definitions in the GUI
+# 2026-12-02 23:59 CET: Copilot: Omits default load options and formats material moduli
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
+import math
 import shlex
 import subprocess
+import sys
+import tempfile
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QUrl
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPoint,
+    QProcess,
+    QSize,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    QUrl,
+)
 from PySide6.QtGui import (
     QCloseEvent,
     QDesktopServices,
     QIcon,
+    QKeyEvent,
     QKeySequence,
     QMouseEvent,
     QShortcut,
@@ -46,20 +64,26 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QStyle,
     QTextBrowser,
     QToolBar,
     QVBoxLayout,
     QWidget,
 )
 
+from myfem.config import (
+    load_user_config,
+    save_user_config,
+)
 from myfem.gui.editor_2d import ModelCanvas2D
-from myfem.pynite_export import generate_and_run
+from myfem.pynite_export import generate_and_run, generate_python_script
 from myfem.script import (
     beams_at_point,
     compile_commands,
@@ -180,8 +204,51 @@ def _format_number(value: float) -> str:
     return format(value, ".15g")
 
 
+def _format_modulus(value: float) -> str:
+    if not value.is_integer():
+        return _format_number(value)
+    scaled = int(value)
+    exponent = 0
+    while scaled and scaled % 1000 == 0:
+        scaled //= 1000
+        exponent += 3
+    return f"{scaled}E{exponent}" if exponent else _format_number(value)
+
+
+def _distributed_load_command(
+    beam_id: str,
+    direction: str,
+    value_start: float,
+    value_end: float,
+    position_start: float,
+    position_end: float,
+    beam_length: float,
+    include_default_direction: bool = False,
+) -> str:
+    options = []
+    if direction != "FZ" or include_default_direction:
+        options.append(f"direction={direction}")
+    options.extend(
+        (
+            f"value_start={_format_number(value_start)}",
+            f"value_end={_format_number(value_end)}",
+        )
+    )
+    if position_start != 0:
+        options.append(f"position_start={_format_number(position_start)}")
+    if not math.isclose(position_end, beam_length, rel_tol=1e-12, abs_tol=5e-7):
+        options.append(f"position_end={_format_number(position_end)}")
+    return f"load distributed {_script_token(beam_id)} {' '.join(options)}"
+
+
 def _script_token(value: str) -> str:
-    return shlex.quote(value.strip())
+    identifier = value.strip()
+    if len(identifier) >= 2 and (
+        (identifier.startswith('"') and identifier.endswith('"'))
+        or (identifier.startswith("'") and identifier.endswith("'"))
+    ):
+        identifier = identifier[1:-1].strip()
+    return shlex.quote(identifier)
 
 
 def _split_script_comment(line: str) -> tuple[str, str]:
@@ -225,11 +292,39 @@ def _next_identifier(prefix: str, identifiers: list[str]) -> str:
 class MainWindow(QMainWindow):
     """Edit a MyFEM command log and generate its model JSON."""
 
-    def __init__(self) -> None:
+    def __init__(self, config_path: Path | None = None) -> None:
         super().__init__()
         self.current_script: Path | None = None
         self._new_model = True
         self._beam_start_node: str | None = None
+        self._calculated_script_signature: str | None = None
+        self._active_result_diagram: Literal["N", "V", "M"] | None = None
+        self._live_calculation_timer = QTimer(self)
+        self._live_calculation_timer.setSingleShot(True)
+        self._live_calculation_timer.setInterval(600)
+        self._live_calculation_timer.timeout.connect(self._start_live_calculation)
+        self._live_process: QProcess | None = None
+        self._live_temp_directory: tempfile.TemporaryDirectory[str] | None = None
+        self._live_signature_pending: str | None = None
+        config_location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppConfigLocation
+        )
+        self._config_path = config_path or (
+            Path(config_location) / "MyFEM" / "config.toml"
+            if config_location
+            else Path.home() / ".config" / "MyFEM" / "config.toml"
+        )
+        self._user_config = load_user_config(self._config_path)
+        documents_location = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation
+        )
+        default_documents = (
+            Path(documents_location) / "MyFEM"
+            if documents_location
+            else Path.home() / "Documents" / "MyFEM"
+        )
+        if not self._user_config.user_file_directory:
+            self._user_config.user_file_directory = str(default_documents)
         self.setWindowTitle("MyFEM command editor[*]")
         self.resize(900, 600)
 
@@ -248,6 +343,7 @@ class MainWindow(QMainWindow):
         self.canvas_2d.object_selected.connect(self._canvas_object_selected)
         self.canvas_2d.object_double_clicked.connect(self._edit_canvas_object)
         self.canvas_2d.node_context_requested.connect(self._show_node_context_menu)
+        self.canvas_2d.load_context_requested.connect(self._show_load_context_menu)
         self.canvas_2d.message_requested.connect(
             lambda message: self.statusBar().showMessage(message, 5000)
         )
@@ -262,6 +358,23 @@ class MainWindow(QMainWindow):
         command_row = QHBoxLayout()
         command_row.addWidget(self.command_input)
         command_row.addWidget(self.add_button)
+
+        self.result_n_button = QPushButton("N")
+        self.result_n_button.setObjectName("result_N_button")
+        self.result_v_button = QPushButton("V")
+        self.result_v_button.setObjectName("result_V_button")
+        self.result_m_button = QPushButton("M")
+        self.result_m_button.setObjectName("result_M_button")
+        for button in (
+            self.result_n_button,
+            self.result_v_button,
+            self.result_m_button,
+        ):
+            button.setCheckable(True)
+            button.setFixedSize(32, 32)
+        self.result_n_button.clicked.connect(lambda: self._set_result_diagram("N"))
+        self.result_v_button.clicked.connect(lambda: self._set_result_diagram("V"))
+        self.result_m_button.clicked.connect(lambda: self._set_result_diagram("M"))
 
         layout = QVBoxLayout()
         model_splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -314,17 +427,30 @@ class MainWindow(QMainWindow):
         messages = {
             "select": "Select mode: click a node, beam, or support; double-click to edit.",
             "node": "Node mode: click the canvas to add a node (snap: 0.5 m).",
-            "beam": "Beam mode: click two existing nodes in order.",
+            "beam": (
+                "Beam mode: click two nodes in order; empty canvas endpoints "
+                "are created automatically."
+            ),
         }
         self.statusBar().showMessage(messages[mode])
 
     def _refresh_model_canvas(self) -> None:
+        self._calculated_script_signature = None
+        self._active_result_diagram = None
+        for button in (
+            getattr(self, "result_n_button", None),
+            getattr(self, "result_v_button", None),
+            getattr(self, "result_m_button", None),
+        ):
+            if button is not None:
+                button.setChecked(False)
         try:
             model = compile_commands(self.script_editor.toPlainText())
         except (TypeError, ValueError) as error:
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
             self.canvas_2d.set_model(None)
+            self._live_calculation_timer.stop()
             if self.script_editor.toPlainText().strip():
                 self.statusBar().showMessage(f"2D view unavailable: {error}", 5000)
             return
@@ -334,6 +460,93 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_model(model)
+        if self.isVisible():
+            self._live_signature_pending = self.script_editor.toPlainText()
+            self._live_calculation_timer.start()
+
+    def _start_live_calculation(self) -> None:
+        signature = self._live_signature_pending
+        if signature is None:
+            return
+        if signature != self.script_editor.toPlainText():
+            self._live_signature_pending = self.script_editor.toPlainText()
+            self._live_calculation_timer.start()
+            return
+
+        try:
+            model = compile_commands(signature)
+        except TypeError, ValueError:
+            return
+        if not model.get("nodes") or not model.get("beams"):
+            return
+
+        if self._live_process is not None:
+            if self._live_process.state() != QProcess.ProcessState.NotRunning:
+                self._live_process.kill()
+                self._live_process.waitForFinished(1000)
+            self._live_process.deleteLater()
+            self._live_process = None
+
+        if self._live_temp_directory is not None:
+            self._live_temp_directory.cleanup()
+        self._live_temp_directory = tempfile.TemporaryDirectory(prefix="myfem-live-")
+        temp_path = Path(self._live_temp_directory.name)
+        script_path = temp_path / "live.mfs"
+        model_path = temp_path / "live.json"
+        python_path = temp_path / "live.py"
+        output_path = temp_path / "live.out"
+        script_path.write_text(signature + "\n", encoding="utf-8")
+        try:
+            write_model(script_path, model_path)
+        except OSError, TypeError, ValueError:
+            return
+        try:
+            generate_python_script(model_path, python_path, output_path)
+        except OSError, TypeError, ValueError:
+            return
+
+        process = QProcess(self)
+        process.setProperty("signature", signature)
+        process.setProperty("output_path", str(output_path))
+        process.finished.connect(self._live_calculation_finished)
+        process.errorOccurred.connect(self._live_calculation_failed)
+        self._live_process = process
+        self.statusBar().showMessage("Calculating live...")
+        process.start(sys.executable, [str(python_path)])
+
+    def _live_calculation_failed(self, _error: object) -> None:
+        if self._live_process is not None:
+            self.statusBar().showMessage("Live calculation could not start.", 5000)
+
+    def _live_calculation_finished(
+        self,
+        exit_code: int,
+        _exit_status: object,
+    ) -> None:
+        process = self.sender()
+        if not isinstance(process, QProcess):
+            return
+        if process is not self._live_process:
+            return
+        if exit_code != 0:
+            self.statusBar().showMessage("Live calculation failed.", 5000)
+            return
+        signature = process.property("signature")
+        if signature != self.script_editor.toPlainText():
+            return
+        output_path = Path(str(process.property("output_path")))
+        try:
+            reactions = self._read_support_reactions(output_path)
+            diagrams = self._read_beam_diagrams(output_path)
+        except OSError, ValueError:
+            self.statusBar().showMessage(
+                "Live calculation output was incomplete.", 5000
+            )
+            return
+        self.canvas_2d.set_support_reactions(reactions)
+        self.canvas_2d.set_beam_diagrams(diagrams)
+        self._calculated_script_signature = signature
+        self.statusBar().showMessage("Live calculation complete.", 3000)
 
     def _add_canvas_node(self, x: float, z: float) -> None:
         try:
@@ -344,13 +557,28 @@ class MainWindow(QMainWindow):
 
         node_id = _next_identifier("N", _record_ids(model, "nodes"))
         command = f"node {node_id} x={_format_number(x)} z={_format_number(z)}"
+        if self.canvas_2d.mode == "beam":
+            if self._append_model_command(command, "Could not add beam endpoint"):
+                self._canvas_node_selected(node_id)
+            return
         self._record_new_node(node_id, x, z, command)
 
     def _record_new_node(self, node_id: str, x: float, z: float, command: str) -> None:
         source = self.script_editor.toPlainText()
         separator = "" if not source or source.endswith("\n") else "\n"
+        raw_candidate = f"{source}{separator}{command}"
+        candidate = self._resolve_duplicate_model_definitions(raw_candidate)
+        if candidate is None:
+            return
         try:
-            compile_commands(f"{source}{separator}{command}")
+            compile_commands(candidate)
+            if candidate != raw_candidate:
+                if candidate != source:
+                    self._replace_script_text(candidate)
+                self.statusBar().showMessage(
+                    f"Node {node_id} definition resolved.", 3000
+                )
+                return
             beam_ids = beams_at_point(source, x, z)
         except (TypeError, ValueError) as error:
             QMessageBox.warning(self, "Could not add node", str(error))
@@ -453,6 +681,96 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage(f"Selected {kind} {identifier}.", 3000)
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Delete:
+            selected = self.canvas_2d.selected_object()
+            if selected is not None:
+                kind, identifier = selected
+                if kind == "node":
+                    self.delete_node(identifier)
+                elif kind == "beam":
+                    self.delete_beam(identifier)
+                elif kind == "support":
+                    self.delete_support(identifier)
+                elif kind == "load":
+                    self.delete_distributed_load(int(identifier))
+                else:
+                    super().keyPressEvent(event)
+                    return
+                self.canvas_2d.clear_selection()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def delete_beam(self, beam_id: str) -> None:
+        lines = self.script_editor.toPlainText().split("\n")
+        remaining_lines: list[str] = []
+        for line in lines:
+            try:
+                tokens = shlex.split(line)
+            except ValueError:
+                remaining_lines.append(line)
+                continue
+            if len(tokens) >= 2 and tokens[0] == "beam" and tokens[1] == beam_id:
+                continue
+            if (
+                len(tokens) >= 3
+                and tokens[0] == "load"
+                and tokens[1] in ("distributed", "point")
+                and tokens[2] == beam_id
+            ):
+                continue
+            remaining_lines.append(line)
+        candidate = "\n".join(remaining_lines)
+        try:
+            compile_commands(candidate)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not delete beam", str(error))
+            return
+        self._replace_script_text(candidate)
+        self.statusBar().showMessage(f"Beam {beam_id} deleted.", 3000)
+
+    def delete_support(self, node_id: str) -> None:
+        try:
+            updated_script = delete_support_from_script(
+                self.script_editor.toPlainText(),
+                node_id,
+            )
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not delete support", str(error))
+            return
+        self._replace_script_text(updated_script)
+        self.statusBar().showMessage(
+            f"Support at node {node_id} deleted.",
+            3000,
+        )
+
+    def _set_result_diagram(self, diagram: Literal["N", "V", "M"]) -> None:
+        buttons = {
+            "N": self.result_n_button,
+            "V": self.result_v_button,
+            "M": self.result_m_button,
+        }
+        if self._active_result_diagram == diagram:
+            for button in buttons.values():
+                button.setChecked(False)
+            self._active_result_diagram = None
+            self.canvas_2d.set_result_diagram(None)
+            return
+
+        if (
+            self._calculated_script_signature != self.script_editor.toPlainText()
+            and not self.calculate()
+        ):
+            for button in buttons.values():
+                button.setChecked(False)
+            return
+
+        for name, button in buttons.items():
+            button.setChecked(name == diagram)
+        self._active_result_diagram = diagram
+        self.canvas_2d.set_result_diagram(diagram)
+
     def _edit_canvas_object(self, kind: str, identifier: str) -> None:
         if kind == "node":
             self.edit_node(identifier)
@@ -460,8 +778,33 @@ class MainWindow(QMainWindow):
             self.edit_beam(identifier)
         elif kind == "support":
             self.edit_support(identifier)
+        elif kind == "load":
+            load_index = int(identifier)
+            self.edit_load(load_index)
         else:
             raise ValueError(f"Unknown canvas object type {kind!r}")
+
+    def _show_load_context_menu(self, load_id: str, position: QPoint) -> None:
+        menu = QMenu(self)
+        edit_action = menu.addAction("Edit load")
+        edit_action.setObjectName("edit_load_context_action")
+        delete_action = menu.addAction("Delete load")
+        delete_action.setObjectName("delete_load_context_action")
+        model = self._model_for_dialog()
+        loads = model.get("loads") if model is not None else None
+        load_index = int(load_id)
+        edit_action.setEnabled(
+            isinstance(loads, list)
+            and 0 <= load_index < len(loads)
+            and isinstance(loads[load_index], dict)
+        )
+        edit_action.triggered.connect(
+            lambda _checked=False: self.edit_load(int(load_id))
+        )
+        delete_action.triggered.connect(
+            lambda _checked=False: self.delete_distributed_load(int(load_id))
+        )
+        self._execute_context_menu(menu, position)
 
     def _show_node_context_menu(self, node_id: str, position: QPoint) -> None:
         model = self._model_for_dialog()
@@ -557,6 +900,9 @@ class MainWindow(QMainWindow):
         new_action.triggered.connect(self.new_script)
         open_action = file_menu.addAction("&Open script...")
         open_action.triggered.connect(lambda: self.open_script())
+        file_menu.addSeparator()
+        self.recent_menu = file_menu.addMenu("Recent &files")
+        self._refresh_recent_menu()
         save_action = file_menu.addAction("&Save script")
         save_action.triggered.connect(lambda: self.save_script())
         save_as_action = file_menu.addAction("Save script &as...")
@@ -567,9 +913,17 @@ class MainWindow(QMainWindow):
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
 
+        self.settings_menu = self.menuBar().addMenu("&Settings")
+        self.settings_action = self.settings_menu.addAction("&Preferences...")
+        self.settings_action.triggered.connect(self.show_preferences)
+
         self.help_menu = self.menuBar().addMenu("&Help")
         self.instructions_action = self.help_menu.addAction("&GUI instructions...")
         self.instructions_action.triggered.connect(self.show_gui_instructions)
+        self.mfs_documentation_action = self.help_menu.addAction(
+            "&MyFEM .mfs documentation..."
+        )
+        self.mfs_documentation_action.triggered.connect(self.open_mfs_documentation)
         self.update_action = self.help_menu.addAction("&Update instructions...")
         self.update_action.triggered.connect(self.show_update_information)
         self.about_action = self.help_menu.addAction("&About MyFEM")
@@ -641,10 +995,30 @@ class MainWindow(QMainWindow):
         self.add_support_action.triggered.connect(lambda: self.add_support())
 
         self.add_load_action = self.file_toolbar.addAction(
-            _load_icon("NodeLoad_icon_RFEM6.png"), "Add distributed load"
+            _load_icon("NodeLoad_icon_RFEM6.png"), "Add load"
         )
-        self.add_load_action.setToolTip("Add a distributed beam load")
-        self.add_load_action.triggered.connect(self.add_distributed_load)
+        self.add_load_action.setToolTip("Add a nodal, point, or distributed load")
+        self.add_load_action.triggered.connect(self.add_load)
+
+        self.manage_materials_action = self.file_toolbar.addAction(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_DriveHDIcon),
+            "Materials",
+        )
+        self.manage_materials_action.setObjectName("manage_materials_action")
+        self.manage_materials_action.setToolTip(
+            "Create, edit, or delete material definitions"
+        )
+        self.manage_materials_action.triggered.connect(self.manage_materials)
+
+        self.manage_sections_action = self.file_toolbar.addAction(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView),
+            "Sections",
+        )
+        self.manage_sections_action.setObjectName("manage_sections_action")
+        self.manage_sections_action.setToolTip(
+            "Create, edit, or delete cross-section definitions"
+        )
+        self.manage_sections_action.triggered.connect(self.manage_sections)
 
         self.calculate_action = self.file_toolbar.addAction(
             _load_icon("calculate_icon_RFEM6.png"), "Calculate"
@@ -653,6 +1027,11 @@ class MainWindow(QMainWindow):
             "Save .mfs and .json, generate .py, run PyNite, and write .out"
         )
         self.calculate_action.triggered.connect(self.calculate)
+
+        self.file_toolbar.addSeparator()
+        self.file_toolbar.addWidget(self.result_n_button)
+        self.file_toolbar.addWidget(self.result_v_button)
+        self.file_toolbar.addWidget(self.result_m_button)
 
     def show_about(self) -> None:
         dialog = QDialog(self)
@@ -671,6 +1050,83 @@ class MainWindow(QMainWindow):
 
     def show_gui_instructions(self) -> None:
         QMessageBox.information(self, "GUI instructions", _GUI_INSTRUCTIONS)
+
+    def show_preferences(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("MyFEM settings")
+        dialog.resize(560, 180)
+        form = QFormLayout(dialog)
+
+        mode = QComboBox(dialog)
+        mode.addItem("Absolute directory", "absolute")
+        mode.addItem("Relative to MyFEM application", "relative")
+        mode.addItem("Do not set a default directory", "none")
+        current_index = mode.findData(self._user_config.user_file_directory_mode)
+        mode.setCurrentIndex(max(current_index, 0))
+
+        directory = QLineEdit(self._user_config.user_file_directory, dialog)
+        browse = QPushButton("Browse...", dialog)
+
+        def update_controls() -> None:
+            selected = mode.currentData()
+            disabled = selected == "none"
+            directory.setEnabled(not disabled)
+            browse.setEnabled(not disabled and selected == "absolute")
+
+        def browse_directory() -> None:
+            selected = QFileDialog.getExistingDirectory(
+                dialog,
+                "Select MyFEM user-file directory",
+                directory.text(),
+            )
+            if selected:
+                directory.setText(selected)
+
+        mode.currentIndexChanged.connect(lambda _index: update_controls())
+        browse.clicked.connect(browse_directory)
+        update_controls()
+
+        form.addRow("Default directory:", mode)
+        form.addRow("Path:", directory)
+        form.addRow("", browse)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        self._user_config.user_file_directory_mode = mode.currentData()
+        self._user_config.user_file_directory = directory.text().strip()
+        if not save_user_config(self._config_path, self._user_config):
+            QMessageBox.warning(
+                self,
+                "Could not save MyFEM settings",
+                f"Could not write {self._config_path}",
+            )
+
+    def open_mfs_documentation(self) -> None:
+        documentation = _PROJECT_ROOT / "docs" / "mfs" / "README.md"
+        if not documentation.is_file():
+            QMessageBox.warning(
+                self,
+                "Could not open .mfs documentation",
+                f"Documentation file not found:\n{documentation}",
+            )
+            return
+        url = QUrl.fromLocalFile(str(documentation))
+        if not QDesktopServices.openUrl(url):
+            QMessageBox.warning(
+                self,
+                "Could not open .mfs documentation",
+                f"Open this file in a local Markdown viewer:\n{documentation}",
+            )
 
     def show_update_information(self) -> None:
         QMessageBox.information(
@@ -694,16 +1150,162 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot add model object", str(error))
             return None
 
+    def _resolve_duplicate_model_definitions(self, text: str) -> str | None:
+        lines = text.splitlines()
+        existing: dict[tuple[str, str], tuple[tuple[object, ...], int]] = {}
+        removed: set[int] = set()
+        restraint_names = ("DX", "DY", "DZ", "RX", "RY", "RZ")
+        changed = False
+
+        def parse_options(
+            tokens: list[str], allowed: set[str]
+        ) -> dict[str, str] | None:
+            options: dict[str, str] = {}
+            for token in tokens:
+                key, separator, value = token.partition("=")
+                if not separator or key not in allowed or key in options or not value:
+                    return None
+                options[key] = value
+            return options
+
+        def definition_signature(
+            tokens: list[str],
+        ) -> tuple[str, str, tuple[object, ...]] | None:
+            command, identifier = tokens[:2]
+            if command == "node":
+                options = parse_options(tokens[2:], {"x", "y", "z"})
+                if options is None or not {"x", "z"}.issubset(options):
+                    return None
+                try:
+                    coordinates = tuple(
+                        float(options.get(axis, "0")) for axis in ("x", "y", "z")
+                    )
+                except ValueError:
+                    return None
+                if not all(math.isfinite(value) for value in coordinates):
+                    return None
+                return command, identifier, coordinates
+
+            if command == "beam":
+                if len(tokens) < 4:
+                    return None
+                options = parse_options(tokens[4:], {"material", "section"})
+                if options is None:
+                    return None
+                return (
+                    command,
+                    identifier,
+                    (
+                        tokens[2],
+                        tokens[3],
+                        options.get("material", "default"),
+                        options.get("section", "default"),
+                    ),
+                )
+
+            if command == "support":
+                options = parse_options(tokens[2:], set(restraint_names))
+                required = {"DX", "DZ", "RY"}
+                if options is None or not required.issubset(options):
+                    return None
+                if any(
+                    value.lower() not in ("true", "false") for value in options.values()
+                ):
+                    return None
+                return (
+                    command,
+                    identifier,
+                    tuple(options.get(key, "true").lower() for key in restraint_names),
+                )
+            return None
+
+        def discard_command(index: int) -> None:
+            nonlocal changed
+            source, comment = _split_script_comment(lines[index])
+            if comment:
+                indentation = source[: len(source) - len(source.lstrip())]
+                lines[index] = f"{indentation}{comment}"
+            else:
+                removed.add(index)
+            changed = True
+
+        for index, line in enumerate(lines):
+            try:
+                tokens = shlex.split(line, comments=True)
+            except ValueError:
+                continue
+            if len(tokens) < 2:
+                continue
+            signature_result = definition_signature(tokens)
+            if signature_result is None:
+                continue
+            command, identifier, signature = signature_result
+            key = (command, identifier)
+            previous = existing.get(key)
+            if previous is None:
+                existing[key] = (signature, index)
+                continue
+
+            previous_signature, previous_index = previous
+            if signature == previous_signature:
+                discard_command(index)
+                continue
+
+            answer = QMessageBox.question(
+                self,
+                f"Duplicate {command}",
+                f"A {command} {identifier!r} already has a different definition. "
+                "Replace the existing definition with this one? Select No to keep "
+                "the existing definition.",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                previous_source, previous_comment = _split_script_comment(
+                    lines[previous_index]
+                )
+                indentation = previous_source[
+                    : len(previous_source) - len(previous_source.lstrip())
+                ]
+                new_source, _new_comment = _split_script_comment(line)
+                lines[previous_index] = f"{indentation}{new_source.strip()}"
+                if previous_comment:
+                    lines[previous_index] += f" {previous_comment}"
+                changed = True
+                discard_command(index)
+                existing[key] = (signature, previous_index)
+            elif answer == QMessageBox.StandardButton.No:
+                discard_command(index)
+            else:
+                return None
+
+        if not changed:
+            return text
+        return "\n".join(
+            line for index, line in enumerate(lines) if index not in removed
+        )
+
     def _append_model_command(self, command: str, title: str) -> bool:
         existing = self.script_editor.toPlainText()
         trimmed = existing.rstrip()
         insertion = f"\n{command}" if trimmed else command
-        candidate = f"{trimmed}{insertion}"
+        raw_candidate = f"{trimmed}{insertion}"
+        candidate = self._resolve_duplicate_model_definitions(raw_candidate)
+        if candidate is None:
+            return False
         try:
             compile_commands(candidate)
         except (TypeError, ValueError) as error:
             QMessageBox.warning(self, title, str(error))
             return False
+
+        if candidate != raw_candidate:
+            if candidate != existing:
+                self._replace_script_text(candidate)
+            self.statusBar().showMessage("Duplicate model definition resolved.", 3000)
+            return True
 
         cursor = QTextCursor(self.script_editor.document())
         cursor.setPosition(len(trimmed))
@@ -785,7 +1387,12 @@ class MainWindow(QMainWindow):
         self._replace_model_command("node", node_id, command, "node")
 
     def _replace_model_command(
-        self, command_name: str, identifier: str, replacement: str, label: str
+        self,
+        command_name: str,
+        identifier: str,
+        replacement: str,
+        label: str,
+        properties_before: tuple[tuple[str, str], ...] = (),
     ) -> None:
         lines = self.script_editor.toPlainText().split("\n")
         matched_line: int | None = None
@@ -814,6 +1421,33 @@ class MainWindow(QMainWindow):
             )
             return
 
+        definitions_to_move: list[tuple[int, str]] = []
+        for property_name, property_id in properties_before:
+            if property_id == "default":
+                continue
+            for index, line in enumerate(lines):
+                try:
+                    tokens = shlex.split(line, comments=True)
+                except ValueError as error:
+                    QMessageBox.warning(self, f"Could not edit {label}", str(error))
+                    return
+                if (
+                    len(tokens) >= 2
+                    and tokens[0] == property_name
+                    and tokens[1] == property_id
+                ):
+                    if index > matched_line:
+                        definitions_to_move.append((index, line))
+                    break
+
+        if definitions_to_move:
+            definitions_to_move.sort(key=lambda definition: definition[0])
+            for index, _line in reversed(definitions_to_move):
+                del lines[index]
+            moved_lines = [line for _index, line in definitions_to_move]
+            lines[matched_line:matched_line] = moved_lines
+            matched_line += len(moved_lines)
+
         candidate = "\n".join(lines)
         if candidate == self.script_editor.toPlainText():
             self.statusBar().showMessage(
@@ -824,6 +1458,14 @@ class MainWindow(QMainWindow):
             compile_commands(candidate)
         except (TypeError, ValueError) as error:
             QMessageBox.warning(self, f"Could not edit {label}", str(error))
+            return
+
+        if definitions_to_move:
+            self._replace_script_text(candidate)
+            self.statusBar().showMessage(
+                f"{label.title()} {identifier} updated; property definitions moved before it.",
+                3000,
+            )
             return
 
         block = self.script_editor.document().findBlockByNumber(matched_line)
@@ -951,7 +1593,16 @@ class MainWindow(QMainWindow):
             command += f" material={_script_token(material.currentText())}"
         if section.currentText() != "default":
             command += f" section={_script_token(section.currentText())}"
-        self._replace_model_command("beam", beam_id, command, "beam")
+        self._replace_model_command(
+            "beam",
+            beam_id,
+            command,
+            "beam",
+            properties_before=(
+                ("material", material.currentText()),
+                ("section", section.currentText()),
+            ),
+        )
 
     def edit_support(self, node_id: str) -> None:
         model = self._model_for_dialog()
@@ -1191,15 +1842,648 @@ class MainWindow(QMainWindow):
         )
         self._append_model_command(command, "Could not add support")
 
-    def add_distributed_load(self) -> None:
+    def manage_materials(self) -> None:
         model = self._model_for_dialog()
         if model is None:
             return
-        beam_ids = _record_ids(model, "beams")
-        if not beam_ids:
-            QMessageBox.information(
-                self, "Add distributed load", "Create a beam first."
+        records = model.get("materials")
+        if not isinstance(records, list):
+            raise TypeError("Model materials must be a list")
+
+        dialog = QDialog(self)
+        dialog.setObjectName("manage_materials_dialog")
+        dialog.setWindowTitle("Materials")
+        layout = QVBoxLayout(dialog)
+        list_widget = QListWidget(dialog)
+        list_widget.setObjectName("materials_list")
+        for record in records:
+            if isinstance(record, dict) and isinstance(record.get("id"), str):
+                list_widget.addItem(record["id"])
+        layout.addWidget(list_widget)
+
+        form = QFormLayout()
+        identifier = QLineEdit(dialog)
+        identifier.setObjectName("material_id")
+        elastic_modulus = _number_field(210_000_000_000)
+        elastic_modulus.setObjectName("material_E")
+        shear_modulus = _number_field(80_770_000_000)
+        shear_modulus.setObjectName("material_G")
+        poisson_ratio = _number_field(0.3, minimum=0, maximum=0.5)
+        poisson_ratio.setObjectName("material_nu")
+        density = _number_field(78_500)
+        density.setObjectName("material_rho")
+        form.addRow("Identifier", identifier)
+        form.addRow("E (Pa)", elastic_modulus)
+        form.addRow("G (Pa)", shear_modulus)
+        form.addRow("Poisson ratio", poisson_ratio)
+        form.addRow("Density (kg/m³)", density)
+        layout.addLayout(form)
+
+        def load_selected() -> None:
+            item = list_widget.currentItem()
+            if item is None:
+                return
+            record = next(
+                (
+                    record
+                    for record in records
+                    if isinstance(record, dict) and record.get("id") == item.text()
+                ),
+                None,
             )
+            if record is None:
+                return
+            identifier.setText(item.text())
+            elastic_modulus.setValue(float(record["E"]))
+            shear_modulus.setValue(float(record["G"]))
+            poisson_ratio.setValue(float(record["nu"]))
+            density.setValue(float(record["rho"]))
+
+        list_widget.currentItemChanged.connect(
+            lambda _current, _previous: load_selected()
+        )
+        if list_widget.count():
+            list_widget.setCurrentRow(0)
+
+        def save_material() -> None:
+            item = list_widget.currentItem()
+            old_id = item.text() if item is not None else None
+            new_id = identifier.text().strip()
+            if not new_id:
+                QMessageBox.warning(
+                    self,
+                    "Could not save material",
+                    "The material identifier must not be empty.",
+                )
+                return
+            command = (
+                f"material {_script_token(new_id)} "
+                f"E={_format_modulus(elastic_modulus.value())} "
+                f"G={_format_modulus(shear_modulus.value())} "
+                f"nu={_format_number(poisson_ratio.value())} "
+                f"rho={_format_number(density.value())}"
+            )
+            lines = self.script_editor.toPlainText().splitlines()
+            if old_id is not None:
+                lines = [
+                    line
+                    for line in lines
+                    if not (
+                        len(tokens := shlex.split(line, comments=True)) >= 2
+                        and tokens[0] == "material"
+                        and tokens[1] == old_id
+                    )
+                ]
+                for index, line in enumerate(lines):
+                    tokens = shlex.split(line, comments=True)
+                    if len(tokens) >= 4 and tokens[0] == "beam":
+                        for option_index, token in enumerate(tokens):
+                            if token.startswith("material="):
+                                if token == f"material={old_id}":
+                                    tokens[option_index] = (
+                                        f"material={_script_token(new_id)}"
+                                    )
+                                    lines[index] = shlex.join(tokens)
+                                break
+            lines.append(command)
+            candidate = "\n".join(lines)
+            try:
+                compile_commands(candidate)
+            except (TypeError, ValueError) as error:
+                QMessageBox.warning(self, "Could not save material", str(error))
+                return
+            self._replace_script_text(candidate)
+            dialog.accept()
+
+        def delete_material() -> None:
+            item = list_widget.currentItem()
+            if item is None:
+                return
+            material_id = item.text()
+            lines = self.script_editor.toPlainText().splitlines()
+            lines = [
+                line
+                for line in lines
+                if not (
+                    len(tokens := shlex.split(line, comments=True)) >= 2
+                    and tokens[0] == "material"
+                    and tokens[1] == material_id
+                )
+            ]
+            candidate = "\n".join(lines)
+            try:
+                compile_commands(candidate)
+            except (TypeError, ValueError) as error:
+                QMessageBox.warning(self, "Could not delete material", str(error))
+                return
+            self._replace_script_text(candidate)
+            dialog.accept()
+
+        buttons = QDialogButtonBox(dialog)
+        new_button = buttons.addButton("New", QDialogButtonBox.ButtonRole.ActionRole)
+        new_button.setObjectName("new_material_button")
+        save_button = buttons.addButton("Save", QDialogButtonBox.ButtonRole.AcceptRole)
+        delete_button = buttons.addButton(
+            "Delete",
+            QDialogButtonBox.ButtonRole.DestructiveRole,
+        )
+        close_button = buttons.addButton(
+            "Close",
+            QDialogButtonBox.ButtonRole.RejectRole,
+        )
+
+        def create_new_material() -> None:
+            list_widget.setCurrentRow(-1)
+            list_widget.clearSelection()
+            identifier.clear()
+            elastic_modulus.setValue(210_000_000_000)
+            shear_modulus.setValue(80_770_000_000)
+            poisson_ratio.setValue(0.3)
+            density.setValue(78_500)
+
+        new_button.clicked.connect(create_new_material)
+        save_button.clicked.connect(save_material)
+        delete_button.clicked.connect(delete_material)
+        close_button.clicked.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
+    def manage_sections(self) -> None:
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        records = model.get("sections")
+        if not isinstance(records, list):
+            raise TypeError("Model sections must be a list")
+
+        dialog = QDialog(self)
+        dialog.setObjectName("manage_sections_dialog")
+        dialog.setWindowTitle("Cross sections")
+        layout = QVBoxLayout(dialog)
+        list_widget = QListWidget(dialog)
+        list_widget.setObjectName("sections_list")
+        for record in records:
+            if isinstance(record, dict) and isinstance(record.get("id"), str):
+                list_widget.addItem(record["id"])
+        layout.addWidget(list_widget)
+
+        form = QFormLayout()
+        identifier = QLineEdit(dialog)
+        identifier.setObjectName("section_id")
+        area = _number_field(0.01491, minimum=0)
+        area.setObjectName("section_A")
+        i_yy = _number_field(0.0002517, minimum=0)
+        i_yy.setObjectName("section_I_yy")
+        i_zz = _number_field(0.00008563, minimum=0)
+        i_zz.setObjectName("section_I_zz")
+        i_t = _number_field(0.00000185, minimum=0)
+        i_t.setObjectName("section_I_T")
+        form.addRow("Identifier", identifier)
+        form.addRow("A (m²)", area)
+        form.addRow("I_yy (m⁴)", i_yy)
+        form.addRow("I_zz (m⁴)", i_zz)
+        form.addRow("I_T (m⁴)", i_t)
+        layout.addLayout(form)
+
+        def load_selected() -> None:
+            item = list_widget.currentItem()
+            if item is None:
+                return
+            record = next(
+                (
+                    record
+                    for record in records
+                    if isinstance(record, dict) and record.get("id") == item.text()
+                ),
+                None,
+            )
+            if record is None:
+                return
+            identifier.setText(item.text())
+            area.setValue(float(record["A"]))
+            i_yy.setValue(float(record["I_yy"]))
+            i_zz.setValue(float(record["I_zz"]))
+            i_t.setValue(float(record["I_T"]))
+
+        list_widget.currentItemChanged.connect(
+            lambda _current, _previous: load_selected()
+        )
+        if list_widget.count():
+            list_widget.setCurrentRow(0)
+
+        def save_section() -> None:
+            item = list_widget.currentItem()
+            old_id = item.text() if item is not None else None
+            new_id = identifier.text().strip()
+            if not new_id:
+                QMessageBox.warning(
+                    self,
+                    "Could not save section",
+                    "The section identifier must not be empty.",
+                )
+                return
+            lines = self.script_editor.toPlainText().splitlines()
+            if old_id is not None:
+                lines = [
+                    line
+                    for line in lines
+                    if not (
+                        len(tokens := shlex.split(line, comments=True)) >= 2
+                        and tokens[0] == "section"
+                        and tokens[1] == old_id
+                    )
+                ]
+                for index, line in enumerate(lines):
+                    tokens = shlex.split(line, comments=True)
+                    if len(tokens) >= 4 and tokens[0] == "beam":
+                        for option_index, token in enumerate(tokens):
+                            if token.startswith("section="):
+                                if token == f"section={old_id}":
+                                    tokens[option_index] = (
+                                        f"section={_script_token(new_id)}"
+                                    )
+                                    lines[index] = shlex.join(tokens)
+                                break
+            command = (
+                f"section {_script_token(new_id)} "
+                f"A={_format_number(area.value())} "
+                f"I_yy={_format_number(i_yy.value())} "
+                f"I_zz={_format_number(i_zz.value())} "
+                f"I_T={_format_number(i_t.value())}"
+            )
+            lines.append(command)
+            candidate = "\n".join(lines)
+            try:
+                compile_commands(candidate)
+            except (TypeError, ValueError) as error:
+                QMessageBox.warning(self, "Could not save section", str(error))
+                return
+            self._replace_script_text(candidate)
+            dialog.accept()
+
+        def delete_section() -> None:
+            item = list_widget.currentItem()
+            if item is None:
+                return
+            section_id = item.text()
+            lines = self.script_editor.toPlainText().splitlines()
+            lines = [
+                line
+                for line in lines
+                if not (
+                    len(tokens := shlex.split(line, comments=True)) >= 2
+                    and tokens[0] == "section"
+                    and tokens[1] == section_id
+                )
+            ]
+            candidate = "\n".join(lines)
+            try:
+                compile_commands(candidate)
+            except (TypeError, ValueError) as error:
+                QMessageBox.warning(self, "Could not delete section", str(error))
+                return
+            self._replace_script_text(candidate)
+            dialog.accept()
+
+        buttons = QDialogButtonBox(dialog)
+        new_button = buttons.addButton("New", QDialogButtonBox.ButtonRole.ActionRole)
+        new_button.setObjectName("new_section_button")
+        save_button = buttons.addButton("Save", QDialogButtonBox.ButtonRole.AcceptRole)
+        delete_button = buttons.addButton(
+            "Delete",
+            QDialogButtonBox.ButtonRole.DestructiveRole,
+        )
+        close_button = buttons.addButton(
+            "Close",
+            QDialogButtonBox.ButtonRole.RejectRole,
+        )
+
+        def create_new_section() -> None:
+            list_widget.setCurrentRow(-1)
+            list_widget.clearSelection()
+            identifier.clear()
+            area.setValue(0.01491)
+            i_yy.setValue(0.0002517)
+            i_zz.setValue(0.00008563)
+            i_t.setValue(0.00000185)
+
+        new_button.clicked.connect(create_new_section)
+        save_button.clicked.connect(save_section)
+        delete_button.clicked.connect(delete_section)
+        close_button.clicked.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
+    def edit_distributed_load(self, load_index: int) -> None:
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        loads = model.get("loads")
+        if not isinstance(loads, list):
+            raise TypeError("Model loads must be a list")
+        if load_index < 0 or load_index >= len(loads):
+            QMessageBox.warning(self, "Cannot edit load", "The load no longer exists")
+            return
+        load = loads[load_index]
+        if not isinstance(load, dict):
+            raise TypeError("Each model load must be an object")
+
+        beam_id = load.get("beam")
+        direction = load.get("direction")
+        beam_ids = _record_ids(model, "beams")
+        if not isinstance(beam_id, str) or beam_id not in beam_ids:
+            raise TypeError("The distributed load must reference a beam")
+        if direction not in ("FX", "FZ"):
+            raise TypeError("The distributed load direction must be FX or FZ")
+
+        beam = QComboBox()
+        beam.setObjectName("edit_load_beam")
+        beam.addItems(beam_ids)
+        beam.setCurrentText(beam_id)
+        load_direction = QComboBox()
+        load_direction.setObjectName("edit_load_direction")
+        load_direction.addItems(("FZ", "FX"))
+        load_direction.setCurrentText(direction)
+
+        value_start = _number_field(float(load["value_start"]))
+        value_start.setObjectName("edit_load_value_start")
+        value_end = _number_field(float(load["value_end"]))
+        value_end.setObjectName("edit_load_value_end")
+        position_start = _number_field(float(load["position_start"]), minimum=0)
+        position_start.setObjectName("edit_load_position_start")
+        position_end = _number_field(float(load["position_end"]), minimum=0)
+        position_end.setObjectName("edit_load_position_end")
+
+        dialog = QDialog(self)
+        dialog.setObjectName("edit_distributed_load_dialog")
+        dialog.setWindowTitle("Edit distributed load")
+        form = QFormLayout(dialog)
+        form.addRow("Beam", beam)
+        form.addRow("Direction", load_direction)
+        form.addRow("Start value (N/m)", value_start)
+        form.addRow("End value (N/m)", value_end)
+        form.addRow("Start position (m)", position_start)
+        form.addRow("End position (m)", position_end)
+        form.addRow(QLabel("Load case: default"))
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        command = _distributed_load_command(
+            beam.currentText(),
+            load_direction.currentText(),
+            value_start.value(),
+            value_end.value(),
+            position_start.value(),
+            position_end.value(),
+            float(
+                next(
+                    item["length"]
+                    for item in model["beams"]
+                    if item["id"] == beam.currentText()
+                )
+            ),
+            include_default_direction=self._load_has_explicit_option(
+                load_index, "direction", "FZ"
+            ),
+        )
+        self._replace_load_command(load_index, command)
+
+    def edit_load(self, load_index: int) -> None:
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        loads = model.get("loads")
+        if not isinstance(loads, list):
+            raise TypeError("Model loads must be a list")
+        if load_index < 0 or load_index >= len(loads):
+            QMessageBox.warning(self, "Cannot edit load", "The load no longer exists")
+            return
+        load = loads[load_index]
+        if not isinstance(load, dict):
+            raise TypeError("Each model load must be an object")
+
+        load_type = load.get("type")
+        if load_type == "beam_distributed":
+            self.edit_distributed_load(load_index)
+        elif load_type == "node":
+            self.edit_nodal_load(load_index)
+        elif load_type == "beam_point":
+            self.edit_point_load(load_index)
+        else:
+            QMessageBox.warning(
+                self,
+                "Cannot edit load",
+                f"Unsupported load type {load_type!r}",
+            )
+
+    def edit_nodal_load(self, load_index: int) -> None:
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        loads = model.get("loads")
+        if not isinstance(loads, list):
+            raise TypeError("Model loads must be a list")
+        if load_index < 0 or load_index >= len(loads):
+            QMessageBox.warning(self, "Cannot edit load", "The load no longer exists")
+            return
+        load = loads[load_index]
+        if not isinstance(load, dict) or load.get("type") != "node":
+            raise TypeError("The load must be a nodal load")
+
+        node_ids = _record_ids(model, "nodes")
+        node_id = load.get("node")
+        direction = load.get("direction")
+        if not isinstance(node_id, str) or node_id not in node_ids:
+            raise TypeError("The nodal load must reference a node")
+        if direction not in ("FX", "FZ", "MY"):
+            raise TypeError("The nodal load direction must be FX, FZ, or MY")
+
+        node = QComboBox()
+        node.setObjectName("edit_nodal_load_node")
+        node.addItems(node_ids)
+        node.setCurrentText(node_id)
+        load_direction = QComboBox()
+        load_direction.setObjectName("edit_nodal_load_direction")
+        load_direction.addItems(("FZ", "FX", "MY"))
+        load_direction.setCurrentText(direction)
+        value = _number_field(float(load["value"]))
+        value.setObjectName("edit_nodal_load_value")
+
+        dialog = QDialog(self)
+        dialog.setObjectName("edit_nodal_load_dialog")
+        dialog.setWindowTitle("Edit nodal load")
+        form = QFormLayout(dialog)
+        form.addRow("Node", node)
+        form.addRow("Direction", load_direction)
+        form.addRow("Value (N or N·m)", value)
+        form.addRow(QLabel("Load case: default"))
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        command = (
+            f"load node {_script_token(node.currentText())} "
+            f"direction={load_direction.currentText()} "
+            f"value={_format_number(value.value())} case=default"
+        )
+        self._replace_load_command(load_index, command)
+
+    def edit_point_load(self, load_index: int) -> None:
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        loads = model.get("loads")
+        if not isinstance(loads, list):
+            raise TypeError("Model loads must be a list")
+        if load_index < 0 or load_index >= len(loads):
+            QMessageBox.warning(self, "Cannot edit load", "The load no longer exists")
+            return
+        load = loads[load_index]
+        if not isinstance(load, dict) or load.get("type") != "beam_point":
+            raise TypeError("The load must be a beam point load")
+
+        beam_ids = _record_ids(model, "beams")
+        beam_id = load.get("beam")
+        direction = load.get("direction")
+        if not isinstance(beam_id, str) or beam_id not in beam_ids:
+            raise TypeError("The point load must reference a beam")
+        if direction not in ("FX", "FZ", "MY"):
+            raise TypeError("The point load direction must be FX, FZ, or MY")
+
+        beam_records = model.get("beams")
+        beam_length = 0.0
+        if isinstance(beam_records, list):
+            for record in beam_records:
+                if isinstance(record, dict) and record.get("id") == beam_id:
+                    beam_length = float(record["length"])
+                    break
+
+        beam = QComboBox()
+        beam.setObjectName("edit_point_load_beam")
+        beam.addItems(beam_ids)
+        beam.setCurrentText(beam_id)
+        load_direction = QComboBox()
+        load_direction.setObjectName("edit_point_load_direction")
+        load_direction.addItems(("FZ", "FX", "MY"))
+        load_direction.setCurrentText(direction)
+        value = _number_field(float(load["value"]))
+        value.setObjectName("edit_point_load_value")
+        position = _number_field(
+            float(load["position"]),
+            minimum=0,
+            maximum=beam_length,
+        )
+        position.setObjectName("edit_point_load_position")
+
+        dialog = QDialog(self)
+        dialog.setObjectName("edit_point_load_dialog")
+        dialog.setWindowTitle("Edit point load")
+        form = QFormLayout(dialog)
+        form.addRow("Beam", beam)
+        form.addRow("Direction", load_direction)
+        form.addRow("Value (N or N·m)", value)
+        form.addRow("Position (m)", position)
+        form.addRow(QLabel("Load case: default"))
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        command = (
+            f"load point {_script_token(beam.currentText())} "
+            f"direction={load_direction.currentText()} "
+            f"value={_format_number(value.value())} "
+            f"position={_format_number(position.value())}"
+        )
+        if self._load_has_explicit_option(load_index, "case", "default"):
+            command += " case=default"
+        self._replace_load_command(load_index, command)
+
+    def delete_distributed_load(self, load_index: int) -> None:
+        lines = self.script_editor.toPlainText().split("\n")
+        matched = 0
+        for index, line in enumerate(lines):
+            try:
+                tokens = shlex.split(line)
+            except ValueError:
+                continue
+            if len(tokens) >= 2 and tokens[0] == "load":
+                if matched == load_index:
+                    del lines[index]
+                    self._replace_script_text("\n".join(lines))
+                    self.statusBar().showMessage(
+                        f"Load {load_index + 1} deleted.", 3000
+                    )
+                    return
+                matched += 1
+        QMessageBox.warning(self, "Could not delete load", "The load no longer exists")
+
+    def _replace_load_command(self, load_index: int, replacement: str) -> None:
+        lines = self.script_editor.toPlainText().split("\n")
+        matched = 0
+        for index, line in enumerate(lines):
+            try:
+                tokens = shlex.split(line)
+            except ValueError:
+                continue
+            if len(tokens) >= 2 and tokens[0] == "load":
+                if matched == load_index:
+                    lines[index] = replacement
+                    candidate = "\n".join(lines)
+                    try:
+                        compile_commands(candidate)
+                    except (TypeError, ValueError) as error:
+                        QMessageBox.warning(self, "Could not edit load", str(error))
+                        return
+                    self._replace_script_text(candidate)
+                    self.statusBar().showMessage(
+                        f"Load {load_index + 1} updated.", 3000
+                    )
+                    return
+                matched += 1
+        QMessageBox.warning(self, "Could not edit load", "The load no longer exists")
+
+    def _load_has_explicit_option(
+        self, load_index: int, option: str, value: str
+    ) -> bool:
+        matched = 0
+        for line in self.script_editor.toPlainText().splitlines():
+            try:
+                tokens = shlex.split(line, comments=True)
+            except ValueError:
+                continue
+            if tokens and tokens[0] == "load":
+                if matched == load_index:
+                    return f"{option}={value}" in tokens
+                matched += 1
+        return False
+
+    def add_load(self) -> None:
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        node_ids = _record_ids(model, "nodes")
+        beam_ids = _record_ids(model, "beams")
+        if not node_ids:
+            QMessageBox.information(self, "Add load", "Create a node first.")
             return
 
         beams = model.get("beams")
@@ -1217,40 +2501,48 @@ class MainWindow(QMainWindow):
                     return float(record["length"])
             raise ValueError(f"Could not determine the length of beam {identifier!r}")
 
-        beam = QComboBox()
-        beam.setObjectName("load_beam")
-        beam.addItems(beam_ids)
+        load_type = QComboBox()
+        load_type.setObjectName("load_type")
+        load_type.addItem("Nodal load", "node")
+        if beam_ids:
+            load_type.addItem("Point load", "point")
+            load_type.addItem("Distributed load", "distributed")
+        load_type.setCurrentIndex(
+            load_type.findData("distributed" if beam_ids else "node")
+        )
+
+        target = QComboBox()
+        target.setObjectName("load_target")
         direction = QComboBox()
         direction.setObjectName("load_direction")
-        direction.addItems(("FZ", "FX"))
+        value_start_label = QLabel("Start value (N)")
         value_start = _number_field(10_000)
         value_start.setObjectName("load_value_start")
+        value_end_label = QLabel("End value (N/m)")
         value_end = _number_field(10_000)
         value_end.setObjectName("load_value_end")
+        position_start_label = QLabel("Position (m)")
         position_start = _number_field(0, minimum=0)
         position_start.setObjectName("load_position_start")
-        initial_length = beam_length(beam.currentText())
-        position_end = _number_field(initial_length, minimum=0)
+        position_end_label = QLabel("End position (m)")
+        position_end = _number_field(
+            beam_length(beam_ids[0]) if beam_ids else 0,
+            minimum=0,
+        )
         position_end.setObjectName("load_position_end")
 
-        def update_beam_length(identifier: str) -> None:
-            length = beam_length(identifier)
-            position_start.setMaximum(length)
-            position_end.setMaximum(length)
-            position_end.setValue(length)
-
-        beam.currentTextChanged.connect(update_beam_length)
-
         dialog = QDialog(self)
-        dialog.setObjectName("add_distributed_load_dialog")
-        dialog.setWindowTitle("Add distributed load")
+        dialog.setObjectName("add_load_dialog")
+        dialog.setWindowTitle("Add load")
         form = QFormLayout(dialog)
-        form.addRow("Beam", beam)
+        form.addRow("Load type", load_type)
+        target_label = QLabel("Beam")
+        form.addRow(target_label, target)
         form.addRow("Direction", direction)
-        form.addRow("Start value (N/m)", value_start)
-        form.addRow("End value (N/m)", value_end)
-        form.addRow("Start position (m)", position_start)
-        form.addRow("End position (m)", position_end)
+        form.addRow(value_start_label, value_start)
+        form.addRow(value_end_label, value_end)
+        form.addRow(position_start_label, position_start)
+        form.addRow(position_end_label, position_end)
         form.addRow(QLabel("Load case: default"))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -1259,18 +2551,85 @@ class MainWindow(QMainWindow):
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
+
+        def update_target_length() -> None:
+            if load_type.currentData() == "node" or not target.currentText():
+                position_start.setMaximum(1e12)
+                position_end.setMaximum(1e12)
+                return
+            length = beam_length(target.currentText())
+            position_start.setMaximum(length)
+            position_end.setMaximum(length)
+            position_end.setValue(length)
+
+        def update_load_fields() -> None:
+            kind = load_type.currentData()
+            is_node = kind == "node"
+            is_distributed = kind == "distributed"
+            target_label.setText("Node" if is_node else "Beam")
+            target.clear()
+            target.addItems(node_ids if is_node else beam_ids)
+            direction.clear()
+            direction.addItems(
+                ("FZ", "FX", "MY") if not is_distributed else ("FZ", "FX")
+            )
+            value_end.setVisible(is_distributed)
+            value_end_label.setVisible(is_distributed)
+            position_start.setVisible(not is_node)
+            position_start_label.setVisible(not is_node)
+            position_end.setVisible(is_distributed)
+            position_end_label.setVisible(is_distributed)
+            update_target_length()
+            if kind == "point" and target.currentText():
+                position_start.setValue(beam_length(target.currentText()) / 2)
+            elif is_distributed:
+                position_start.setValue(0)
+            update_value_units()
+
+        def update_value_units() -> None:
+            moment = direction.currentText() == "MY"
+            kind = load_type.currentData()
+            unit = "N·m" if moment else ("N/m" if kind == "distributed" else "N")
+            value_start_label.setText(
+                f"{'Start value' if kind == 'distributed' else 'Value'} ({unit})"
+            )
+            value_end_label.setText(f"End value ({unit})")
+
+        load_type.currentIndexChanged.connect(update_load_fields)
+        target.currentTextChanged.connect(update_target_length)
+        direction.currentTextChanged.connect(update_value_units)
+        update_load_fields()
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        command = (
-            f"load distributed {_script_token(beam.currentText())} "
-            f"direction={direction.currentText()} "
-            f"value_start={_format_number(value_start.value())} "
-            f"value_end={_format_number(value_end.value())} "
-            f"position_start={_format_number(position_start.value())} "
-            f"position_end={_format_number(position_end.value())} case=default"
-        )
-        self._append_model_command(command, "Could not add distributed load")
+        load_kind = load_type.currentData()
+        command_target = _script_token(target.currentText())
+        if load_kind == "node":
+            command = (
+                f"load node {command_target} direction={direction.currentText()} "
+                f"value={_format_number(value_start.value())} case=default"
+            )
+        elif load_kind == "point":
+            command = (
+                f"load point {command_target} direction={direction.currentText()} "
+                f"value={_format_number(value_start.value())} "
+                f"position={_format_number(position_start.value())}"
+            )
+        else:
+            command = _distributed_load_command(
+                target.currentText(),
+                direction.currentText(),
+                value_start.value(),
+                value_end.value(),
+                position_start.value(),
+                position_end.value(),
+                beam_length(target.currentText()),
+            )
+        self._append_model_command(command, "Could not add load")
+
+    def add_distributed_load(self) -> None:
+        """Retain the previous dialog entry point for callers and tests."""
+        self.add_load()
 
     def new_script(self) -> None:
         if not self._confirm_discard():
@@ -1292,26 +2651,101 @@ class MainWindow(QMainWindow):
         if self._append_model_command(command, "Invalid command"):
             self.command_input.clear()
 
+    def _nearest_existing_directory(self, path: Path) -> Path | None:
+        candidate = path
+        while True:
+            if candidate.is_dir():
+                return candidate
+            if candidate.parent == candidate:
+                return None
+            candidate = candidate.parent
+
+    def _configured_user_directory(self) -> Path | None:
+        mode = self._user_config.user_file_directory_mode
+        configured = self._user_config.user_file_directory.strip()
+        if mode == "none" or not configured:
+            return None
+        if mode == "relative":
+            return self._nearest_existing_directory(_PROJECT_ROOT / configured)
+        return self._nearest_existing_directory(Path(configured).expanduser())
+
+    def _open_start_directory(self) -> Path:
+        for recent in self._user_config.recent_files:
+            recent_path = Path(recent).expanduser()
+            nearest = self._nearest_existing_directory(recent_path.parent)
+            if nearest is not None:
+                return nearest
+        configured = self._configured_user_directory()
+        if configured is not None:
+            return configured
+        fallback = Path.home()
+        return fallback if fallback.is_dir() else _PROJECT_ROOT
+
+    def _record_recent_file(self, path: Path) -> None:
+        absolute = str(path.expanduser().resolve())
+        recent = [absolute]
+        recent.extend(
+            item for item in self._user_config.recent_files if item != absolute
+        )
+        self._user_config.recent_files = recent[:10]
+        save_user_config(self._config_path, self._user_config)
+        self._refresh_recent_menu()
+
+    def _refresh_recent_menu(self) -> None:
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.clear()
+        existing: list[str] = []
+        for recent in self._user_config.recent_files:
+            path = Path(recent).expanduser()
+            if not path.is_file():
+                continue
+            existing.append(recent)
+            action = self.recent_menu.addAction(path.name)
+            action.setToolTip(str(path))
+            action.triggered.connect(
+                lambda _checked=False, selected=path: self.open_recent_file(selected)
+            )
+        if not existing:
+            empty_action = self.recent_menu.addAction("(no recent files)")
+            empty_action.setEnabled(False)
+        if existing != self._user_config.recent_files:
+            self._user_config.recent_files = existing
+            save_user_config(self._config_path, self._user_config)
+
+    def open_recent_file(self, path: Path) -> None:
+        if not self._confirm_discard():
+            return
+        self.open_script_path(path)
+
     def open_script(self) -> None:
         if not self._confirm_discard():
             return
         filename, _ = QFileDialog.getOpenFileName(
-            self, "Open MyFEM script", "", "MyFEM scripts (*.mfs);;All files (*)"
+            self,
+            "Open MyFEM script",
+            str(self._open_start_directory()),
+            "MyFEM scripts (*.mfs);;All files (*)",
         )
         if not filename:
             return
-        path = Path(filename)
+        self.open_script_path(Path(filename))
+
+    def open_script_path(self, path: Path) -> bool:
+        """Open an existing .mfs script by filesystem path."""
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as error:
             QMessageBox.critical(self, "Could not open script", str(error))
-            return
+            return False
 
         self.script_editor.setPlainText(text)
         self.script_editor.document().setModified(False)
         self.current_script = path
         self._new_model = False
+        self._record_recent_file(path)
         self.statusBar().showMessage(f"Opened {path}", 3000)
+        return True
 
     def save_script(self) -> bool:
         if self.current_script is None:
@@ -1319,9 +2753,16 @@ class MainWindow(QMainWindow):
         return self._save_to(self.current_script)
 
     def save_script_as(self) -> bool:
-        suggested_path = self.current_script or Path(
-            datetime.now().astimezone().strftime("MyFEM-Model-%Y-%m-%d_%H_%M.mfs")
-        )
+        if self.current_script is not None:
+            suggested_path = self.current_script
+        else:
+            filename = (
+                datetime.now().astimezone().strftime("MyFEM-Model-%Y-%m-%d_%H_%M.mfs")
+            )
+            directory = self._configured_user_directory()
+            suggested_path = (
+                directory / filename if directory is not None else Path(filename)
+            )
         filename, _ = QFileDialog.getSaveFileName(
             self,
             "Save MyFEM script",
@@ -1336,7 +2777,11 @@ class MainWindow(QMainWindow):
         return self._save_to(path)
 
     def _save_to(self, path: Path) -> bool:
-        text = self.script_editor.toPlainText()
+        text = self._resolve_duplicate_model_definitions(
+            self.script_editor.toPlainText()
+        )
+        if text is None:
+            return False
         try:
             compile_commands(text, source_name=str(path))
             if self._new_model:
@@ -1358,6 +2803,8 @@ class MainWindow(QMainWindow):
         if self._new_model:
             self._replace_script_text(text)
             self._new_model = False
+        elif text != self.script_editor.toPlainText():
+            self._replace_script_text(text)
         self.script_editor.document().setModified(False)
         json_path = path.with_suffix(".json")
         try:
@@ -1371,6 +2818,7 @@ class MainWindow(QMainWindow):
             )
             return False
 
+        self._record_recent_file(path)
         self.statusBar().showMessage(f"Saved {path} and {json_path}", 3000)
         return True
 
@@ -1381,10 +2829,8 @@ class MainWindow(QMainWindow):
             for line in body.splitlines()
             if not (tokens := shlex.split(line, comments=True)) or tokens[0] != "model"
         ]
-        version_line = (
-            f"# Created with MyFEM GUI version {_application_version()} as of "
-            f"{now.date().isoformat()}; format_version={FORMAT_VERSION}"
-        )
+        display_version = _application_version().split("_", maxsplit=1)[0]
+        version_line = f"# Created with MyFEM GUI version {display_version}"
         return "\n".join(
             (
                 version_line,
@@ -1394,9 +2840,9 @@ class MainWindow(QMainWindow):
             )
         )
 
-    def calculate(self) -> None:
+    def calculate(self) -> bool:
         if not self.save_script() or self.current_script is None:
-            return
+            return False
 
         script_path = self.current_script
         model_path = script_path.with_suffix(".json")
@@ -1412,10 +2858,81 @@ class MainWindow(QMainWindow):
             subprocess.CalledProcessError,
         ) as error:
             QMessageBox.critical(self, "Calculation failed", str(error))
-            return
+            return False
+        try:
+            reactions = self._read_support_reactions(output_path)
+            diagrams = self._read_beam_diagrams(output_path)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(
+                self,
+                "Could not display support reactions",
+                str(error),
+            )
+            return False
+        self.canvas_2d.set_support_reactions(reactions)
+        self.canvas_2d.set_beam_diagrams(diagrams)
+        self._calculated_script_signature = self.script_editor.toPlainText()
         self.statusBar().showMessage(
             f"Calculation complete. Results saved to {output_path}", 5000
         )
+        return True
+
+    @staticmethod
+    def _read_support_reactions(
+        output_path: Path,
+    ) -> dict[str, tuple[float, float]]:
+        reactions: dict[str, tuple[float, float]] = {}
+        in_support_results = False
+        for raw_line in output_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if line == "--- Support reactions ---":
+                in_support_results = True
+                continue
+            if in_support_results and line.startswith("---"):
+                break
+            if not in_support_results or ": FX=" not in line or ", FZ=" not in line:
+                continue
+            node_id, values = line.split(": FX=", 1)
+            fx_text, fz_text = values.split(", FZ=", 1)
+            fx_text = fx_text.removesuffix(" kN").strip()
+            fz_text = fz_text.removesuffix(" kN").strip()
+            try:
+                reactions[node_id.strip()] = (float(fx_text), float(fz_text))
+            except ValueError as error:
+                raise ValueError(
+                    f"Could not parse support reaction line: {raw_line}"
+                ) from error
+        return reactions
+
+    @staticmethod
+    def _read_beam_diagrams(
+        output_path: Path,
+    ) -> dict[str, dict[str, list[tuple[float, float]]]]:
+        diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
+        current_beam: str | None = None
+        for raw_line in output_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if line.endswith(":") and not line.startswith(("  ", "-")):
+                current_beam = line[:-1]
+                diagrams.setdefault(current_beam, {})
+                continue
+            if current_beam is None or not line.startswith(
+                ("N diagram:", "V diagram:", "M diagram:")
+            ):
+                continue
+            label, value_text = line.split(":", 1)
+            value_text = value_text.rsplit(" ", 1)[0].strip()
+            try:
+                values = [float(value.strip()) for value in value_text.split(",")]
+            except ValueError as error:
+                raise ValueError(
+                    f"Could not parse beam diagram line: {raw_line}"
+                ) from error
+            key = label.strip().split()[0]
+            diagrams[current_beam][key] = [
+                (float(index), value) for index, value in enumerate(values)
+            ]
+        return diagrams
 
     def _confirm_discard(self) -> bool:
         if not self.script_editor.document().isModified():
@@ -1434,6 +2951,15 @@ class MainWindow(QMainWindow):
         return answer == QMessageBox.StandardButton.Discard
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._live_calculation_timer.stop()
+        if (
+            self._live_process is not None
+            and self._live_process.state() != QProcess.ProcessState.NotRunning
+        ):
+            self._live_process.kill()
+            self._live_process.waitForFinished(1000)
+        if self._live_temp_directory is not None:
+            self._live_temp_directory.cleanup()
         if self._confirm_discard():
             event.accept()
         else:

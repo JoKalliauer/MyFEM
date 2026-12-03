@@ -5,7 +5,7 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-12-03 22:22 CET: qwen3.5:9b(local): Added TOML user configuration and recent files
+# 2026-11-28 06:32 CET: Copilot: Added TOML user configuration and recent files
 
 """Load and save MyFEM user configuration."""
 

@@ -15,6 +15,25 @@
 # 2026-11-24 23:47 CET: Copilot: Tests timestamped save filename suggestion
 # 2026-11-24 23:51 CET: Copilot: Tests the Yes-first split confirmation
 # 2026-11-25 00:01 CET: Copilot: Tests the Help menu instructions
+# 2026-11-25 19:18 CET: Copilot: Tests distributed load canvas display
+# 2026-11-27 19:49 CET: Copilot: Tests red nodes and outlined distributed loads
+# 2026-11-27 20:17 CET: Copilot: Tests opening scripts by filesystem path
+# 2026-11-27 20:22 CET: Copilot: Tests zero N diagrams and toolbar button placement
+# 2026-11-27 20:27 CET: Copilot: Tests automatic calculation and diagram toggle
+# 2026-11-28 06:32 CET: Copilot: Tests recent files, preferences, and .mfs help
+# 2026-11-28 06:36 CET: Copilot: Tests automatic beam endpoints and doubled node snapping
+# 2026-11-28 06:45 CET: Copilot: Tests beam node creation outside existing-node snap radius
+# 2026-11-28 22:03 CET: Copilot: Tests nodal and point load input
+# 2026-12-01 20:12 CET: Copilot: Tests Delete-key removal of selected canvas objects
+# 2026-12-01 20:24 CET: Copilot: Tests material and section management actions
+# 2026-12-02 15:04 CET: Copilot: Tests the shortened generated model version comment
+# 2026-12-01 19:42 CET: Copilot: Tests canvas editing of nodal and point loads
+# 2026-12-01 19:57 CET: Copilot: Tests live background calculation
+# 2026-12-02 15:07 CET: Copilot: Tests concise distributed-load commands
+# 2026-12-02 23:40 CET: Copilot: Tests duplicate support resolution in GUI saves
+# 2026-12-02 23:55 CET: Copilot: Tests duplicate node and beam resolution
+# 2026-12-02 23:59 CET: Copilot: Tests default distributed-load direction handling
+# 2026-12-02 23:59 CET: Copilot: Tests point-load case and modulus formatting
 
 import json
 import os
@@ -25,7 +44,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QDesktopServices, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -41,6 +60,8 @@ from PySide6.QtWidgets import (
     QGraphicsSimpleTextItem,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -49,9 +70,12 @@ from PySide6.QtWidgets import (
 )
 
 from myfem.gui.__main__ import _configure_wayland_textinput_logging
-from myfem.gui.main_window import MainWindow, _application_version
+from myfem.gui.main_window import (
+    MainWindow,
+    _application_version,
+    _script_token,
+)
 from myfem.script import compile_commands
-from myfem.versioning import FORMAT_VERSION
 
 REFERENCE_SCRIPT = (
     Path(__file__).parent
@@ -94,8 +118,8 @@ def test_gui_command_is_saved_and_generates_json(
     script_path = tmp_path / "model.mfs"
     assert window._save_to(script_path)
     saved_lines = script_path.read_text(encoding="utf-8").splitlines()
-    assert saved_lines[0].startswith("# Created with MyFEM GUI version ")
-    assert f"format_version={FORMAT_VERSION}" in saved_lines[0]
+    display_version = _application_version().split("_", maxsplit=1)[0]
+    assert saved_lines[0] == (f"# Created with MyFEM GUI version {display_version}")
     assert saved_lines[1].startswith("# Created: ")
     assert saved_lines[2] == "model 2D xz x=right z=down"
     assert saved_lines[3] == "node N1 x=0 z=0"
@@ -105,6 +129,90 @@ def test_gui_command_is_saved_and_generates_json(
     data = json.loads(output_path.read_text(encoding="utf-8"))
     assert data["nodes"] == [{"id": "N1", "x": 0.0, "y": 0.0, "z": 0.0}]
     assert window.script_editor.toPlainText().splitlines() == saved_lines
+    window.close()
+
+
+def test_open_script_path_loads_existing_file(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    script_path = tmp_path / "existing.mfs"
+    script_path.write_text(
+        "node N1 x=0 z=0\n",
+        encoding="utf-8",
+    )
+    window = MainWindow()
+
+    assert window.open_script_path(script_path)
+    assert window.current_script == script_path
+    assert window.script_editor.toPlainText() == "node N1 x=0 z=0\n"
+    assert not window._new_model
+    window.close()
+
+
+def test_open_dialog_starts_at_recent_file_parent(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing_parent = tmp_path / "existing"
+    existing_parent.mkdir()
+    missing_parent = existing_parent / "missing"
+    config_path = tmp_path / "config.toml"
+    window = MainWindow(config_path=config_path)
+    window._user_config.recent_files = [str(missing_parent / "old.mfs")]
+    selected_directory: list[str] = []
+
+    def cancel_open_dialog(*args: object) -> tuple[str, str]:
+        selected_directory.append(str(args[2]))
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", cancel_open_dialog)
+    window.open_script()
+
+    assert selected_directory == [str(existing_parent)]
+    window.close()
+
+
+def test_save_does_not_create_missing_default_directory(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing_directory = tmp_path / "missing" / "models"
+    config_path = tmp_path / "config.toml"
+    window = MainWindow(config_path=config_path)
+    window._user_config.user_file_directory_mode = "absolute"
+    window._user_config.user_file_directory = str(missing_directory)
+    suggested_paths: list[str] = []
+
+    def cancel_save_dialog(*args: object) -> tuple[str, str]:
+        suggested_paths.append(str(args[2]))
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", cancel_save_dialog)
+    window.save_script_as()
+
+    assert suggested_paths
+    assert not missing_directory.exists()
+    window.close()
+
+
+def test_preferences_can_disable_default_directory(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = tmp_path / "config.toml"
+    window = MainWindow(config_path=config_path)
+
+    def inspect_preferences(dialog: QDialog) -> QDialog.DialogCode:
+        mode = dialog.findChild(QComboBox)
+        assert mode is not None
+        mode.setCurrentIndex(mode.findData("none"))
+        directory = dialog.findChild(QLineEdit)
+        assert directory is not None
+        assert not directory.isEnabled()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", inspect_preferences)
+    window.show_preferences()
+
+    assert window._user_config.user_file_directory_mode == "none"
+    assert config_path.is_file()
     window.close()
 
 
@@ -170,11 +278,14 @@ def test_toolbar_icons_load_and_new_clears_document(
         window.add_beam_action,
         window.add_support_action,
         window.add_load_action,
+        window.manage_materials_action,
+        window.manage_sections_action,
         window.calculate_action,
     ):
         assert not action.icon().isNull()
         assert window.file_toolbar.widgetForAction(action) is not None
-    assert window.file_toolbar.actions() == [
+    actions = window.file_toolbar.actions()
+    assert actions[:11] == [
         window.new_action,
         window.open_action,
         window.save_action,
@@ -183,8 +294,14 @@ def test_toolbar_icons_load_and_new_clears_document(
         window.add_beam_action,
         window.add_support_action,
         window.add_load_action,
+        window.manage_materials_action,
+        window.manage_sections_action,
         window.calculate_action,
     ]
+    assert actions[11].isSeparator()
+    assert window.file_toolbar.widgetForAction(actions[12]) is window.result_n_button
+    assert window.file_toolbar.widgetForAction(actions[13]) is window.result_v_button
+    assert window.file_toolbar.widgetForAction(actions[14]) is window.result_m_button
 
     window.new_action.trigger()
 
@@ -246,11 +363,135 @@ def test_toolbar_dialogs_append_complete_model_commands(
         "node N2 x=8 z=0",
         "beam B1 N1 N2",
         "support N1 DX=true DZ=true RY=false",
-        (
-            "load distributed B1 direction=FZ value_start=10000 value_end=10000 "
-            "position_start=0 position_end=8 case=default"
-        ),
+        "load distributed B1 value_start=10000 value_end=10000",
     ]
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_partial_distributed_load_writes_only_non_default_positions(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText("node N1 x=0 z=0\nnode N2 x=8 z=0\nbeam B1 N1 N2")
+
+    def accept_partial_load(dialog: QDialog) -> QDialog.DialogCode:
+        start = dialog.findChild(QDoubleSpinBox, "load_position_start")
+        end = dialog.findChild(QDoubleSpinBox, "load_position_end")
+        assert start is not None
+        assert end is not None
+        start.setValue(1.25)
+        end.setValue(7.5)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_partial_load)
+    window.add_load()
+
+    assert window.script_editor.toPlainText().splitlines()[-1] == (
+        "load distributed B1 value_start=10000 value_end=10000 "
+        "position_start=1.25 position_end=7.5"
+    )
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_edited_distributed_load_uses_selected_beam_length(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "node N3 x=12 z=0\n"
+        "beam B1 N1 N2\n"
+        "beam B2 N1 N3\n"
+        "load distributed B1 direction=FZ value_start=1000 value_end=1000 "
+        "position_start=0 position_end=8 case=default"
+    )
+
+    def accept_edit(dialog: QDialog) -> QDialog.DialogCode:
+        beam = dialog.findChild(QComboBox, "edit_load_beam")
+        end = dialog.findChild(QDoubleSpinBox, "edit_load_position_end")
+        assert beam is not None
+        assert end is not None
+        beam.setCurrentText("B2")
+        end.setValue(12)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_edit)
+    window.edit_distributed_load(0)
+
+    assert window.script_editor.toPlainText().splitlines()[-1] == (
+        "load distributed B2 direction=FZ value_start=1000 value_end=1000"
+    )
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_edit_distributed_load_keeps_implicit_fz_omitted(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "load distributed B1 value_start=1000 value_end=1000"
+    )
+    monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
+
+    window.edit_distributed_load(0)
+
+    assert window.script_editor.toPlainText().splitlines()[-1] == (
+        "load distributed B1 value_start=1000 value_end=1000"
+    )
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("load_type", "direction", "expected_prefix"),
+    (
+        ("node", "MY", "load node N1 direction=MY"),
+        ("point", "MY", "load point B1 direction=MY"),
+        ("distributed", "FZ", "load distributed B1 value_start=10000"),
+        ("distributed", "FX", "load distributed B1 direction=FX"),
+    ),
+)
+def test_load_dialog_selects_nodal_point_and_distributed_loads(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    load_type: str,
+    direction: str,
+    expected_prefix: str,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText("node N1 x=0 z=0\nnode N2 x=8 z=0\nbeam B1 N1 N2")
+
+    def accept_load_dialog(dialog: QDialog) -> QDialog.DialogCode:
+        type_combo = dialog.findChild(QComboBox, "load_type")
+        direction_combo = dialog.findChild(QComboBox, "load_direction")
+        assert type_combo is not None
+        assert direction_combo is not None
+        type_combo.setCurrentIndex(type_combo.findData(load_type))
+        directions = [
+            direction_combo.itemText(index) for index in range(direction_combo.count())
+        ]
+        assert ("MY" in directions) == (load_type != "distributed")
+        direction_combo.setCurrentText(direction)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_load_dialog)
+    window.add_load()
+
+    command = window.script_editor.toPlainText().splitlines()[-1]
+    assert command.startswith(expected_prefix)
+    if load_type == "point":
+        assert "case=default" not in command
+    assert compile_commands(window.script_editor.toPlainText())["loads"]
     window.script_editor.document().setModified(False)
     window.close()
 
@@ -311,6 +552,95 @@ def test_2d_canvas_adds_snapped_nodes_and_beam(qapp: QApplication) -> None:
         "node N1 x=1 z=-0.5",
         "node N2 x=4 z=0",
         "beam B1 N1 N2",
+    ]
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_2d_canvas_beam_adds_end_nodes_to_empty_model(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+
+    beam_icon = window.file_toolbar.widgetForAction(window.add_beam_action)
+    assert beam_icon is not None
+    QTest.mouseClick(beam_icon, Qt.MouseButton.LeftButton)
+
+    for x, z in ((1.24, -0.74), (4.1, -0.24)):
+        position = window.canvas_2d.mapFromScene(QPointF(x * 30, z * 30))
+        QTest.mouseClick(
+            window.canvas_2d.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=position,
+        )
+
+    assert window.script_editor.toPlainText().splitlines() == [
+        "node N1 x=1 z=-0.5",
+        "node N2 x=4 z=0",
+        "beam B1 N1 N2",
+    ]
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_2d_canvas_beam_uses_double_node_snap_radius(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    window.script_editor.setPlainText("node N1 x=0 z=0\nnode N2 x=4 z=0\n")
+    qapp.processEvents()
+
+    beam_icon = window.file_toolbar.widgetForAction(window.add_beam_action)
+    assert beam_icon is not None
+    QTest.mouseClick(beam_icon, Qt.MouseButton.LeftButton)
+
+    for x, z in ((0.7, 0.2), (3.3, -0.2)):
+        position = window.canvas_2d.mapFromScene(QPointF(x * 30, z * 30))
+        QTest.mouseClick(
+            window.canvas_2d.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=position,
+        )
+
+    assert window.script_editor.toPlainText().splitlines() == [
+        "node N1 x=0 z=0",
+        "node N2 x=4 z=0",
+        "beam B1 N1 N2",
+    ]
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_2d_canvas_beam_creates_node_when_outside_existing_snap_radius(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    window.show()
+    qapp.processEvents()
+    window.script_editor.setPlainText("node N1 x=0 z=0\nnode N2 x=4 z=0\n")
+    qapp.processEvents()
+
+    beam_icon = window.file_toolbar.widgetForAction(window.add_beam_action)
+    assert beam_icon is not None
+    QTest.mouseClick(beam_icon, Qt.MouseButton.LeftButton)
+
+    for x, z in ((1.24, -0.74), (4.1, -0.24)):
+        position = window.canvas_2d.mapFromScene(QPointF(x * 30, z * 30))
+        QTest.mouseClick(
+            window.canvas_2d.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=position,
+        )
+
+    assert window.script_editor.toPlainText().splitlines() == [
+        "node N1 x=0 z=0",
+        "node N2 x=4 z=0",
+        "node N3 x=1 z=-0.5",
+        "beam B1 N3 N2",
     ]
     window.script_editor.document().setModified(False)
     window.close()
@@ -574,6 +904,187 @@ def test_adding_support_with_all_2d_restraints_free_adds_nothing(
     window.close()
 
 
+def test_saving_identical_duplicate_supports_removes_duplicate(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow()
+    window._new_model = False
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "support N1 DX=true DZ=true RY=false\n"
+        "support N1 DX=true DY=true DZ=true RX=true RY=false RZ=true"
+    )
+    path = tmp_path / "duplicate_support.mfs"
+
+    assert window._save_to(path)
+
+    assert path.read_text(encoding="utf-8").splitlines() == [
+        "node N1 x=0 z=0",
+        "support N1 DX=true DZ=true RY=false",
+    ]
+    assert (
+        window.script_editor.toPlainText().splitlines()
+        == path.read_text(encoding="utf-8").splitlines()
+    )
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected_support"),
+    (
+        (
+            QMessageBox.StandardButton.Yes,
+            "support N1 DX=true DZ=false RY=false",
+        ),
+        (
+            QMessageBox.StandardButton.No,
+            "support N1 DX=true DZ=true RY=false",
+        ),
+    ),
+)
+def test_saving_conflicting_supports_prompts_to_replace_or_keep(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    choice: QMessageBox.StandardButton,
+    expected_support: str,
+) -> None:
+    window = MainWindow()
+    window._new_model = False
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "support N1 DX=true DZ=true RY=false\n"
+        "support N1 DX=true DZ=false RY=false"
+    )
+    path = tmp_path / "conflicting_support.mfs"
+    questions: list[str] = []
+
+    def answer_question(
+        _parent: object,
+        title: str,
+        text: str,
+        *_args: object,
+    ) -> QMessageBox.StandardButton:
+        questions.append(f"{title}: {text}")
+        return choice
+
+    monkeypatch.setattr(QMessageBox, "question", answer_question)
+
+    assert window._save_to(path)
+
+    assert len(questions) == 1
+    assert expected_support in window.script_editor.toPlainText().splitlines()
+    saved_supports = [
+        line
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("support ")
+    ]
+    assert saved_supports == [expected_support]
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "source", "choice", "expected_definition"),
+    (
+        (
+            "node",
+            ("node N1 x=0 z=0\nnode N2 x=1 z=0\nbeam B1 N1 N2\nnode N2 x=3 z=2"),
+            QMessageBox.StandardButton.Yes,
+            "node N2 x=3 z=2",
+        ),
+        (
+            "node",
+            ("node N1 x=0 z=0\nnode N2 x=1 z=0\nbeam B1 N1 N2\nnode N2 x=3 z=2"),
+            QMessageBox.StandardButton.No,
+            "node N2 x=1 z=0",
+        ),
+        (
+            "beam",
+            (
+                "node N1 x=0 z=0\n"
+                "node N2 x=1 z=0\n"
+                "node N3 x=2 z=0\n"
+                "beam B1 N1 N2\n"
+                "beam B1 N2 N3"
+            ),
+            QMessageBox.StandardButton.Yes,
+            "beam B1 N2 N3",
+        ),
+        (
+            "beam",
+            (
+                "node N1 x=0 z=0\n"
+                "node N2 x=1 z=0\n"
+                "node N3 x=2 z=0\n"
+                "beam B1 N1 N2\n"
+                "beam B1 N2 N3"
+            ),
+            QMessageBox.StandardButton.No,
+            "beam B1 N1 N2",
+        ),
+    ),
+)
+def test_saving_conflicting_nodes_and_beams_prompts_to_replace_or_keep(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    source: str,
+    choice: QMessageBox.StandardButton,
+    expected_definition: str,
+) -> None:
+    window = MainWindow()
+    window._new_model = False
+    window.script_editor.setPlainText(source)
+    path = tmp_path / f"duplicate_{kind}.mfs"
+    questions: list[str] = []
+
+    def answer_question(
+        _parent: object,
+        title: str,
+        text: str,
+        *_args: object,
+    ) -> QMessageBox.StandardButton:
+        questions.append(f"{title}: {text}")
+        return choice
+
+    monkeypatch.setattr(QMessageBox, "question", answer_question)
+
+    assert window._save_to(path)
+
+    assert len(questions) == 1
+    lines = window.script_editor.toPlainText().splitlines()
+    assert lines.count(expected_definition) == 1
+    assert sum(line.startswith(f"{kind} ") for line in lines) == (
+        2 if kind == "node" else 1
+    )
+    assert path.read_text(encoding="utf-8").splitlines() == lines
+    window.close()
+
+
+def test_saving_identical_duplicate_nodes_and_beams_removes_duplicates(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow()
+    window._new_model = False
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "node N1 x=0.0 y=0 z=0.0\n"
+        "node N2 x=1 z=0\n"
+        "beam B1 N1 N2\n"
+        "beam B1 N1 N2 material=default section=default"
+    )
+    path = tmp_path / "identical_nodes_beams.mfs"
+
+    assert window._save_to(path)
+
+    lines = window.script_editor.toPlainText().splitlines()
+    assert sum(line.startswith("node N1 ") for line in lines) == 1
+    assert sum(line.startswith("beam B1 ") for line in lines) == 1
+    assert path.read_text(encoding="utf-8").splitlines() == lines
+    window.close()
+
+
 def test_escape_returns_to_select_mode_from_focused_editor(
     qapp: QApplication,
 ) -> None:
@@ -734,6 +1245,52 @@ def test_double_click_beam_edits_end_node_and_preserves_properties(
     window.close()
 
 
+def test_edit_beam_accepts_property_definitions_after_beam(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "material Stahl_JK E=210E9 G=80770000000 nu=0.25 rho=78500\n"
+        "section test_JK A=0.01491 I_yy=0.000252 I_zz=8.6e-05 I_T=2e-06"
+    )
+
+    def accept_beam_edit(dialog: QDialog) -> QDialog.DialogCode:
+        material = dialog.findChild(QComboBox, "edit_beam_material")
+        section = dialog.findChild(QComboBox, "edit_beam_section")
+        assert material is not None
+        assert section is not None
+        material.setCurrentText("Stahl_JK")
+        section.setCurrentText("test_JK")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_beam_edit)
+    window.edit_beam("B1")
+
+    model = compile_commands(window.script_editor.toPlainText())
+    assert model["beams"][0]["material"] == "Stahl_JK"
+    assert model["beams"][0]["section"] == "test_JK"
+    lines = window.script_editor.toPlainText().splitlines()
+    beam_index = next(
+        index for index, line in enumerate(lines) if line.startswith("beam B1 ")
+    )
+    material_index = next(
+        index
+        for index, line in enumerate(lines)
+        if line.startswith("material Stahl_JK ")
+    )
+    section_index = next(
+        index for index, line in enumerate(lines) if line.startswith("section test_JK ")
+    )
+    assert material_index < beam_index
+    assert section_index < beam_index
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
 def test_double_click_support_edits_2d_restraint_and_preserves_other_dofs(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -769,6 +1326,322 @@ def test_double_click_support_edits_2d_restraint_and_preserves_other_dofs(
     assert support["RX"] is False
     assert support["RZ"] is False
     window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_beam_diagrams_are_parsed_from_output(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    output_path = tmp_path / "model.out"
+    output_path.write_text(
+        "=== RESULTS: SLS ===\n"
+        "--- Beam results ---\n"
+        "B1:\n"
+        "  N diagram: 0.00, -1.00, -2.00 kN\n"
+        "  V diagram: 4.00, 3.00, 2.00 kN\n"
+        "  M diagram: 0.00, 5.00, 0.00 kNm\n",
+        encoding="utf-8",
+    )
+
+    diagrams = MainWindow._read_beam_diagrams(output_path)
+    assert diagrams["B1"]["N"] == [(0.0, 0.0), (1.0, -1.0), (2.0, -2.0)]
+    assert diagrams["B1"]["V"][2] == (2.0, 2.0)
+    assert diagrams["B1"]["M"][1] == (1.0, 5.0)
+
+
+def test_result_diagram_buttons_are_checkable(qapp: QApplication) -> None:
+    window = MainWindow()
+    window._calculated_script_signature = window.script_editor.toPlainText()
+
+    assert window.result_n_button.isCheckable()
+    assert window.result_v_button.isCheckable()
+    assert window.result_m_button.isCheckable()
+
+    window.result_m_button.click()
+    assert window.result_m_button.isChecked()
+    assert not window.result_n_button.isChecked()
+    assert not window.result_v_button.isChecked()
+    window.result_m_button.click()
+    assert not window.result_m_button.isChecked()
+    assert window.canvas_2d._result_diagram is None
+    window.close()
+
+
+def test_selecting_result_diagram_calculates_when_needed(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "node N1 x=-8 z=2\nnode N2 x=0 z=2\nbeam B1 N1 N2\n"
+    )
+    calculation_requested = False
+
+    def fake_calculate() -> bool:
+        nonlocal calculation_requested
+        calculation_requested = True
+        window._calculated_script_signature = window.script_editor.toPlainText()
+        window.canvas_2d.set_beam_diagrams(
+            {"B1": {"N": [(float(index), 0.0) for index in range(11)]}}
+        )
+        return True
+
+    monkeypatch.setattr(window, "calculate", fake_calculate)
+    window.result_n_button.click()
+
+    assert calculation_requested
+    assert window.result_n_button.isChecked()
+    window.close()
+
+
+def test_result_diagram_handles_zero_values(qapp: QApplication) -> None:
+    window = MainWindow()
+    model = compile_commands(
+        "node N1 x=-8 y=0 z=2\nnode N2 x=0 y=0 z=2\nbeam B1 N1 N2\n"
+    )
+    window.canvas_2d.set_model(model)
+    window.canvas_2d.set_beam_diagrams(
+        {"B1": {"N": [(float(index), 0.0) for index in range(11)]}}
+    )
+    window._calculated_script_signature = window.script_editor.toPlainText()
+
+    window.result_n_button.click()
+    assert window.result_n_button.isChecked()
+    window.close()
+
+
+def test_load_can_be_deleted_through_canvas_context_action(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "node N1 x=0 y=0 z=0\n"
+        "node N2 x=8 y=0 z=0\n"
+        "beam B1 N1 N2\n"
+        "load distributed B1 direction=FZ value_start=10000 "
+        "value_end=10000 position_start=0 position_end=8 case=default"
+    )
+    window.delete_distributed_load(0)
+
+    assert "load distributed" not in window.script_editor.toPlainText()
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_point_load_can_be_deleted_after_a_nodal_load(qapp: QApplication) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "load node N1 direction=MY value=1000 case=default\n"
+        "load point B1 direction=MY value=500 position=4 case=default"
+    )
+
+    window.delete_distributed_load(1)
+
+    loads = compile_commands(window.script_editor.toPlainText())["loads"]
+    assert len(loads) == 1
+    assert loads[0]["type"] == "node"
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("load_command", "load_index", "dialog_name", "value_name", "updated_value"),
+    (
+        (
+            "load node N1 direction=FZ value=1000 case=default",
+            0,
+            "edit_nodal_load_dialog",
+            "edit_nodal_load_value",
+            2500.0,
+        ),
+        (
+            "load point B1 direction=MY value=800 position=4 case=default",
+            0,
+            "edit_point_load_dialog",
+            "edit_point_load_value",
+            1200.0,
+        ),
+    ),
+)
+def test_nodal_and_point_loads_can_be_edited_through_canvas(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    load_command: str,
+    load_index: int,
+    dialog_name: str,
+    value_name: str,
+    updated_value: float,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        f"node N1 x=0 z=0\nnode N2 x=8 z=0\nbeam B1 N1 N2\n{load_command}"
+    )
+
+    def accept_edit_dialog(dialog: QDialog) -> QDialog.DialogCode:
+        assert dialog.objectName() == dialog_name
+        value = dialog.findChild(QDoubleSpinBox, value_name)
+        assert value is not None
+        value.setValue(updated_value)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_edit_dialog)
+    window.edit_load(load_index)
+
+    loads = compile_commands(window.script_editor.toPlainText())["loads"]
+    assert loads[0]["value"] == updated_value
+    if dialog_name == "edit_point_load_dialog":
+        point_line = next(
+            line
+            for line in window.script_editor.toPlainText().splitlines()
+            if line.startswith("load point ")
+        )
+        assert point_line.endswith("case=default")
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_canvas_prefers_a_node_over_load_at_the_same_position(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    model = compile_commands(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "load node N1 direction=FZ value=1000 case=default"
+    )
+    window.canvas_2d.set_model(model)
+    position = QPointF(0, 0)
+
+    assert window.canvas_2d._object_at(position) == ("node", "N1")
+    window.close()
+
+
+def test_canvas_prefers_load_arrow_over_node_and_beam(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    model = compile_commands(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "load node N1 direction=FZ value=1000 case=default"
+    )
+    window.canvas_2d.set_model(model)
+    position = QPointF(0, -24)
+
+    assert window.canvas_2d._object_at(position) == ("load", "0")
+    window.close()
+
+
+def test_support_reactions_are_parsed_from_output(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    output_path = tmp_path / "model.out"
+    output_path.write_text(
+        "=== RESULTS: SLS ===\n"
+        "--- Support reactions ---\n"
+        "N1: FX=12.34 kN, FZ=-40.00 kN\n"
+        "N2: FX=-1.25 kN, FZ=40.00 kN\n"
+        "--- Beam results ---\n",
+        encoding="utf-8",
+    )
+
+    assert MainWindow._read_support_reactions(output_path) == {
+        "N1": (12.34, -40.0),
+        "N2": (-1.25, 40.0),
+    }
+
+
+def test_2d_canvas_displays_support_reactions(qapp: QApplication) -> None:
+    window = MainWindow()
+    model = compile_commands(
+        "node N1 x=0 y=0 z=0\n"
+        "node N2 x=8 y=0 z=0\n"
+        "beam B1 N1 N2\n"
+        "support N1 DX=true DZ=true RY=false\n"
+        "support N2 DX=false DZ=true RY=false"
+    )
+    window.canvas_2d.set_model(model)
+    window.canvas_2d.set_support_reactions({"N1": (12.34, -40.0), "N2": (0.0, 40.0)})
+
+    reaction_labels = [
+        item.text()
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsSimpleTextItem)
+        and item.brush().color().name() == "#2e7d32"
+    ]
+    assert "Rx = 12.34 kN" in reaction_labels
+    assert "Rz = -40.00 kN" in reaction_labels
+    assert "Rz = 40.00 kN" in reaction_labels
+    window.close()
+
+
+def test_2d_canvas_displays_distributed_loads(qapp: QApplication) -> None:
+    window = MainWindow()
+    model = compile_commands(
+        "node N1 x=0 y=0 z=0\n"
+        "node N2 x=8 y=0 z=0\n"
+        "beam B1 N1 N2\n"
+        "load distributed B1 direction=FZ value_start=10000 "
+        "value_end=10000 position_start=0 position_end=8 case=default"
+    )
+    window.canvas_2d.set_model(model)
+
+    load_lines = [
+        item
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsLineItem)
+        and item.pen().color().name() == "#1976d2"
+    ]
+    load_regions = [
+        item
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsPolygonItem)
+        and item.pen().color().name() == "#1976d2"
+        and item.brush().style() == Qt.BrushStyle.NoBrush
+    ]
+    load_labels = [
+        item.text()
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsSimpleTextItem)
+        and item.brush().color().name() == "#1976d2"
+    ]
+    node_fills = [
+        item
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsEllipseItem)
+        and item.brush().color().name() == "#c62828"
+    ]
+
+    assert len(load_lines) >= 3
+    assert len(load_regions) == 1
+    assert len(node_fills) == 2
+    assert load_labels == ["FZ 10 kN/m"]
+    window.close()
+
+
+def test_2d_canvas_displays_nodal_and_point_moments(qapp: QApplication) -> None:
+    window = MainWindow()
+    model = compile_commands(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "load node N1 direction=MY value=1200 case=default\n"
+        "load point B1 direction=MY value=800 position=4 case=default"
+    )
+    window.canvas_2d.set_model(model)
+
+    load_labels = [
+        item.text()
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsSimpleTextItem)
+        and item.brush().color().name() == "#1976d2"
+    ]
+
+    assert set(load_labels) == {"MY +1.2 kN·m", "MY +800 N·m"}
     window.close()
 
 
@@ -905,8 +1778,10 @@ def test_help_menu_shows_attributions_version_and_manual_update(
 ) -> None:
     window = MainWindow()
     assert window.help_menu.title() == "&Help"
+    assert window.settings_menu.title() == "&Settings"
     assert [action.text() for action in window.help_menu.actions()] == [
         "&GUI instructions...",
+        "&MyFEM .mfs documentation...",
         "&Update instructions...",
         "&About MyFEM",
         "",
@@ -960,6 +1835,17 @@ def test_help_menu_shows_attributions_version_and_manual_update(
     assert _application_version() in messages["MyFEM update instructions"]
     assert "git pull --ff-only" in messages["MyFEM update instructions"]
     assert "not installed automatically" in messages["MyFEM update instructions"]
+
+    documentation_urls: list[str] = []
+    monkeypatch.setattr(
+        QDesktopServices,
+        "openUrl",
+        lambda url: documentation_urls.append(url.toLocalFile()) or True,
+    )
+    window.mfs_documentation_action.trigger()
+    assert documentation_urls == [
+        str(Path(__file__).parents[1] / "docs" / "mfs" / "README.md")
+    ]
     window.close()
 
 
@@ -980,3 +1866,178 @@ def test_calculate_creates_same_basename_outputs(
     assert "My max/min: 80.00 / 0.00 kNm" in output
     assert "dz max: 10.09 mm" in output
     window.close()
+
+
+def test_live_calculation_timer_schedules_unsaved_model(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    window.show()
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "support N1 DX=true DZ=true RY=false\n"
+        "support N2 DX=false DZ=true RY=false"
+    )
+
+    assert window.current_script is None
+    assert window._live_calculation_timer.isActive()
+    assert window._live_signature_pending == window.script_editor.toPlainText()
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("selected_kind", "selected_id", "expected_removed"),
+    (
+        ("node", "N1", "node N1"),
+        ("beam", "B1", "beam B1"),
+        ("support", "N1", "support N1"),
+        ("load", "0", "load distributed"),
+    ),
+)
+def test_delete_key_removes_selected_canvas_object(
+    qapp: QApplication,
+    selected_kind: str,
+    selected_id: str,
+    expected_removed: str,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\n"
+        "node N2 x=8 z=0\n"
+        "beam B1 N1 N2\n"
+        "support N1 DX=true DZ=true RY=false\n"
+        "load distributed B1 direction=FZ value_start=1000 "
+        "value_end=1000 position_start=0 position_end=8 case=default"
+    )
+    window.canvas_2d.set_model(compile_commands(window.script_editor.toPlainText()))
+    window.canvas_2d._select_object((selected_kind, selected_id))
+
+    QTest.keyClick(window, Qt.Key.Key_Delete)
+
+    remaining = window.script_editor.toPlainText()
+    assert expected_removed not in remaining
+    assert window.canvas_2d.selected_object() is None
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_material_and_section_actions_have_toolbar_icons(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    for action in (
+        window.manage_materials_action,
+        window.manage_sections_action,
+    ):
+        assert not action.icon().isNull()
+        assert window.file_toolbar.widgetForAction(action) is not None
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("manager_name", "dialog_name", "list_name", "identifier_name", "command"),
+    (
+        (
+            "manage_materials",
+            "manage_materials_dialog",
+            "materials_list",
+            "material_id",
+            "material test E=210E9 G=80770E6 nu=0.3 rho=7850",
+        ),
+        (
+            "manage_sections",
+            "manage_sections_dialog",
+            "sections_list",
+            "section_id",
+            "section test A=0.01 I_yy=0.001 I_zz=0.0005 I_T=0.0001",
+        ),
+    ),
+)
+def test_property_dialogs_append_complete_definitions(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    manager_name: str,
+    dialog_name: str,
+    list_name: str,
+    identifier_name: str,
+    command: str,
+) -> None:
+    window = MainWindow()
+    existing_command = (
+        "material existing E=200 G=80 nu=0.25 rho=7800"
+        if manager_name == "manage_materials"
+        else "section existing A=0.02 I_yy=0.002 I_zz=0.001 I_T=0.0002"
+    )
+    window.script_editor.setPlainText(existing_command)
+
+    def accept_dialog(dialog: QDialog) -> QDialog.DialogCode:
+        assert dialog.objectName() == dialog_name
+        list_widget = dialog.findChild(QListWidget, list_name)
+        assert list_widget is not None
+        assert list_widget.currentItem() is not None
+        new_button = dialog.findChild(
+            QPushButton,
+            "new_material_button"
+            if manager_name == "manage_materials"
+            else "new_section_button",
+        )
+        assert new_button is not None
+        new_button.click()
+        assert list_widget.currentItem() is None
+        identifier = dialog.findChild(QLineEdit, identifier_name)
+        assert identifier is not None
+        if manager_name == "manage_materials":
+            identifier.setText("test")
+            elastic_modulus = dialog.findChild(QDoubleSpinBox, "material_E")
+            shear_modulus = dialog.findChild(QDoubleSpinBox, "material_G")
+            poisson_ratio = dialog.findChild(QDoubleSpinBox, "material_nu")
+            density = dialog.findChild(QDoubleSpinBox, "material_rho")
+            assert elastic_modulus is not None
+            assert shear_modulus is not None
+            assert poisson_ratio is not None
+            assert density is not None
+            elastic_modulus.setValue(210_000_000_000)
+            shear_modulus.setValue(80_770_000_000)
+            poisson_ratio.setValue(0.3)
+            density.setValue(7850)
+        else:
+            identifier.setText("test")
+            area = dialog.findChild(QDoubleSpinBox, "section_A")
+            i_yy = dialog.findChild(QDoubleSpinBox, "section_I_yy")
+            i_zz = dialog.findChild(QDoubleSpinBox, "section_I_zz")
+            i_t = dialog.findChild(QDoubleSpinBox, "section_I_T")
+            assert area is not None
+            assert i_yy is not None
+            assert i_zz is not None
+            assert i_t is not None
+            area.setValue(0.01)
+            i_yy.setValue(0.001)
+            i_zz.setValue(0.0005)
+            i_t.setValue(0.0001)
+        save_button = next(
+            button
+            for button in dialog.findChildren(QPushButton)
+            if button.text() == "Save"
+        )
+        save_button.click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept_dialog)
+    getattr(window, manager_name)()
+
+    lines = window.script_editor.toPlainText().splitlines()
+    assert existing_command in lines
+    assert command in lines
+    compile_commands(window.script_editor.toPlainText())
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+@pytest.mark.parametrize("quoted_name", ('"QS1"', "'QS1'", "QS1"))
+def test_script_token_removes_surrounding_identifier_quotes(
+    quoted_name: str,
+) -> None:
+    assert _script_token(quoted_name) == "QS1"
