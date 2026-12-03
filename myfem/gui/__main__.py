@@ -7,9 +7,11 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-11-22 18:45 CET: Copilot: Added the GUI application entry point
 # 2026-11-23 22:17 CET: Copilot: Filtered repetitive Wayland text-input warnings
+# 2026-12-03 22:06 CET Qwen3.5:9b (local): Opens a supplied .mfs path at startup
 
 import os
 import sys
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
@@ -38,6 +40,10 @@ def main() -> int:
     application = QApplication(sys.argv)
     window = MainWindow()
     window.show()
+    if len(sys.argv) > 1:
+        script_path = Path(sys.argv[-1]).expanduser()
+        if script_path.suffix.lower() == ".mfs":
+            window.open_script_path(script_path)
     return application.exec()
 
 

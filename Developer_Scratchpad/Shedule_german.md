@@ -126,4 +126,5 @@ Zweizeilige Icon-Leiste.
   C Biegemoment anzeigen
   D Durchbiegung anzeigen
   
-  
+  # todo
+  lasten mit klick editierbar

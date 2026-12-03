@@ -1,0 +1,40 @@
+<!-- AI created the file -->
+[//]: # (Author: Copilot)
+[comment]: # (Created: 2026-12
+Last Changes:
+2026-12-03 22:22 CET: qwen3.5:9b(local): Added the .mfs manual, listed nodal/point loads, and gave a concise full-span distributed-load example
+)
+
+# MyFEM `.mfs` Command Manual
+
+An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per line. Comments start with `#`. Commands and identifiers are case-sensitive. String identifiers must not contain whitespace unless quoted.
+
+## Command overview
+
+| Command | Purpose |
+|---|---|
+| [`model`](model.md) | Declares the fixed 2D x-z model convention |
+| [`material`](material.md) | Defines elastic material properties |
+| [`section`](section.md) | Defines a beam cross section |
+| [`node`](node.md) | Adds a model node |
+| [`beam`](beam.md) | Adds a beam between two nodes |
+| [`support`](support.md) | Restrains degrees of freedom at a node |
+| [`load`](load.md) | Adds a nodal, point, or distributed load |
+| [`combination`](combination.md) | Defines a load combination |
+| [`precision`](precision.md) | Configures output precision suppression |
+
+## Minimal example
+
+```text
+model 2D xz x=right z=down
+node N1 x=0 z=0
+node N2 x=4 z=0
+beam B1 N1 N2
+support N1 DX=true DZ=true RY=false
+support N2 DX=false DZ=true RY=false
+load distributed B1 direction=FZ value_start=10000 value_end=10000
+```
+
+The GUI saves and opens these scripts; Calculate compiles `.mfs` to `.json`, runs PyNite, and writes `.out`.
+The load manual documents nodal forces and moments, beam point forces and
+moments, and distributed beam forces.

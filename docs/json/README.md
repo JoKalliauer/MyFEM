@@ -1,0 +1,28 @@
+<!-- AI created the file -->
+[//]: # (Author: Copilot)
+[comment]: # (Created: 2026-12
+Last Changes:
+2026-12-03 22:22 CET: qwen3.5:9b(local): Added the English MyFEM JSON manual
+)
+
+# MyFEM JSON Manual
+
+MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts are compiled into this format.
+
+## Top-level overview
+
+| Field | Type | Required | Page |
+|---|---|---:|---|
+| `format_version` | string or legacy number | yes | [format_version](format_version.md) |
+| `units` | string | yes | [units](units.md) |
+| `dimension` | integer | yes | [dimension](dimension.md) |
+| `materials` | array | yes | [materials](materials.md) |
+| `sections` | array | yes | [sections](sections.md) |
+| `nodes` | array | yes | [nodes](nodes.md) |
+| `beams` | array | yes | [beams](beams.md) |
+| `supports` | array | yes | [supports](supports.md) |
+| `loads` | array | yes | [loads](loads.md) |
+| `load_combinations` | array | yes | [load_combinations](load_combinations.md) |
+| `precision` | object | no | [precision](precision.md) |
+
+Stable string IDs are used for nodes and beams. IDs must be unique within their collection. Values in JSON use metres, newtons, pascals, kilograms, seconds, and radians.

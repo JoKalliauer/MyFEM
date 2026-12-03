@@ -1,0 +1,27 @@
+<!-- AI created the file -->
+[//]: # (Author: Copilot)
+[comment]: # (Created: 2026-12
+Last Changes:
+2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON beams collection
+)
+
+# `beams`
+
+Contains beam records and references existing nodes.
+
+```json
+"beams": [
+  {"id":"B1","node_start":"N1","node_end":"N2","length":4.0,"material":"steel","section":"HEB300","material_was_default":false,"section_was_default":false}
+]
+```
+
+| Field | Unit | Required | Default |
+|---|---:|---:|---|
+| `id` | text | yes | none |
+| `node_start` | node ID | yes | none |
+| `node_end` | node ID | yes | none |
+| `length` | m | yes | calculated |
+| `material` | material ID | yes | `default` |
+| `section` | section ID | yes | `default` |
+| `material_was_default` | Boolean | no | `false` |
+| `section_was_default` | Boolean | no | `false` |

@@ -1,0 +1,25 @@
+<!-- AI created the file -->
+[//]: # (Author: Copilot)
+[comment]: # (Created: 2026-12
+Last Changes:
+2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON sections collection
+)
+
+# `sections`
+
+Contains named cross-section records.
+
+```json
+"sections": [
+  {"id":"HEB300","A":0.01491,"I_yy":0.0002517,"I_zz":0.00008563,"I_T":0.00000185,"auto_generated":false}
+]
+```
+
+| Field | Unit | Required | Default |
+|---|---:|---:|---|
+| `id` | text | yes | none |
+| `A` | m² | yes | none |
+| `I_yy` | m⁴ | yes | none |
+| `I_zz` | m⁴ | yes | none |
+| `I_T` | m⁴ | yes | none |
+| `auto_generated` | Boolean | no | `false` |

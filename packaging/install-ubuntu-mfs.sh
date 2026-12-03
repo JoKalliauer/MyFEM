@@ -1,0 +1,32 @@
+#!/usr/bin/env sh
+# AI created the file
+# Author: Copilot
+# Created: 2026-11-27
+# Last Changes:
+# 2026-12-03 22:22 CET: qwen3.5:9b(local): Added Ubuntu MIME association installer
+
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
+REPOSITORY_DIR=$(CDPATH= cd "$SCRIPT_DIR/.." && pwd)
+APPLICATION_DIR="$HOME/.local/share/applications"
+MIME_DIR="$HOME/.local/share/mime/packages"
+
+mkdir -p "$APPLICATION_DIR" "$MIME_DIR"
+cp "$SCRIPT_DIR/myfem-mime.xml" "$MIME_DIR/application-x-myfem-mfs.xml"
+
+cat > "$APPLICATION_DIR/myfem.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=MyFEM
+Comment=Open and edit MyFEM command scripts
+Exec=$REPOSITORY_DIR/run_myfem.sh %F
+Terminal=false
+Categories=Science;Engineering;
+MimeType=application/x-myfem-mfs;
+EOF
+
+update-desktop-database "$APPLICATION_DIR"
+update-mime-database "$HOME/.local/share/mime"
+xdg-mime default myfem.desktop application/x-myfem-mfs
+echo "MyFEM is now associated with *.mfs."

@@ -13,6 +13,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-11-24 23:51 CET: Copilot:     Documented split confirmation button order
 2026-11-24 23:53 CET: Copilot:     Separated GUI startup and usage instructions
 2026-11-25 00:01 CET: Copilot:     Documented GUI help instructions menu
+2026-12-03 22:22 CET: qwen3.5:9b(local): Documented default sections and loads, Ubuntu file association and manuals; removed obsolete manual and outdated model-entry details
 )
 
 # MyFEM
@@ -74,7 +75,10 @@ Alternatively, use `run_myfem.bat` on Windows or `./run_myfem.sh` on Linux/WSL.
 ## Using the GUI
 
 The toolbar provides **New**, **Open**, **Save**, **Undo**, **Node**, **Beam**,
-**Support**, **Distributed load**, and **Calculate**. The Help menu contains
+**Support**, **Load**, and **Calculate**. Load opens a dialog for nodal loads,
+point loads on a beam, or distributed beam loads. `FX`, `FZ`, and `MY` are
+available for nodal and beam point loads; distributed loads support `FX` and
+`FZ`. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
 dialog. Press
@@ -86,10 +90,10 @@ can be edited; support restraints outside the 2D plane are preserved. Changes
 remain recorded in the `.mfs` script. On WSLg, Qt may require `libxcb-cursor0`.
 When a node is added in the interior of a beam, MyFEM asks whether to split
 that beam, with **Yes** before **No**. The split preserves its material,
-section, and distributed loads, and finds unused child beam IDs. Right-click a
+section, distributed and point loads, and finds unused child beam IDs. Right-click a
 node to edit it, delete it, or edit its support (or add one if absent).
-Deleting a node also removes connected beams, their loads, and any support at
-the node.
+Deleting a node also removes connected beams, their loads, nodal loads, and any
+support at the node.
 
 On the first save of a new GUI model, the `.mfs` file receives version/date
 comments and `model 2D xz x=right z=down` at the top. This metadata is not
@@ -98,59 +102,37 @@ added when saving an opened script. The save dialog suggests
 
 ## Model-entry defaults
 
-The 2D X-Z model defaults node `y` to zero, so GUI-created node commands omit
-`y=0`. Beams use the default material and section unless explicit names are
-specified; the default options are omitted from GUI-created `.mfs` commands
-and resolved when the JSON model is generated. Supports default `DY`, `RX`,
-and `RZ` to true, so those values are omitted from GUI-created commands.
-Distributed loads use `case=default`. A support with `DX`, `DZ`, and `RY` all
-false is removed in 2D mode.
-
-If a beam has no material or section definition, MyFEM uses these provisional
-values:
-
-| Default material | Value |
-|---|---:|
-| `E` | 210000000000 Pa |
-| `G` | 80770000000 Pa |
-| `nu` | 0.3 |
-| `rho` | 78500 kg/m³ |
-
-| Default section | Value |
-|---|---:|
-| `A` | 0.01491 m² |
-| `I_yy` | 0.0002517 m⁴ |
-| `I_zz` | 0.00008563 m⁴ |
-| `I_T` | 0.00000185 m⁴ |
-
-When exactly one differently named material or section exists, it is used for
-`default`; if multiple exist without an explicit `default`, compilation fails.
-Automatically inserted values are marked in JSON, and deformation results are
-omitted for affected beams. If no combination is defined, `SLS default=1` is
-generated only when loads use the `default` case; other load cases require an
-explicit combination.
-
 New JSON models use a string `format_version` with base `0.2` and a top-level
 `beams` collection. The GUI/package version and format version share this base,
 but their date suffixes can differ. The canonical date suffix supports year,
-month, day, hour, and minute precision; new versions are limited to one per
-minute. Package metadata uses equivalent PEP 440 dotted numeric components.
-Existing numeric `format_version: 0.2` files remain supported; version `0.1` is
-not supported.
+month, day, hour, and minute precision. Package metadata uses equivalent PEP 440 dotted numeric components.
 
-## Result precision
+## Ubuntu file association for `.mfs`
 
-By default, MyFEM writes `precision.absolute=0` and `precision.relative=1e-12`
-to JSON. Values smaller than the greater of the absolute tolerance and the
-relative tolerance times the largest result with the same unit are shown as
-zero. The absolute tolerance uses internal SI values. Override either or both
-settings in an `.mfs` script, for example:
+From the repository, register MyFEM and the `application/x-myfem-mfs` MIME
+type for Ubuntu desktop environments:
 
-```text
-precision absolute=1e-11 relative=1e-12
+```shell
+uv sync
+chmod +x ./packaging/install-ubuntu-mfs.sh
+./packaging/install-ubuntu-mfs.sh
 ```
 
-Settings can also be given on separate `precision` lines.
+The installer stores a desktop entry under
+`~/.local/share/applications/myfem.desktop` and starts
+`/home/jkalliau/Dokumente/GitHub/MyFEM/run_myfem.sh` with the selected file.
+Afterward, Ubuntu can open `*.mfs` files with MyFEM from Files or the
+applications menu. You can also verify or change the association:
+
+```shell
+xdg-mime query default application/x-myfem-mfs
+xdg-mime default myfem.desktop application/x-myfem-mfs
+```
+
+## File-format manuals
+
+- [`.mfs` command manual](./docs/mfs/README.md)
+- [MyFEM JSON manual](./docs/json/README.md)
 
 ## Reproducible model scripts
 

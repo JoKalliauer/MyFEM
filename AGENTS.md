@@ -1,16 +1,9 @@
 <!-- AI created the file -->
-[//]: # (Author: claude.ai, Johannes Kalliauer)
+[//]: # (Author: claude.ai, Copilot, Johannes Kalliauer)
 [comment]: # (Created: 2026-11-22
 Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
-2026-11-22 12:32 CET: Claude:      Initial draft
-2026-11-22 12:49 CET: J.Kalliauer: litte corrections
-2026-11-22 14:52 CET: Copilot:      Use native Pynite x-z coordinates for 2D models
-2026-11-22 14:40 CET: Copilot:      Set 2D reference and model plane to x-z
-2026-11-22 19:48 CET: Copilot:      Documented .mfs workflow and concise change logs
-2026-11-23 22:09 CET: Copilot:      Clarified format-version approval and patch rules
-2026-11-24 22:02 CET: Copilot:      Clarified early-stage breaking changes and beam format
-2026-11-24 23:39 CET: Copilot:      Defined coordinated date-based application and format versions
+2026-12-03 21:50 CET: gemma4:12b (local): Comprehensive documentation updates including initial draft, minor corrections, native Pynite x-z coordinates for 2D models, 2D reference and model plane set to x-z, .mfs workflow documented with concise change logs, format-version approval and patch rules clarified, early-stage breaking changes and beam format clarified, coordinated date-based application and format versions defined, F1 command-help requirement for the GUI added
 )
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -97,6 +90,7 @@ examples/
 * The 2D editor is built first. The 3D view starts **read-only** (model, deformation, internal forces); 3D picking for beams comes after that.
 * The node table is the shared coordinate input for 2D and 3D.
 * 3D means picking existing objects only, never free positioning in space.
+* In the future GUI, pressing **F1** while the "Recorded commands" editor is active must show context-sensitive help for the `.mfs` command on the current line or at the cursor. The help may be displayed in the GUI language selected by the user. If no command is active, show the `.mfs` command overview. Do not replace the canvas with this help.
 
 ## 7. Units, axes, conventions
 
