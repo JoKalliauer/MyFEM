@@ -11,6 +11,7 @@
 # 2026-11-22 21:36 CET: Copilot: Added GUI launch entry points and package discovery
 # 2026-11-23 23:56 CET: Copilot: Added SPDX project license metadata
 # 2026-11-24 23:39 CET: Copilot: Aligned package base and timestamped version with format
+# 2026-12-05 13:50 CET: Copilot: Added the independent SOFiSTiK converter package
 
 [project]
 name = "myfem"
@@ -18,6 +19,7 @@ version = "0.2.2026.11.24.23.39"
 license = "GPL-3.0-only"
 requires-python = ">=3.14"
 dependencies = [
+    "myfem-converter",
     "pynitefea>=3.2.1",
     "pyside6>=6.12.0",
 ]
@@ -29,6 +31,9 @@ myfem = "myfem.gui.__main__:main"
 [tool.uv]
 package = true
 
+[tool.uv.sources]
+myfem-converter = { path = "converter", editable = true }
+
 [tool.setuptools.packages.find]
 include = ["myfem*"]
 
@@ -36,3 +41,6 @@ include = ["myfem*"]
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

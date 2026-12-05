@@ -16,6 +16,7 @@
 # 2026-12-02 23:40 CET: Copilot: Tests support duplicate resolution
 # 2026-12-02 23:55 CET: Copilot: Tests node and beam duplicate resolution
 # 2026-12-02 23:59 CET: Copilot: Tests distributed direction and point-load case defaults
+# 2026-12-04 23:49 CET: Copilot: Tests JSON model to command round trips
 
 import json
 from pathlib import Path
@@ -28,6 +29,7 @@ from myfem.script import (
     compile_script,
     delete_node_from_script,
     delete_support_from_script,
+    model_to_commands,
     split_beams_at_node,
     write_model,
 )
@@ -50,6 +52,27 @@ def test_reference_commands_generate_reference_json(tmp_path: Path) -> None:
     assert model["format_version"] == FORMAT_VERSION
     assert "members" not in model
     assert model["beams"][0]["id"] == "M1"
+
+
+def test_model_to_commands_round_trips_all_load_types() -> None:
+    model = compile_commands(
+        """\
+model 2D xz x=right z=down
+material steel E=210000000000 G=80770000000 nu=0.3 rho=78500
+section section1 A=0.01 I_yy=0.0002 I_zz=0.0001 I_T=0.00001
+node N1 x=0 z=0
+node N2 x=4 z=0
+beam B1 N1 N2 material=steel section=section1
+support N1 DX=true DY=true DZ=true RX=true RY=false RZ=true
+load node N1 direction=FZ value=-5 case=G
+load point B1 direction=FX value=3 position=2 case=G
+load distributed B1 direction=FZ value_start=0 value_end=10 position_start=0.5 position_end=2.5 case=G
+combination ULS G=1.5
+precision absolute=1e-8 relative=1e-9
+"""
+    )
+
+    assert compile_commands(model_to_commands(model)) == model
 
 
 def test_script_errors_include_source_line(tmp_path: Path) -> None:

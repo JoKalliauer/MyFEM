@@ -18,6 +18,7 @@
 # 2026-12-02 23:40 CET: Copilot: Deduplicates identical support definitions
 # 2026-12-02 23:55 CET: Copilot: Deduplicates identical nodes and beams
 # 2026-12-02 23:59 CET: Copilot: Defaults distributed load direction and point-load case
+# 2026-12-04 23:49 CET: Copilot: Imports JSON models as MyFEM command scripts
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -27,7 +28,7 @@ import math
 import shlex
 from pathlib import Path
 
-from myfem.versioning import FORMAT_VERSION
+from myfem.versioning import FORMAT_VERSION, is_compatible_format_version
 
 _DEFAULT_MATERIAL = {
     "E": 210_000_000_000,
@@ -929,6 +930,164 @@ def compile_commands(text: str, source_name: str = "<commands>") -> dict[str, ob
 def compile_script(source: Path) -> dict[str, object]:
     """Compile a command script file into a MyFEM model dictionary."""
     return compile_commands(source.read_text(encoding="utf-8"), source_name=str(source))
+
+
+def model_to_commands(data: object) -> str:
+    """Convert a compatible 2D MyFEM model dictionary to command text."""
+    if not isinstance(data, dict):
+        raise TypeError("MyFEM model JSON must contain a top-level object")
+    if not is_compatible_format_version(data.get("format_version")):
+        raise ValueError("The JSON file has an unsupported MyFEM format version")
+    if data.get("units") != "SI":
+        raise ValueError("The JSON file must use SI units")
+    if data.get("dimension") != 2:
+        raise ValueError("Only 2D MyFEM JSON models can be opened as scripts")
+
+    def records(key: str) -> list[dict[str, object]]:
+        value = data.get(key)
+        if not isinstance(value, list) or any(
+            not isinstance(item, dict) for item in value
+        ):
+            raise ValueError(f"MyFEM model field {key!r} must be a list of objects")
+        return value
+
+    def required(record: dict[str, object], key: str, kind: str) -> object:
+        if key not in record:
+            raise ValueError(f"{kind} is missing required field {key!r}")
+        return record[key]
+
+    def option(record: dict[str, object], key: str, kind: str) -> str:
+        value = required(record, key, kind)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(f"{kind} field {key!r} must be numeric")
+        if not math.isfinite(value):
+            raise ValueError(f"{kind} field {key!r} must be finite")
+        return f"{key}={value}"
+
+    def identifier(record: dict[str, object], key: str, kind: str) -> str:
+        value = required(record, key, kind)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"{kind} field {key!r} must be a non-empty string")
+        return value
+
+    lines = ["model 2D xz x=right z=down"]
+    for material in records("materials"):
+        if material.get("auto_generated"):
+            continue
+        kind = f"Material {material.get('id', '')!r}"
+        tokens = ["material", identifier(material, "id", kind)]
+        tokens.extend(option(material, key, kind) for key in ("E", "G", "nu", "rho"))
+        lines.append(_script_line(tokens, ""))
+    for section in records("sections"):
+        if section.get("auto_generated"):
+            continue
+        kind = f"Section {section.get('id', '')!r}"
+        tokens = ["section", identifier(section, "id", kind)]
+        tokens.extend(
+            option(section, key, kind) for key in ("A", "I_yy", "I_zz", "I_T")
+        )
+        lines.append(_script_line(tokens, ""))
+    for node in records("nodes"):
+        kind = f"Node {node.get('id', '')!r}"
+        node_y = node.get("y", 0.0)
+        if isinstance(node_y, bool) or not isinstance(node_y, (int, float)):
+            raise TypeError(f"{kind} field 'y' must be numeric")
+        if node_y != 0:
+            raise ValueError(f"{kind} is outside the 2D x-z plane (y must be 0)")
+        tokens = [
+            "node",
+            identifier(node, "id", kind),
+            option(node, "x", kind),
+            option(node, "z", kind),
+        ]
+        lines.append(_script_line(tokens, ""))
+    for beam in records("beams"):
+        kind = f"Beam {beam.get('id', '')!r}"
+        tokens = [
+            "beam",
+            identifier(beam, "id", kind),
+            identifier(beam, "node_start", kind),
+            identifier(beam, "node_end", kind),
+        ]
+        if not beam.get("material_was_default"):
+            tokens.append(f"material={identifier(beam, 'material', kind)}")
+        if not beam.get("section_was_default"):
+            tokens.append(f"section={identifier(beam, 'section', kind)}")
+        lines.append(_script_line(tokens, ""))
+    for support in records("supports"):
+        kind = f"Support at node {support.get('node', '')!r}"
+        tokens = ["support", identifier(support, "node", kind)]
+        for key in ("DX", "DY", "DZ", "RX", "RY", "RZ"):
+            value = support.get(key, True)
+            if not isinstance(value, bool):
+                raise TypeError(f"{kind} restraint {key!r} must be true or false")
+            tokens.append(f"{key}={str(value).lower()}")
+        lines.append(_script_line(tokens, ""))
+    for load in records("loads"):
+        kind = f"Load {load.get('type', '')!r}"
+        load_type = required(load, "type", kind)
+        if load_type == "node":
+            tokens = [
+                "load",
+                "node",
+                identifier(load, "node", kind),
+                f"direction={identifier(load, 'direction', kind)}",
+                option(load, "value", kind),
+                f"case={identifier(load, 'case', kind)}",
+            ]
+        elif load_type == "beam_point":
+            tokens = [
+                "load",
+                "point",
+                identifier(load, "beam", kind),
+                f"direction={identifier(load, 'direction', kind)}",
+                option(load, "value", kind),
+                option(load, "position", kind),
+                f"case={identifier(load, 'case', kind)}",
+            ]
+        elif load_type == "beam_distributed":
+            tokens = [
+                "load",
+                "distributed",
+                identifier(load, "beam", kind),
+                f"direction={identifier(load, 'direction', kind)}",
+                option(load, "value_start", kind),
+                option(load, "value_end", kind),
+                option(load, "position_start", kind),
+                option(load, "position_end", kind),
+                f"case={identifier(load, 'case', kind)}",
+            ]
+        else:
+            raise ValueError(f"{kind} has an unsupported load type")
+        lines.append(_script_line(tokens, ""))
+    for combination in records("load_combinations"):
+        kind = f"Load combination {combination.get('id', '')!r}"
+        cases = required(combination, "cases", kind)
+        if not isinstance(cases, dict) or not cases:
+            raise ValueError(f"{kind} field 'cases' must be a non-empty object")
+        tokens = ["combination", identifier(combination, "id", kind)]
+        for case, factor in cases.items():
+            if not isinstance(case, str) or not case:
+                raise ValueError(f"{kind} case names must be non-empty strings")
+            if isinstance(factor, bool) or not isinstance(factor, (int, float)):
+                raise TypeError(f"{kind} factor for {case!r} must be numeric")
+            if not math.isfinite(factor):
+                raise ValueError(f"{kind} factor for {case!r} must be finite")
+            tokens.append(f"{case}={factor}")
+        lines.append(_script_line(tokens, ""))
+
+    precision = data.get("precision")
+    if isinstance(precision, dict) and not precision.get("defaulted", False):
+        tokens = ["precision"]
+        for key in ("absolute", "relative"):
+            if key in precision:
+                tokens.append(option(precision, key, "Precision"))
+        if len(tokens) > 1:
+            lines.append(_script_line(tokens, ""))
+
+    commands = "\n".join(lines) + "\n"
+    compile_commands(commands, source_name="<imported JSON>")
+    return commands
 
 
 def write_commands(text: str, destination: Path) -> None:

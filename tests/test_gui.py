@@ -34,6 +34,8 @@
 # 2026-12-02 23:55 CET: Copilot: Tests duplicate node and beam resolution
 # 2026-12-02 23:59 CET: Copilot: Tests default distributed-load direction handling
 # 2026-12-02 23:59 CET: Copilot: Tests point-load case and modulus formatting
+# 2026-12-04 23:49 CET: Copilot: Tests opening JSON models from Open Script
+# 2026-12-05 13:50 CET: Copilot: Tests geometry-only SOFiSTiK export action
 
 import json
 import os
@@ -149,6 +151,61 @@ def test_open_script_path_loads_existing_file(
     window.close()
 
 
+def test_open_json_imports_model_when_matching_script_is_missing(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    source_path = REFERENCE_SCRIPT.with_suffix(".json")
+    json_path = tmp_path / "imported.json"
+    json_path.write_text(source_path.read_text(encoding="utf-8"), encoding="utf-8")
+    window = MainWindow()
+
+    assert window.open_script_path(json_path)
+    imported_model = compile_commands(window.script_editor.toPlainText())
+    source_model = json.loads(json_path.read_text(encoding="utf-8"))
+    assert imported_model == source_model
+    assert window.current_script == json_path.with_suffix(".mfs")
+    assert not window.current_script.exists()
+    window.close()
+
+
+def test_open_json_prefers_matching_script(qapp: QApplication, tmp_path: Path) -> None:
+    json_path = tmp_path / "existing.json"
+    json_path.write_text("{}", encoding="utf-8")
+    script_path = json_path.with_suffix(".mfs")
+    script_path.write_text("node N1 x=0 z=0\n", encoding="utf-8")
+    window = MainWindow()
+
+    assert window.open_script_path(json_path)
+    assert window.current_script == script_path
+    assert window.script_editor.toPlainText() == "node N1 x=0 z=0\n"
+    window.close()
+
+
+def test_gui_exports_current_geometry_to_teddy_dat(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = tmp_path / "geometry.dat"
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "model 2D xz x=right z=down\nnode N1 x=0 z=0\nnode N2 x=4 z=1\nbeam B1 N1 N2\n"
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        lambda *args: (str(destination), ""),
+    )
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Ok
+    )
+
+    assert window.export_teddy_geometry()
+    exported = destination.read_text(encoding="utf-8")
+    assert "KNOT NR X Y Z" in exported
+    assert "STAB NR 1 KA 1 KE 2 QNR 1" in exported
+    assert "not ready for structural analysis" in exported
+    window.close()
+
+
 def test_open_dialog_starts_at_recent_file_parent(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -159,15 +216,20 @@ def test_open_dialog_starts_at_recent_file_parent(
     window = MainWindow(config_path=config_path)
     window._user_config.recent_files = [str(missing_parent / "old.mfs")]
     selected_directory: list[str] = []
+    selected_filters: list[str] = []
 
     def cancel_open_dialog(*args: object) -> tuple[str, str]:
         selected_directory.append(str(args[2]))
+        selected_filters.append(str(args[3]))
         return "", ""
 
     monkeypatch.setattr(QFileDialog, "getOpenFileName", cancel_open_dialog)
     window.open_script()
 
     assert selected_directory == [str(existing_parent)]
+    assert selected_filters == [
+        "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;All files (*)"
+    ]
     window.close()
 
 

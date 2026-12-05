@@ -19,9 +19,12 @@
 # 2026-12-02 23:40 CET: Copilot: Resolves duplicate support definitions in the GUI
 # 2026-12-02 23:55 CET: Copilot: Resolves duplicate node and beam definitions in the GUI
 # 2026-12-02 23:59 CET: Copilot: Omits default load options and formats material moduli
+# 2026-12-04 23:49 CET: Copilot: Opens JSON models when no matching script exists
+# 2026-12-05 13:50 CET: Copilot: Adds independent geometry-only SOFiSTiK export
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
+import json
 import math
 import shlex
 import subprocess
@@ -77,6 +80,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from sofistik_converter import write_dat
 
 from myfem.config import (
     load_user_config,
@@ -89,10 +93,14 @@ from myfem.script import (
     compile_commands,
     delete_node_from_script,
     delete_support_from_script,
+    model_to_commands,
     split_beams_at_node,
     write_model,
 )
-from myfem.versioning import FORMAT_VERSION, format_package_version
+from myfem.versioning import (
+    FORMAT_VERSION,
+    format_package_version,
+)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
@@ -909,6 +917,10 @@ class MainWindow(QMainWindow):
         save_as_action.triggered.connect(lambda: self.save_script_as())
         calculate_action = file_menu.addAction("&Calculate")
         calculate_action.triggered.connect(self.calculate)
+        export_teddy_action = file_menu.addAction(
+            "Export geometry as SOFiSTiK TEDDY .dat..."
+        )
+        export_teddy_action.triggered.connect(self.export_teddy_geometry)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
@@ -2725,14 +2737,39 @@ class MainWindow(QMainWindow):
             self,
             "Open MyFEM script",
             str(self._open_start_directory()),
-            "MyFEM scripts (*.mfs);;All files (*)",
+            "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;All files (*)",
         )
         if not filename:
             return
         self.open_script_path(Path(filename))
 
     def open_script_path(self, path: Path) -> bool:
-        """Open an existing .mfs script by filesystem path."""
+        """Open an existing .mfs script or import a MyFEM JSON model."""
+        if path.suffix.lower() == ".json":
+            script_path = path.with_suffix(".mfs")
+            if script_path.is_file():
+                return self.open_script_path(script_path)
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                text = model_to_commands(data)
+            except (
+                OSError,
+                UnicodeError,
+                json.JSONDecodeError,
+                TypeError,
+                ValueError,
+            ) as error:
+                QMessageBox.critical(self, "Could not import model", str(error))
+                return False
+
+            self.script_editor.setPlainText(text)
+            self.script_editor.document().setModified(False)
+            self.current_script = script_path
+            self._new_model = False
+            self._record_recent_file(path)
+            self.statusBar().showMessage(f"Imported {path}", 3000)
+            return True
+
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as error:
@@ -2874,6 +2911,45 @@ class MainWindow(QMainWindow):
         self._calculated_script_signature = self.script_editor.toPlainText()
         self.statusBar().showMessage(
             f"Calculation complete. Results saved to {output_path}", 5000
+        )
+        return True
+
+    def export_teddy_geometry(self) -> bool:
+        """Export the current script's nodes and beams as a TEDDY .dat file."""
+        try:
+            model = compile_commands(self.script_editor.toPlainText())
+        except (TypeError, ValueError) as error:
+            QMessageBox.critical(self, "Could not export TEDDY geometry", str(error))
+            return False
+
+        suggested_path = (
+            self.current_script.with_suffix(".dat")
+            if self.current_script is not None
+            else Path("MyFEM-Model.dat")
+        )
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export SOFiSTiK TEDDY geometry",
+            str(suggested_path),
+            "SOFiSTiK TEDDY files (*.dat);;All files (*)",
+        )
+        if not filename:
+            return False
+        destination = Path(filename)
+        if destination.suffix.lower() != ".dat":
+            destination = destination.with_suffix(".dat")
+        try:
+            write_dat(model, destination)
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, "Could not export TEDDY geometry", str(error))
+            return False
+
+        QMessageBox.warning(
+            self,
+            "Geometry-only SOFiSTiK export",
+            f"Saved {destination} with nodes and beams only. It is not ready for "
+            "structural analysis; add and verify materials, sections, supports, "
+            "loads, and combinations in TEDDY.",
         )
         return True
 

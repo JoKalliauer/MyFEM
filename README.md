@@ -14,6 +14,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-11-24 23:53 CET: Copilot:     Separated GUI startup and usage instructions
 2026-11-25 00:01 CET: Copilot:     Documented GUI help instructions menu
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented default sections and loads, Ubuntu file association and manuals; removed obsolete manual and outdated model-entry details
+2026-12-05 13:50 CET: Copilot: Documented standalone SOFiSTiK converter and separate tests
 )
 
 # MyFEM
@@ -145,6 +146,29 @@ uv run python -m myfem.script tests/reference/simply_supported_beam/simply_suppo
 
 By default, the JSON is written beside the script with the same base name.
 An output path can be supplied as the second argument.
+
+## SOFiSTiK TEDDY geometry converter
+
+The converter is a separate, GUI-independent Python project in `converter/`.
+Install its environment and run its independent tests with:
+
+```shell
+uv sync --project converter
+uv run --project converter python -m pytest converter/tests
+```
+
+Convert a MyFEM JSON model from the terminal with:
+
+```shell
+uv run --project converter myfem-convert model.json
+```
+
+The output defaults to `model.dat`; an output path can be provided as a second
+argument. The first converter version exports 2D nodes and beams only, preserves
+MyFEM's z-down coordinates, and marks the result as geometry-only. It is not
+ready for structural analysis: define and independently verify material and
+section properties, supports, loads, and combinations in TEDDY. The GUI offers
+the same export under **File > Export geometry as SOFiSTiK TEDDY .dat...**.
 
 ## Tests
 
