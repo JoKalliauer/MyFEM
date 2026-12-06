@@ -4,6 +4,7 @@
 Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-03 21:50 CET: gemma4:12b (local): Comprehensive documentation updates including initial draft, minor corrections, native Pynite x-z coordinates for 2D models, 2D reference and model plane set to x-z, .mfs workflow documented with concise change logs, format-version approval and patch rules clarified, early-stage breaking changes and beam format clarified, coordinated date-based application and format versions defined, F1 command-help requirement for the GUI added
+2026-12-05 19:45 CET: Copilot: Updates project guidance for the confirmed 0.3.2026 3D model format
 )
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -12,7 +13,7 @@ This file is read at the start of every session. Follow it unless the human main
 
 ## 1. Project summary
 
-MyFEM is open-source structural beam analysis (2D now, 3D planned) with a desktop GUI, intended to make structural analysis freely accessible, transparent and easy to reproduce. Solvers: PyNiteFEA first, IQ100 later.
+MyFEM is open-source 3D structural beam analysis with a desktop GUI, intended to make structural analysis freely accessible, transparent and easy to reproduce. Solvers: PyNiteFEA first, IQ100 later.
 
 Target platforms: **Linux, Windows (native) and WSL (WSLg).** Everything must work on all three. Mac might be a future plan, but should not be officially be tested against.
 
@@ -79,36 +80,36 @@ examples/
 
 ## 6. Interaction concept
 
-| | 2D | 3D |
-|---|---|---|
-| Create node | click in the canvas (grid snapping) | type coordinates in the node table or a dialog |
-| Move node | drag | edit coordinates in the table |
-| Create beam | click or drag from node to node | click node A, then node B (picking) |
-| Selection | click, rubber band | click a node or beam (picking) |
-| Technology | QGraphicsView | PyVista (pyvistaqt) |
+| | 3D model canvas |
+|---|---|
+| Create node | click in the selected x-z or x-y projection (grid snapping); edit x, y, and z in a dialog |
+| Move node | edit coordinates in a dialog |
+| Create beam | click or drag from node to node |
+| Selection | click a node or beam |
+| Technology | QGraphicsView |
 
-* The 2D editor is built first. The 3D view starts **read-only** (model, deformation, internal forces); 3D picking for beams comes after that.
-* The node table is the shared coordinate input for 2D and 3D.
-* 3D means picking existing objects only, never free positioning in space.
+* The canvas projects the 3D model onto either x-z (x right, z down) or x-y (x right, y up).
+* Canvas-created x-z nodes start with `y = 0`; x-y nodes start with `z = 0`. The off-plane coordinate remains editable.
+* Supports expose all six degrees of freedom. Nodal and beam point loads expose all three global force and moment axes; distributed beam loads expose the three global force axes supported by PyNite.
 * In the future GUI, pressing **F1** while the "Recorded commands" editor is active must show context-sensitive help for the `.mfs` command on the current line or at the cursor. The help may be displayed in the GUI language selected by the user. If no command is active, show the `.mfs` command overview. Do not replace the canvas with this help.
 
 ## 7. Units, axes, conventions
 
 * **All internal data and all files use SI units**: meter (m), newton (N), pascal (Pa), kilogram (kg), second (s), radian (rad).
 * The model file contains a `"units": "SI"` field so future unit systems can be distinguished.
-* **The data model is 3D from the start**: nodes have `x, y, z`. 2D models use `y = 0`, the `x-z` plane, and `"dimension": 2`. Cross sections have `A, Iyy, Izz, I_T`, supports have six degrees of freedom, loads are vectors, and beams have a cross-section orientation.
-* Global coordinate system: **Z down** (structural convention), right-handed. PyNite uses Y up; 2D x-z coordinates are kept direct for the Pynite example, while the axis conversion belongs only in the solver wrapper and must be covered by tests.
+* **All models are 3D**: nodes have `x, y, z` and JSON uses `"dimension": 3`. The GUI projection is `"view_plane": "xz"` (x right, z down) or `"view_plane": "xy"` (x right, y up). The selected projection does not restrict off-plane coordinates.
+* Coordinates and loads use global axes directly; the selected view only affects how the canvas projects them. PyNite integration must be covered by tests.
 * Document the sign conventions (axial force, shear, moment, rotation direction, local beam axes) in `docs/conventions.md` and keep it in sync with the code. Never change a sign convention silently.
 * Default local axis rule for beams: derived from beam direction and global Z; document the special case of vertical beams.
 
 ## 8. Model file format
 
-* JSON, UTF-8, one top-level object with `"format_version"`, `"units"`, `"dimension"`, `"materials"`, `"sections"`, `"nodes"`, `"beams"`, `"supports"`, `"loads"`, and `"load_combinations"`.
+* JSON, UTF-8, one top-level object with `"format_version"`, `"units"`, `"dimension"`, `"view_plane"`, `"materials"`, `"sections"`, `"nodes"`, `"beams"`, `"supports"`, `"loads"`, and `"load_combinations"`.
 * While the project is in early development, older model files do not need to remain loadable.
-* GUI/package and model-format versions share the same major/minor base (currently `0.2`); their date suffixes may differ.
-* During version base `0.2`, use this date-based hierarchy: `0.2`, `0.2.YYYY`, `0.2.YYYY-MM`, `0.2.YYYY-MM-DD`, `0.2.YYYY-MM-DD_HH`, `0.2.YYYY-MM-DD_HH-mm`. Add precision as needed, with at most one new version per minute. When an earlier date/time component changes, omit all later components.
-* JSON `"format_version"` values use that canonical string form. Keep accepting the existing numeric `0.2` value; write new files with the canonical string. In `pyproject.toml`, encode the same package version as PEP 440 dotted numeric components (for example, canonical `0.2.2026-11-24_23-39` is stored as `0.2.2026.11.24.23.39`) and display the canonical form in the GUI.
-* A breaking model-format change must increment the major/minor base (for example, `0.2` to `0.3`) and must be actively requested or explicitly confirmed by the maintainer before implementation. Do not decrease or reuse a version.
+* GUI/package and model-format versions share the same major/minor base (currently `0.3`); their date suffixes may differ.
+* During version base `0.3`, use this date-based hierarchy: `0.3`, `0.3.YYYY`, `0.3.YYYY-MM`, `0.3.YYYY-MM-DD`, `0.3.YYYY-MM-DD_HH`, `0.3.YYYY-MM-DD_HH-mm`. Add precision as needed, with at most one new version per minute. When an earlier date/time component changes, omit all later components.
+* JSON `"format_version"` values use that canonical string form. Keep accepting the existing numeric `0.3` value; write new files with the canonical string. In `pyproject.toml`, encode the same package version as PEP 440 dotted numeric components (for example, canonical `0.3.2026-12-05_19-45` is stored as `0.3.2026.12.05.19.45`) and display the canonical form in the GUI.
+* A breaking model-format change must increment the major/minor base (for example, `0.3` to `0.4`) and must be actively requested or explicitly confirmed by the maintainer before implementation. Do not decrease or reuse a version.
 * Validate on load (JSON Schema or explicit checks) and fail with clear, specific error messages.
 * Use stable string IDs for nodes and beams, not list indices.
 * Write deterministic output (sorted keys, fixed indentation) so files diff cleanly in Git.
@@ -141,7 +142,7 @@ Configuration (user preferences, not model data) uses **TOML** read with `tomlli
   4. Create/move nodes in 2D
   5. Beams, then supports and loads
   6. Tables and undo/redo
-  7. 3D view (read-only), then 3D beam picking
+  7. Extend spatial result visualization and editing workflows
 * Do not refactor unrelated code. Do not rename or move files without being asked.
 * Prefer simple, readable code with type hints. Keep functions short, docstrings for public API.
 * If a requirement is ambiguous (sign convention, unit, behavior), ask instead of guessing.

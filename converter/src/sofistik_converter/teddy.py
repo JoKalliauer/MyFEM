@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-05 13:50 CET: Copilot: Added validated MyFEM geometry export to TEDDY
+# 2026-12-05 19:45 CET: Copilot: Accepts MyFEM 0.3 3D node coordinates
 
 """Write the currently supported MyFEM geometry as SOFiSTiK TEDDY text."""
 
@@ -67,15 +68,17 @@ def convert_model(data: object) -> str:
     if not isinstance(data, dict):
         raise TypeError("MyFEM JSON must contain a top-level object")
     format_version = data.get("format_version")
-    if format_version != 0.2 and not (
+    if format_version != 0.3 and not (
         isinstance(format_version, str)
-        and (format_version == "0.2" or format_version.startswith("0.2."))
+        and (format_version == "0.3" or format_version.startswith("0.3."))
     ):
-        raise ValueError("Only MyFEM JSON format version 0.2 is supported")
+        raise ValueError("Only MyFEM JSON format version 0.3 is supported")
     if data.get("units") != "SI":
         raise ValueError("MyFEM model units must be SI")
-    if data.get("dimension") != 2:
-        raise ValueError("Only 2D MyFEM models can be exported")
+    if data.get("dimension") != 3:
+        raise ValueError("Only 3D MyFEM models can be exported")
+    if data.get("view_plane") not in ("xz", "xy"):
+        raise ValueError("MyFEM model view_plane must be 'xz' or 'xy'")
 
     nodes = _records(data, "nodes")
     beams = _records(data, "beams")
@@ -84,11 +87,7 @@ def convert_model(data: object) -> str:
         node_id = _identifier(node, "id", "Node")
         if node_id in node_by_id:
             raise ValueError(f"Duplicate MyFEM node ID {node_id!r}")
-        y = _coordinate(node, "y", node_id)
-        if y != 0:
-            raise ValueError(
-                f"Node {node_id!r} is outside the 2D x-z plane (y must be 0)"
-            )
+        _coordinate(node, "y", node_id)
         _coordinate(node, "x", node_id)
         _coordinate(node, "z", node_id)
         node_by_id[node_id] = node

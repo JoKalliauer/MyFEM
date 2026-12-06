@@ -23,8 +23,9 @@
 # 2026-11-28 22:03 CET: Copilot: Displays nodal and point loads
 # 2026-12-01 19:42 CET: Copilot: Prioritizes loads for canvas selection and editing
 # 2026-12-01 20:12 CET: Copilot: Exposes the selected canvas object for Delete key handling
+# 2026-12-05 19:45 CET: Copilot: Projects 3D models onto x-z or x-y planes
 
-"""Interactive 2D canvas for entering nodes and beams."""
+"""Interactive 2D canvas for entering 3D models through planar projections."""
 
 import itertools
 import math
@@ -86,6 +87,7 @@ class ModelCanvas2D(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self._mode: Literal["select", "node", "beam"] = "select"
+        self._view_plane: Literal["xz", "xy"] = "xz"
         self._node_positions: dict[str, QPointF] = {}
         self._beam_endpoints: list[tuple[str, str, str]] = []
         self._supports: list[tuple[str, bool, bool, bool]] = []
@@ -150,6 +152,10 @@ class ModelCanvas2D(QGraphicsView):
             self._selected_object = None
             self._draw_grid()
             return
+        view_plane = model.get("view_plane", "xz")
+        if view_plane not in ("xz", "xy"):
+            raise ValueError("Model view_plane must be 'xz' or 'xy'")
+        self._view_plane = view_plane
 
         node_records = model.get("nodes")
         beam_records = model.get("beams")
@@ -161,18 +167,22 @@ class ModelCanvas2D(QGraphicsView):
                 raise TypeError("Each model node must be an object")
             identifier = record.get("id")
             x = record.get("x")
+            y = record.get("y")
             z = record.get("z")
             if (
                 not isinstance(identifier, str)
                 or isinstance(x, bool)
                 or not isinstance(x, (int, float))
+                or isinstance(y, bool)
+                or not isinstance(y, (int, float))
                 or isinstance(z, bool)
                 or not isinstance(z, (int, float))
             ):
-                raise TypeError("Each model node must have an id, x, and z")
+                raise TypeError("Each model node must have an id and numeric x, y, z")
+            vertical = z if self._view_plane == "xz" else -y
             self._node_positions[identifier] = QPointF(
                 float(x) * _PIXELS_PER_METER,
-                float(z) * _PIXELS_PER_METER,
+                float(vertical) * _PIXELS_PER_METER,
             )
 
         for record in beam_records:
@@ -201,17 +211,21 @@ class ModelCanvas2D(QGraphicsView):
                 raise TypeError("Each model support must be an object")
             node_id = record.get("node")
             dx = record.get("DX")
-            dz = record.get("DZ")
-            ry = record.get("RY")
+            projected_translation = record.get(
+                "DZ" if self._view_plane == "xz" else "DY"
+            )
+            projected_rotation = record.get(
+                "RY" if self._view_plane == "xz" else "RZ"
+            )
             if (
                 not isinstance(node_id, str)
                 or node_id not in self._node_positions
                 or not isinstance(dx, bool)
-                or not isinstance(dz, bool)
-                or not isinstance(ry, bool)
+                or not isinstance(projected_translation, bool)
+                or not isinstance(projected_rotation, bool)
             ):
-                raise TypeError("Each 2D support must define node, DX, DZ, and RY")
-            self._supports.append((node_id, dx, dz, ry))
+                raise TypeError("Each support must define its projected restraints")
+            self._supports.append((node_id, dx, projected_translation, projected_rotation))
 
         load_records = model.get("loads")
         if not isinstance(load_records, list):
@@ -228,7 +242,7 @@ class ModelCanvas2D(QGraphicsView):
                 if (
                     not isinstance(node_id, str)
                     or node_id not in self._node_positions
-                    or direction not in ("FX", "FZ", "MY")
+                    or direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ")
                     or not isinstance(case, str)
                     or not self._is_number(record.get("value"))
                 ):
@@ -240,7 +254,7 @@ class ModelCanvas2D(QGraphicsView):
                 if (
                     not isinstance(beam_id, str)
                     or beam_id not in beam_ids
-                    or direction not in ("FX", "FZ", "MY")
+                    or direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ")
                     or not isinstance(case, str)
                     or not self._is_number(record.get("value"))
                     or not self._is_number(record.get("position"))
@@ -253,7 +267,7 @@ class ModelCanvas2D(QGraphicsView):
                 if (
                     not isinstance(beam_id, str)
                     or beam_id not in beam_ids
-                    or direction not in ("FX", "FZ")
+                    or direction not in ("FX", "FY", "FZ")
                     or not isinstance(case, str)
                     or any(
                         not self._is_number(record.get(key))
@@ -267,10 +281,10 @@ class ModelCanvas2D(QGraphicsView):
                 ):
                     raise TypeError(
                         "Each distributed load must define a valid beam, "
-                        "FX/FZ values, and positions"
+                        "force-axis values, and positions"
                     )
             else:
-                raise TypeError(f"Unsupported 2D load type: {load_type!r}")
+                raise TypeError(f"Unsupported 3D load type: {load_type!r}")
             self._loads.append(record)
         if self._selected_object is not None:
             kind, identifier = self._selected_object
@@ -285,7 +299,7 @@ class ModelCanvas2D(QGraphicsView):
         self._redraw_model()
 
     def set_support_reactions(self, reactions: dict[str, tuple[float, float]]) -> None:
-        """Display calculated FX/FZ support reactions in kN."""
+        """Display the two projected support reaction components in kN."""
         validated: dict[str, tuple[float, float]] = {}
         for node_id, values in reactions.items():
             if (
@@ -297,7 +311,9 @@ class ModelCanvas2D(QGraphicsView):
                     for value in values
                 )
             ):
-                raise TypeError("Support reactions must map node IDs to FX/FZ values")
+                raise TypeError(
+                    "Support reactions must map node IDs to two projected force values"
+                )
             validated[node_id] = (float(values[0]), float(values[1]))
         self._support_reactions = validated
         self._redraw_model()
@@ -330,8 +346,10 @@ class ModelCanvas2D(QGraphicsView):
         self._scene.addLine(0, -600, 0, 600, axis_pen)
         x_label = self._scene.addSimpleText("x (m) →")
         x_label.setPos(820, 8)
-        z_label = self._scene.addSimpleText("z (m) ↓")
-        z_label.setPos(8, 550)
+        vertical_label = self._scene.addSimpleText(
+            "z (m) ↓" if self._view_plane == "xz" else "y (m) ↑"
+        )
+        vertical_label.setPos(8, 550)
 
     def _redraw_model(self) -> None:
         self._scene.clear()
@@ -412,15 +430,21 @@ class ModelCanvas2D(QGraphicsView):
                         )
                     break
 
-        for node_id, dx, dz, ry in self._supports:
+        for node_id, dx, projected_translation, projected_rotation in self._supports:
             pen = (
                 QPen(QColor("#e67700"), 2.5)
                 if self._selected_object == ("support", node_id)
                 else support_pen
             )
-            self._draw_support(self._node_positions[node_id], dx, dz, ry, pen)
+            self._draw_support(
+                self._node_positions[node_id],
+                dx,
+                projected_translation,
+                projected_rotation,
+                pen,
+            )
 
-        for node_id, (fx, fz) in self._support_reactions.items():
+        for node_id, (fx, vertical_force) in self._support_reactions.items():
             if node_id not in self._node_positions:
                 continue
             support = next(
@@ -428,15 +452,16 @@ class ModelCanvas2D(QGraphicsView):
                 None,
             )
             if support is not None:
-                _, dx, dz, _ = support
+                _, dx, projected_translation, _ = support
                 self._draw_support_reactions(
                     self._node_positions[node_id],
                     fx if dx else 0.0,
-                    fz if dz else 0.0,
+                    vertical_force if projected_translation else 0.0,
                 )
 
         support_states = {
-            node_id: (dx, dz, ry) for node_id, dx, dz, ry in self._supports
+            node_id: (dx, projected_translation, projected_rotation)
+            for node_id, dx, projected_translation, projected_rotation in self._supports
         }
         node_pen = QPen(QColor(_NODE_PEN_COLOR), 1.5)
         for identifier, position in self._node_positions.items():
@@ -454,8 +479,10 @@ class ModelCanvas2D(QGraphicsView):
             if support is None:
                 label.setPos(position.x() + 8, position.y() - 18)
             else:
-                dx, dz, ry = support
-                if (dx and not dz) or (ry and not (dx and dz)):
+                dx, projected_translation, projected_rotation = support
+                if (dx and not projected_translation) or (
+                    projected_rotation and not (dx and projected_translation)
+                ):
                     label.setPos(
                         position.x() - 8 - label.boundingRect().width(),
                         position.y() - 22,
@@ -550,6 +577,7 @@ class ModelCanvas2D(QGraphicsView):
         max_value = max(abs(value_start), abs(value_end))
         arrow_count = max(2, min(8, round(span / 45.0)))
         tail_points: list[QPointF] = []
+        screen_vector = self._projected_load_vector(direction)
         for index in range(arrow_count):
             fraction = index / (arrow_count - 1) if arrow_count > 1 else 0.5
             point = QPointF(
@@ -560,43 +588,49 @@ class ModelCanvas2D(QGraphicsView):
             sign = 1.0 if value >= 0 else -1.0
             relative_length = abs(value) / max_value if max_value != 0 else 1.0
             arrow_length = _LOAD_ARROW_LENGTH * max(0.35, relative_length)
-            if direction == "FZ":
-                tail = QPointF(point.x(), point.y() - sign * arrow_length)
+            if screen_vector is None:
+                tail = point
             else:
-                tail = QPointF(point.x() - sign * arrow_length, point.y())
+                tail = QPointF(
+                    point.x() - sign * screen_vector[0] * arrow_length,
+                    point.y() - sign * screen_vector[1] * arrow_length,
+                )
             tail_points.append(tail)
 
-        if tail_points:
-            if direction == "FZ":
-                sign_start = 1.0 if value_start >= 0 else -1.0
-                sign_end = 1.0 if value_end >= 0 else -1.0
-                start_relative = abs(value_start) / max_value if max_value != 0 else 1.0
-                end_relative = abs(value_end) / max_value if max_value != 0 else 1.0
-                tail_start = QPointF(
-                    loaded_start.x(),
-                    loaded_start.y()
-                    - sign_start * _LOAD_ARROW_LENGTH * max(0.35, start_relative),
+        if tail_points and screen_vector is None:
+            for point in tail_points:
+                self._scene.addEllipse(
+                    QRectF(point.x() - 3, point.y() - 3, 6, 6), load_pen, load_brush
                 )
-                tail_end = QPointF(
-                    loaded_end.x(),
-                    loaded_end.y()
-                    - sign_end * _LOAD_ARROW_LENGTH * max(0.35, end_relative),
-                )
-            else:
-                sign_start = 1.0 if value_start >= 0 else -1.0
-                sign_end = 1.0 if value_end >= 0 else -1.0
-                start_relative = abs(value_start) / max_value if max_value != 0 else 1.0
-                end_relative = abs(value_end) / max_value if max_value != 0 else 1.0
-                tail_start = QPointF(
-                    loaded_start.x()
-                    - sign_start * _LOAD_ARROW_LENGTH * max(0.35, start_relative),
-                    loaded_start.y(),
-                )
-                tail_end = QPointF(
-                    loaded_end.x()
-                    - sign_end * _LOAD_ARROW_LENGTH * max(0.35, end_relative),
-                    loaded_end.y(),
-                )
+        elif tail_points and screen_vector is not None:
+            sign_start = 1.0 if value_start >= 0 else -1.0
+            sign_end = 1.0 if value_end >= 0 else -1.0
+            start_relative = abs(value_start) / max_value if max_value != 0 else 1.0
+            end_relative = abs(value_end) / max_value if max_value != 0 else 1.0
+            tail_start = QPointF(
+                loaded_start.x()
+                - sign_start
+                * screen_vector[0]
+                * _LOAD_ARROW_LENGTH
+                * max(0.35, start_relative),
+                loaded_start.y()
+                - sign_start
+                * screen_vector[1]
+                * _LOAD_ARROW_LENGTH
+                * max(0.35, start_relative),
+            )
+            tail_end = QPointF(
+                loaded_end.x()
+                - sign_end
+                * screen_vector[0]
+                * _LOAD_ARROW_LENGTH
+                * max(0.35, end_relative),
+                loaded_end.y()
+                - sign_end
+                * screen_vector[1]
+                * _LOAD_ARROW_LENGTH
+                * max(0.35, end_relative),
+            )
             self._scene.addPolygon(
                 QPolygonF(
                     (
@@ -611,6 +645,8 @@ class ModelCanvas2D(QGraphicsView):
             )
 
         for index, tail in enumerate(tail_points):
+            if screen_vector is None:
+                continue
             fraction = index / (arrow_count - 1) if arrow_count > 1 else 0.5
             point = QPointF(
                 loaded_start.x() + (loaded_end.x() - loaded_start.x()) * fraction,
@@ -660,10 +696,12 @@ class ModelCanvas2D(QGraphicsView):
             start_text = f"{start_value:.3g}"
             end_text = f"{end_value:.3g}"
             unit = "N/m"
+        signed_start = f"{'+' if value_start >= 0 else '-'}{start_text}"
+        signed_end = f"{'+' if value_end >= 0 else '-'}{end_text}"
         label_text = (
-            f"{direction} {start_text}–{end_text} {unit}"
+            f"{direction} {signed_start}–{signed_end} {unit}"
             if value_start != value_end
-            else f"{direction} {start_text} {unit}"
+            else f"{direction} {signed_start} {unit}"
         )
         label = self._scene.addSimpleText(label_text)
         label.setBrush(QColor(_LOAD_COLOR))
@@ -676,10 +714,20 @@ class ModelCanvas2D(QGraphicsView):
     def _draw_nodal_load(self, position: QPointF, direction: str, value: float) -> None:
         self._draw_point_load(position, direction, value)
 
+    def _projected_load_vector(self, direction: str) -> tuple[float, float] | None:
+        if direction == "FX":
+            return (1.0, 0.0)
+        if self._view_plane == "xz" and direction == "FZ":
+            return (0.0, 1.0)
+        if self._view_plane == "xy" and direction == "FY":
+            return (0.0, -1.0)
+        return None
+
     def _draw_point_load(self, position: QPointF, direction: str, value: float) -> None:
         pen = QPen(QColor(_LOAD_COLOR), 2)
         pen.setCosmetic(True)
-        if direction == "MY":
+        screen_vector = self._projected_load_vector(direction)
+        if direction.startswith("M") or screen_vector is None:
             self._scene.addEllipse(
                 QRectF(position.x() - 9, position.y() - 9, 18, 18),
                 pen,
@@ -687,8 +735,9 @@ class ModelCanvas2D(QGraphicsView):
             )
             label_position = QPointF(position.x() + 11, position.y() - 20)
         else:
-            dx = (1.0 if direction == "FX" else 0.0) * (1 if value >= 0 else -1)
-            dy = (1.0 if direction == "FZ" else 0.0) * (1 if value >= 0 else -1)
+            sign = 1 if value >= 0 else -1
+            dx = screen_vector[0] * sign
+            dy = screen_vector[1] * sign
             tail = QPointF(
                 position.x() - dx * _LOAD_ARROW_LENGTH,
                 position.y() - dy * _LOAD_ARROW_LENGTH,
@@ -718,14 +767,13 @@ class ModelCanvas2D(QGraphicsView):
             )
             label_position = QPointF(position.x() + 6, position.y() - 24)
 
-        if direction == "MY":
+        if direction.startswith("M"):
             unit = "kN·m" if abs(value) >= 1000 else "N·m"
-            shown_value = value / 1000 if abs(value) >= 1000 else value
-            sign = "+" if value >= 0 else ""
+            shown_value = abs(value) / 1000 if abs(value) >= 1000 else abs(value)
         else:
             unit = "kN" if abs(value) >= 1000 else "N"
             shown_value = abs(value) / 1000 if abs(value) >= 1000 else abs(value)
-            sign = ""
+        sign = "+" if value >= 0 else "-"
         label = self._scene.addSimpleText(f"{direction} {sign}{shown_value:.3g} {unit}")
         label.setBrush(QColor(_LOAD_COLOR))
         label.setPos(label_position)
@@ -757,10 +805,12 @@ class ModelCanvas2D(QGraphicsView):
 
         if abs(fz) > 1e-12:
             length = _REACTION_ARROW_LENGTH * max(0.35, abs(fz) / max_value)
+            vertical_sign = 1.0 if self._view_plane == "xz" else -1.0
             tip = position
             tail = QPointF(
                 position.x(),
-                position.y() - (1.0 if fz >= 0 else -1.0) * length,
+                position.y()
+                - vertical_sign * (1.0 if fz >= 0 else -1.0) * length,
             )
             self._draw_reaction_arrow(
                 tail,
@@ -768,7 +818,8 @@ class ModelCanvas2D(QGraphicsView):
                 reaction_pen,
                 reaction_brush,
             )
-            label = self._scene.addSimpleText(f"Rz = {fz:.2f} kN")
+            vertical_axis = "Rz" if self._view_plane == "xz" else "Ry"
+            label = self._scene.addSimpleText(f"{vertical_axis} = {fz:.2f} kN")
             label.setBrush(QColor(_REACTION_COLOR))
             label.setPos(tail.x() + 8, tail.y() - 18)
 
@@ -870,7 +921,8 @@ class ModelCanvas2D(QGraphicsView):
             )
 
         if ry and (dx != dz):
-            label = self._scene.addSimpleText("RY")
+            rotation_axis = "RY" if self._view_plane == "xz" else "RZ"
+            label = self._scene.addSimpleText(rotation_axis)
             label.setBrush(pen.color())
             label.setPos(x + 22, z - 18)
 
@@ -1038,10 +1090,24 @@ class ModelCanvas2D(QGraphicsView):
             sign = 1.0 if value >= 0 else -1.0
             relative_length = abs(value) / max_value if max_value != 0 else 1.0
             arrow_length = _LOAD_ARROW_LENGTH * max(0.35, relative_length)
-            if direction == "FZ":
-                tail = QPointF(point.x(), point.y() - sign * arrow_length)
-            else:
-                tail = QPointF(point.x() - sign * arrow_length, point.y())
+            screen_vector = self._projected_load_vector(direction)
+            if screen_vector is None:
+                if math.hypot(
+                    position.x() - point.x(), position.y() - point.y()
+                ) <= 8.0:
+                    continue
+                distance = abs(
+                    math.hypot(
+                        position.x() - point.x(), position.y() - point.y()
+                    )
+                    - 3.0
+                )
+                nearest = distance if nearest is None else min(nearest, distance)
+                continue
+            tail = QPointF(
+                point.x() - sign * screen_vector[0] * arrow_length,
+                point.y() - sign * screen_vector[1] * arrow_length,
+            )
             if (
                 math.hypot(
                     position.x() - point.x(),
@@ -1067,10 +1133,14 @@ class ModelCanvas2D(QGraphicsView):
         )
         if anchor_distance <= 8.0:
             return 1000.0
-        if direction == "MY":
+        if direction.startswith("M"):
             return abs(anchor_distance - 9.0)
-        dx = (1.0 if direction == "FX" else 0.0) * (1 if value >= 0 else -1)
-        dy = (1.0 if direction == "FZ" else 0.0) * (1 if value >= 0 else -1)
+        screen_vector = self._projected_load_vector(direction)
+        if screen_vector is None:
+            return abs(anchor_distance - 9.0)
+        sign = 1 if value >= 0 else -1
+        dx = screen_vector[0] * sign
+        dy = screen_vector[1] * sign
         tail = QPointF(
             anchor.x() - dx * _LOAD_ARROW_LENGTH,
             anchor.y() - dy * _LOAD_ARROW_LENGTH,
@@ -1181,12 +1251,17 @@ class ModelCanvas2D(QGraphicsView):
         position = self.mapToScene(event.position().toPoint())
         if self._mode == "node":
             x = round(position.x() / _GRID_PIXELS) * _GRID_STEP
-            z = round(position.y() / _GRID_PIXELS) * _GRID_STEP
-            snapped_position = QPointF(x * _PIXELS_PER_METER, z * _PIXELS_PER_METER)
+            vertical_screen = round(position.y() / _GRID_PIXELS) * _GRID_STEP
+            coordinate = (
+                vertical_screen if self._view_plane == "xz" else -vertical_screen
+            )
+            snapped_position = QPointF(
+                x * _PIXELS_PER_METER, vertical_screen * _PIXELS_PER_METER
+            )
             if self._nearest_node(snapped_position) is not None:
                 self.message_requested.emit("A node already exists at this position.")
             else:
-                self.node_position_clicked.emit(x, z)
+                self.node_position_clicked.emit(x, coordinate)
         elif self._mode == "beam":
             node_id = self._nearest_node(
                 position,
@@ -1196,8 +1271,11 @@ class ModelCanvas2D(QGraphicsView):
                 self.node_selected.emit(node_id)
             else:
                 x = round(position.x() / _GRID_PIXELS) * _GRID_STEP
-                z = round(position.y() / _GRID_PIXELS) * _GRID_STEP
-                self.node_position_clicked.emit(x, z)
+                vertical_screen = round(position.y() / _GRID_PIXELS) * _GRID_STEP
+                coordinate = (
+                    vertical_screen if self._view_plane == "xz" else -vertical_screen
+                )
+                self.node_position_clicked.emit(x, coordinate)
         elif self._mode == "select":
             self._select_object(self._object_at(position))
         event.accept()

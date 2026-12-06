@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-05 13:50 CET: Copilot: Added isolated converter tests
+# 2026-12-05 19:45 CET: Copilot: Tests 3D coordinate and version handling
 
 import json
 from pathlib import Path
@@ -17,9 +18,10 @@ from sofistik_converter.cli import main
 
 def _model() -> dict[str, object]:
     return {
-        "format_version": "0.2.2026-11-24_23-39",
+        "format_version": "0.3.2026",
         "units": "SI",
-        "dimension": 2,
+        "dimension": 3,
+        "view_plane": "xz",
         "materials": [],
         "sections": [],
         "nodes": [
@@ -50,9 +52,9 @@ def test_geometry_export_is_deterministic_and_preserves_z_down() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     (
-        ("dimension", 3, "Only 2D"),
+        ("dimension", 2, "Only 3D"),
         ("units", "US", "units must be SI"),
-        ("format_version", "0.3", "format version 0.2"),
+        ("format_version", "0.2", "format version 0.3"),
     ),
 )
 def test_rejects_unsupported_model_envelopes(
@@ -65,7 +67,7 @@ def test_rejects_unsupported_model_envelopes(
         convert_model(model)
 
 
-def test_rejects_nodes_outside_the_2d_plane() -> None:
+def test_geometry_export_accepts_off_plane_node_coordinates() -> None:
     model = _model()
     nodes = model["nodes"]
     assert isinstance(nodes, list)
@@ -73,8 +75,7 @@ def test_rejects_nodes_outside_the_2d_plane() -> None:
     assert isinstance(node, dict)
     node["y"] = 0.1
 
-    with pytest.raises(ValueError, match="y must be 0"):
-        convert_model(model)
+    assert "0.1" in convert_model(model)
 
 
 def test_rejects_beams_with_unknown_nodes() -> None:

@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Added the .mfs manual, listed nodal/point loads, and gave a concise full-span distributed-load example
+2026-12-05 19:45 CET: Copilot: Updates manual to 3D model format
 )
 
 # MyFEM `.mfs` Command Manual
@@ -13,7 +14,7 @@ An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per l
 
 | Command | Purpose |
 |---|---|
-| [`model`](model.md) | Declares the fixed 2D x-z model convention |
+| [`model`](model.md) | Declares the 3D coordinate system and canvas projection |
 | [`material`](material.md) | Defines elastic material properties |
 | [`section`](section.md) | Defines a beam cross section |
 | [`node`](node.md) | Adds a model node |
@@ -26,7 +27,7 @@ An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per l
 ## Minimal example
 
 ```text
-model 2D xz x=right z=down
+model 3D xz x=right z=down
 node N1 x=0 z=0
 node N2 x=4 z=0
 beam B1 N1 N2
@@ -35,6 +36,8 @@ support N2 DX=false DZ=true RY=false
 load distributed B1 direction=FZ value_start=10000 value_end=10000
 ```
 
-The GUI saves and opens these scripts; Calculate compiles `.mfs` to `.json`, runs PyNite, and writes `.out`.
+The GUI saves and opens these scripts; Calculate compiles `.mfs` to `.json`,
+runs PyNite, and writes `.out`. Use `model 3D xy x=right y=up` for the x-y
+canvas projection.
 The load manual documents nodal forces and moments, beam point forces and
 moments, and distributed beam forces.

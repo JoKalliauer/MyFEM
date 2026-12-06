@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Added the English MyFEM JSON manual
+2026-12-05 19:45 CET: Copilot: Documents view_plane for 3D models
 )
 
 # MyFEM JSON Manual
@@ -16,6 +17,7 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `format_version` | string or legacy number | yes | [format_version](format_version.md) |
 | `units` | string | yes | [units](units.md) |
 | `dimension` | integer | yes | [dimension](dimension.md) |
+| `view_plane` | string | yes | [view_plane](view_plane.md) |
 | `materials` | array | yes | [materials](materials.md) |
 | `sections` | array | yes | [sections](sections.md) |
 | `nodes` | array | yes | [nodes](nodes.md) |

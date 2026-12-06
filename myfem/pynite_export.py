@@ -15,6 +15,7 @@
 # 2026-11-24 23:39 CET: Copilot: Accepts compatible timestamped 0.2 model versions
 # 2026-11-27 20:06 CET: Copilot: Exports sampled N, V, and M diagrams
 # 2026-11-28 22:03 CET: Copilot: Exports nodal loads and member point loads
+# 2026-12-05 19:45 CET: Copilot: Validates format 0.3 and all 3D load directions
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -259,7 +260,11 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
             node = model.nodes[node_id]
             print(
                 f"{node_id}: FX={_format_result(node.RxnFX[combination_id], scales['force'])} kN, "
-                f"FZ={_format_result(node.RxnFZ[combination_id], scales['force'])} kN"
+                f"FZ={_format_result(node.RxnFZ[combination_id], scales['force'])} kN, "
+                f"FY={_format_result(node.RxnFY[combination_id], scales['force'])} kN, "
+                f"MX={_format_result(node.RxnMX[combination_id], scales['moment'])} kN·m, "
+                f"MY={_format_result(node.RxnMY[combination_id], scales['moment'])} kN·m, "
+                f"MZ={_format_result(node.RxnMZ[combination_id], scales['moment'])} kN·m"
             )
 
         print("--- Beam results ---")
@@ -345,10 +350,14 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     if not is_compatible_format_version(model_version):
         raise ValueError(
             f"Unsupported model format version {model_version!r}; "
-            "expected the compatible 0.2 version family"
+            "expected the compatible 0.3 version family"
         )
     if "members" in data:
-        raise ValueError("Model format 0.2 uses 'beams', not 'members'")
+        raise ValueError("Model format 0.3 uses 'beams', not 'members'")
+    if data.get("dimension") != 3:
+        raise ValueError("Model format 0.3 requires dimension 3")
+    if data.get("view_plane") not in ("xz", "xy"):
+        raise ValueError("Model format 0.3 requires view_plane 'xz' or 'xy'")
     if not isinstance(data.get("beams"), list):
         raise TypeError("Model beams must be a list")
     loads = data.get("loads", [])
@@ -372,13 +381,13 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
         if not isinstance(load, dict):
             raise TypeError("Each model load must be an object")
         if "member" in load or load.get("type") == "member_distributed":
-            raise ValueError("Model format 0.2 loads must reference beams")
+            raise ValueError("Model format 0.3 loads must reference beams")
         load_type = load.get("type")
         direction = load.get("direction")
         if load_type == "node":
             if (
                 load.get("node") not in node_ids
-                or direction not in ("FX", "FZ", "MY")
+                or direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ")
                 or not finite_number(load.get("value"))
                 or not isinstance(load.get("case"), str)
             ):
@@ -391,7 +400,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
             position = load.get("position")
             if (
                 beam is None
-                or direction not in ("FX", "FZ", "MY")
+                or direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ")
                 or not finite_number(load.get("value"))
                 or not finite_number(position)
                 or not finite_number(beam.get("length"))
@@ -406,7 +415,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
         elif load_type == "beam_distributed":
             if (
                 load.get("beam") not in beams_by_id
-                or direction not in ("FX", "FZ")
+                or direction not in ("FX", "FY", "FZ")
                 or not isinstance(load.get("case"), str)
                 or any(
                     not finite_number(load.get(key))
@@ -419,7 +428,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
                 )
             ):
                 raise TypeError(
-                    "Each distributed load must specify a valid beam, FX/FZ "
+                    "Each distributed load must specify a valid beam and force-axis "
                     "direction, values, positions, and case"
                 )
         else:

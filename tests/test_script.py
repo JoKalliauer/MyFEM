@@ -17,6 +17,8 @@
 # 2026-12-02 23:55 CET: Copilot: Tests node and beam duplicate resolution
 # 2026-12-02 23:59 CET: Copilot: Tests distributed direction and point-load case defaults
 # 2026-12-04 23:49 CET: Copilot: Tests JSON model to command round trips
+# 2026-12-05 19:45 CET: Copilot: Tests 3D view planes and global load axes
+# 2026-12-05 22:04 CET: Copilot: Tests legacy 2D x-z declaration equivalence
 
 import json
 from pathlib import Path
@@ -57,7 +59,7 @@ def test_reference_commands_generate_reference_json(tmp_path: Path) -> None:
 def test_model_to_commands_round_trips_all_load_types() -> None:
     model = compile_commands(
         """\
-model 2D xz x=right z=down
+model 3D xz x=right z=down
 material steel E=210000000000 G=80770000000 nu=0.3 rho=78500
 section section1 A=0.01 I_yy=0.0002 I_zz=0.0001 I_T=0.00001
 node N1 x=0 z=0
@@ -91,12 +93,12 @@ def test_previous_member_command_is_not_supported() -> None:
 @pytest.mark.parametrize(
     ("package_version", "display_version"),
     (
-        ("0.2", "0.2"),
-        ("0.2.2026", "0.2.2026"),
-        ("0.2.2026.11", "0.2.2026-11"),
-        ("0.2.2026.11.24", "0.2.2026-11-24"),
-        ("0.2.2026.11.24.23", "0.2.2026-11-24_23"),
-        ("0.2.2026.11.24.23.39", "0.2.2026-11-24_23-39"),
+        ("0.3", "0.3"),
+        ("0.3.2026", "0.3.2026"),
+        ("0.3.2026.11", "0.3.2026-11"),
+        ("0.3.2026.11.24", "0.3.2026-11-24"),
+        ("0.3.2026.11.24.23", "0.3.2026-11-24_23"),
+        ("0.3.2026.11.24.23.39", "0.3.2026-11-24_23-39"),
     ),
 )
 def test_package_versions_use_canonical_date_display(
@@ -107,17 +109,22 @@ def test_package_versions_use_canonical_date_display(
 
 def test_package_version_rejects_invalid_date_components() -> None:
     with pytest.raises(ValueError, match="valid date suffix"):
-        format_package_version("0.2.2026.13")
+        format_package_version("0.3.2026.13")
 
 
-def test_model_declaration_and_2d_defaults_are_compiled() -> None:
-    model = compile_commands(
-        "model 2D xz x=right z=down\n"
+def test_model_declaration_and_xz_defaults_are_compiled() -> None:
+    source = (
+        "model 3D xz x=right z=down\n"
         "node N1 x=0 z=0\n"
         "support N1 DX=true DZ=false RY=false"
     )
+    model = compile_commands(source)
+    legacy_2d_model = compile_commands(source.replace("model 3D", "model 2D", 1))
 
+    assert legacy_2d_model == model
     assert model["nodes"] == [{"id": "N1", "x": 0.0, "y": 0.0, "z": 0.0}]
+    assert model["dimension"] == 3
+    assert model["view_plane"] == "xz"
     assert model["supports"] == [
         {
             "node": "N1",
@@ -133,7 +140,38 @@ def test_model_declaration_and_2d_defaults_are_compiled() -> None:
     with pytest.raises(ValueError, match="model syntax"):
         compile_commands("model 3D xyz x=right y=up z=down\n")
     with pytest.raises(ValueError, match="only appear once"):
-        compile_commands("model 2D xz x=right z=down\nmodel 2D xz x=right z=down\n")
+        compile_commands("model 3D xz x=right z=down\nmodel 3D xz x=right z=down\n")
+
+
+def test_xy_projection_preserves_full_coordinates_and_all_global_load_axes() -> None:
+    model = compile_commands(
+        "model 3D xy x=right y=up\n"
+        "node N1 x=0 y=1 z=2\n"
+        "node N2 x=4 y=1 z=2\n"
+        "beam B1 N1 N2\n"
+        "support N1 DX=true DY=true DZ=false RX=false RY=true RZ=false\n"
+        "load node N1 direction=FX value=1 case=default\n"
+        "load node N1 direction=FY value=2 case=default\n"
+        "load node N1 direction=FZ value=3 case=default\n"
+        "load node N1 direction=MX value=4 case=default\n"
+        "load node N1 direction=MY value=5 case=default\n"
+        "load node N1 direction=MZ value=6 case=default\n"
+        "load point B1 direction=MZ value=7 position=2\n"
+        "load distributed B1 direction=FY value_start=8 value_end=9\n"
+    )
+
+    assert model["view_plane"] == "xy"
+    assert model["nodes"][0] == {"id": "N1", "x": 0.0, "y": 1.0, "z": 2.0}
+    assert [load["direction"] for load in model["loads"]] == [
+        "FX",
+        "FY",
+        "FZ",
+        "MX",
+        "MY",
+        "MZ",
+        "MZ",
+        "FY",
+    ]
 
 
 def test_identical_support_definitions_with_implicit_defaults_are_deduplicated() -> (

@@ -11,6 +11,7 @@
 # 2026-11-22 14:52 CET: Copilot: Kept Pynite coordinates directly in the x-z plane
 # 2026-11-22 15:08 CET: Copilot: Corrected the horizontal beam deflection output
 # 2026-11-24 22:02 CET: Copilot: Updated the reference model to format 0.2 beams
+# 2026-12-05 19:45 CET: Copilot: Updates reference check for 3D model format
 
 import json
 from pathlib import Path
@@ -73,7 +74,7 @@ def main() -> None:
 
     for load in data["loads"]:
         if load["direction"] != "FZ":
-            raise ValueError("The 2D reference model supports loads in FZ only")
+            raise ValueError("This reference model uses distributed FZ loads only")
         model.add_member_dist_load(
             load["beam"],
             "FZ",

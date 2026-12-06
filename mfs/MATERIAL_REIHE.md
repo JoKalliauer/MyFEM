@@ -17,8 +17,8 @@ Definieren Sie immer ein explizites `"default"`-Material ZUERSST in Ihrem MFS-Sk
 ### Empfohlene Reihenfolge
 
 ```text
-# Created with MyFEM GUI version 0.2.XXXX
-model 2D xz x=right z=down
+# Created with MyFEM GUI version 0.3.2026
+model 3D xz x=right z=down
 
 # 1. Material und Querschnitt ZUERST definieren
 material default E=210E9 G=80770e9 nu=0.3 rho=78500
@@ -62,7 +62,7 @@ material stahl E=210E9 G=80770e9 nu=0.3 rho=78500  # <- FALSCH!
 
 **RICHTIG (kein Fehler):**
 ```text
-model 2D xz x=right z=down
+model 3D xz x=right z=down
 material default E=210E9 G=80770e9 nu=0.3 rho=78500  # <- ZUERST!
 section default A=... I_yy=... I_zz=... I_T=...
 

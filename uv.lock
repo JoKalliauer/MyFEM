@@ -254,7 +254,7 @@ wheels = [
 
 [[package]]
 name = "myfem"
-version = "0.2.2026.11.24.23.39"
+version = "0.3.2026"
 source = { editable = "." }
 dependencies = [
     { name = "myfem-converter" },
@@ -279,7 +279,7 @@ dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 
 [[package]]
 name = "myfem-converter"
-version = "0.2.2026.12.5"
+version = "0.3.2026"
 source = { editable = "converter" }
 
 [package.metadata]

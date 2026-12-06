@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented distributed, nodal and point loads, including defaults, directions, and cases
+2026-12-05 19:45 CET: Copilot: Documents global 3D force and moment axes
 )
 
 # `load node`
@@ -13,7 +14,8 @@ Applies a point force or moment at a node.
 load node NODE direction=DIRECTION value=VALUE case=CASE
 ```
 
-`direction` is `FX`, `FZ`, or `MY`. Force values use N and moment values use N·m.
+`direction` is one of `FX`, `FY`, `FZ`, `MX`, `MY`, or `MZ`. Force values use
+N and moment values use N·m. Directions are global axes.
 
 # `load point`
 
@@ -23,8 +25,9 @@ Applies a point force or moment to a beam, measured from its start node.
 load point BEAM direction=DIRECTION value=VALUE position=POSITION [case=CASE]
 ```
 
-`direction` is `FX`, `FZ`, or `MY`. Force values use N, moment values use N·m,
-and `position` uses m and must lie on the beam. `case` defaults to `default`.
+`direction` is one of `FX`, `FY`, `FZ`, `MX`, `MY`, or `MZ`. Force values use
+N, moment values use N·m, and `position` uses m and must lie on the beam.
+Directions are global axes. `case` defaults to `default`.
 
 # `load distributed`
 
@@ -39,12 +42,11 @@ load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 
 
 | Option | Unit | Required | Default |
 |---|---:|---:|---|
-| `direction` | `FX` or `FZ` | no | `FZ` |
+| `direction` | `FX`, `FY`, or `FZ` | no | `FZ` |
 | `value_start` | N/m | yes | none |
 | `value_end` | N/m | yes | none |
 | `position_start` | m | no | `0` |
 | `position_end` | m | no | beam length |
 | `case` | text | no | `default` |
 
-PyNite does not support a distributed moment load on a beam; `MY` is available
-for nodal and point loads.
+PyNite does not support distributed moment loads on a beam.

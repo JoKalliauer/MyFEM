@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented JSON loads and nodal/point load records
+2026-12-05 19:45 CET: Copilot: Documents 3D force and moment directions
 )
 
 # `loads`
@@ -17,8 +18,9 @@ Contains nodal loads, point loads on beams, and distributed beam loads.
 ]
 ```
 
-For `node`, `direction` is `FX`, `FZ`, or `MY`; `value` uses N for forces
-and N·m for moments. `beam_point` uses the same directions and units, and its
-`position` (m) is measured from the beam start. `beam_distributed` supports
-`FX` and `FZ`; its values use N/m and its positions use m. Every load requires
-a string `case`.
+For `node` and `beam_point`, `direction` is one of `FX`, `FY`, `FZ`, `MX`,
+`MY`, or `MZ`; directions refer to global axes. `value` uses N for forces and
+N·m for moments. A beam point load's `position` (m) is measured from the beam
+start. `beam_distributed` supports `FX`, `FY`, and `FZ`; its values use N/m and
+its positions use m. Every load requires a string `case`. Distributed moments
+are not supported by PyNite.

@@ -6,14 +6,15 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-11-24 23:39 CET: Copilot: Defines shared application and model version rules
+# 2026-12-05 19:45 CET: Copilot: Starts the incompatible 0.3 3D model format
 
 """Shared MyFEM application and model-format version handling."""
 
 import re
 from datetime import datetime
 
-FORMAT_BASE_VERSION = "0.2"
-FORMAT_VERSION = "0.2.2026-11-24_23-39"
+FORMAT_BASE_VERSION = "0.3"
+FORMAT_VERSION = "0.3.2026"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"
@@ -56,11 +57,11 @@ def _date_components_are_valid(match: re.Match[str]) -> bool:
 
 
 def is_compatible_format_version(value: object) -> bool:
-    """Return whether a model version belongs to the current 0.2 format family."""
+    """Return whether a model version belongs to the current 0.3 format family."""
     if isinstance(value, bool):
         return False
     if isinstance(value, (int, float)):
-        return value == 0.2
+        return value == 0.3
     if not isinstance(value, str):
         return False
 

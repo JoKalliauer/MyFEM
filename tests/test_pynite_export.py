@@ -15,6 +15,7 @@
 # 2026-11-24 22:02 CET: Copilot: Tested format 0.2 beam export and schema validation
 # 2026-11-24 23:39 CET: Copilot: Tests compatible timestamped format versions
 # 2026-11-28 22:03 CET: Copilot: Tests nodal and beam point load export
+# 2026-12-05 19:45 CET: Copilot: Tests version 0.3 and 3D load directions
 
 import json
 from pathlib import Path
@@ -39,28 +40,28 @@ REFERENCE_JSON = (
 @pytest.mark.parametrize(
     "model_version",
     (
-        0.2,
-        "0.2",
-        "0.2.2027",
-        "0.2.2027-01",
-        "0.2.2027-01-03",
-        "0.2.2027-01-03_04",
-        "0.2.2027-01-03_04-05",
+        0.3,
+        "0.3",
+        "0.3.2027",
+        "0.3.2027-01",
+        "0.3.2027-01-03",
+        "0.3.2027-01-03_04",
+        "0.3.2027-01-03_04-05",
     ),
 )
-def test_model_format_accepts_compatible_02_versions(model_version: object) -> None:
+def test_model_format_accepts_compatible_03_versions(model_version: object) -> None:
     model_data = json.loads(REFERENCE_JSON.read_text(encoding="utf-8"))
     model_data["format_version"] = model_version
 
     _normalize_model_data(model_data)
 
 
-@pytest.mark.parametrize("model_version", ("0.3", "0.2.2026-13", 0.1))
+@pytest.mark.parametrize("model_version", ("0.2", "0.3.2026-13", 0.1))
 def test_model_format_rejects_incompatible_versions(model_version: object) -> None:
     model_data = json.loads(REFERENCE_JSON.read_text(encoding="utf-8"))
     model_data["format_version"] = model_version
 
-    with pytest.raises(ValueError, match="compatible 0.2 version family"):
+    with pytest.raises(ValueError, match="compatible 0.3 version family"):
         _normalize_model_data(model_data)
 
 
@@ -96,6 +97,21 @@ def test_generated_pynite_model_calculates_nodal_and_point_moments(
                 "beam": beam_id,
                 "direction": "MY",
                 "value": 1000.0,
+                "position": 4.0,
+                "case": "G",
+            },
+            {
+                "type": "node",
+                "node": model_data["nodes"][0]["id"],
+                "direction": "FY",
+                "value": 500.0,
+                "case": "G",
+            },
+            {
+                "type": "beam_point",
+                "beam": beam_id,
+                "direction": "MZ",
+                "value": 250.0,
                 "position": 4.0,
                 "case": "G",
             },

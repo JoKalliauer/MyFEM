@@ -12,10 +12,11 @@
 # 2026-11-23 23:56 CET: Copilot: Added SPDX project license metadata
 # 2026-11-24 23:39 CET: Copilot: Aligned package base and timestamped version with format
 # 2026-12-05 13:50 CET: Copilot: Added the independent SOFiSTiK converter package
+# 2026-12-05 19:45 CET: Copilot: Starts MyFEM package version 0.3.2026
 
 [project]
 name = "myfem"
-version = "0.2.2026.11.24.23.39"
+version = "0.3.2026"
 license = "GPL-3.0-only"
 requires-python = ">=3.14"
 dependencies = [

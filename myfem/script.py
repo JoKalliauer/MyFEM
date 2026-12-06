@@ -19,6 +19,8 @@
 # 2026-12-02 23:55 CET: Copilot: Deduplicates identical nodes and beams
 # 2026-12-02 23:59 CET: Copilot: Defaults distributed load direction and point-load case
 # 2026-12-04 23:49 CET: Copilot: Imports JSON models as MyFEM command scripts
+# 2026-12-05 19:45 CET: Copilot: Moves scripts to 3D planes and six load directions
+# 2026-12-05 22:04 CET: Copilot: Accepts the legacy 2D x-z projection declaration
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -27,6 +29,7 @@ import json
 import math
 import shlex
 from pathlib import Path
+from typing import Literal
 
 from myfem.versioning import FORMAT_VERSION, is_compatible_format_version
 
@@ -179,8 +182,16 @@ def _beam_split_position(
     return projection * length, length
 
 
-def beams_at_point(text: str, x: float, z: float) -> list[str]:
-    """Return beam IDs whose interior contains the given x-z position."""
+def beams_at_point(
+    text: str,
+    x: float,
+    coordinate: float,
+    plane: Literal["xz", "xy"] = "xz",
+    off_plane_coordinate: float = 0.0,
+) -> list[str]:
+    """Return beam IDs whose interior contains the given point in a view plane."""
+    if plane not in ("xz", "xy"):
+        raise ValueError("View plane must be 'xz' or 'xy'")
     model = compile_commands(text)
     nodes = model.get("nodes")
     beams = model.get("beams")
@@ -194,13 +205,12 @@ def beams_at_point(text: str, x: float, z: float) -> list[str]:
     }
     while probe_id in node_ids:
         probe_id = f"_{probe_id}"
-    point_model = {
-        **model,
-        "nodes": [
-            {"id": probe_id, "x": x, "y": 0.0, "z": z},
-            *nodes,
-        ],
-    }
+    probe_node = (
+        {"id": probe_id, "x": x, "y": off_plane_coordinate, "z": coordinate}
+        if plane == "xz"
+        else {"id": probe_id, "x": x, "y": coordinate, "z": off_plane_coordinate}
+    )
+    point_model = {**model, "nodes": [probe_node, *nodes]}
     matches: list[str] = []
     for beam in beams:
         if not isinstance(beam, dict) or not isinstance(beam.get("id"), str):
@@ -562,8 +572,10 @@ class CommandScript:
         self._data: dict[str, object] = {
             "format_version": FORMAT_VERSION,
             "units": "SI",
-            "dimension": 2,
+            "dimension": 3,
+            "view_plane": "xz",
         }
+        self._view_plane: Literal["xz", "xy"] = "xz"
         self._materials: list[dict[str, object]] = []
         self._sections: list[dict[str, object]] = []
         self._nodes: list[dict[str, object]] = []
@@ -604,11 +616,26 @@ class CommandScript:
             raise ValueError(f"Unknown command {command!r}")
 
     def _model(self, args: list[str]) -> None:
-        expected = ["2D", "xz", "x=right", "z=down"]
-        if args != expected:
-            raise ValueError("model syntax: model 2D xz x=right z=down")
         if self._model_declared:
             raise ValueError("The model declaration may only appear once")
+        if self._nodes or self._beams:
+            raise ValueError(
+                "The model declaration must precede node and beam commands"
+            )
+        if args in (
+            ["2D", "xz", "x=right", "z=down"],
+            ["3D", "xz", "x=right", "z=down"],
+        ):
+            self._view_plane = "xz"
+        elif args == ["3D", "xy", "x=right", "y=up"]:
+            self._view_plane = "xy"
+        else:
+            raise ValueError(
+                "model syntax: model 2D xz x=right z=down, "
+                "model 3D xz x=right z=down, or "
+                "model 3D xy x=right y=up"
+            )
+        self._data["view_plane"] = self._view_plane
         self._model_declared = True
 
     def _material(self, args: list[str]) -> None:
@@ -634,11 +661,13 @@ class CommandScript:
     def _node(self, args: list[str]) -> None:
         if not args:
             raise ValueError("node requires an identifier")
-        options = _required(_parse_options(args[1:]), ("x", "z"), ("y",))
+        required_axes = ("x", "z") if self._view_plane == "xz" else ("x", "y")
+        optional_axes = ("y",) if self._view_plane == "xz" else ("z",)
+        options = _required(_parse_options(args[1:]), required_axes, optional_axes)
         node: dict[str, object] = {"id": args[0]}
         node["x"] = _number(options["x"], "x")
         node["y"] = _number(options.get("y", 0.0), "y")
-        node["z"] = _number(options["z"], "z")
+        node["z"] = _number(options.get("z", 0.0), "z")
         existing = next(
             (item for item in self._nodes if item.get("id") == args[0]), None
         )
@@ -697,8 +726,17 @@ class CommandScript:
     def _support(self, args: list[str]) -> None:
         if not args:
             raise ValueError("support requires a node identifier")
+        required_dofs = (
+            ("DX", "DZ", "RY") if self._view_plane == "xz" else ("DX", "DY", "RZ")
+        )
         options = _required(
-            _parse_options(args[1:]), ("DX", "DZ", "RY"), ("DY", "RX", "RZ")
+            _parse_options(args[1:]),
+            required_dofs,
+            tuple(
+                dof
+                for dof in ("DX", "DY", "DZ", "RX", "RY", "RZ")
+                if dof not in required_dofs
+            ),
         )
         self._find(self._nodes, args[0], "node")
         dofs = {
@@ -731,8 +769,8 @@ class CommandScript:
             )
             self._find(self._nodes, args[1], "node")
             direction = _identifier(options["direction"], "direction")
-            if direction not in ("FX", "FZ", "MY"):
-                raise ValueError("Nodal load direction must be FX, FZ, or MY")
+            if direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ"):
+                raise ValueError("Nodal load direction must be a force or moment axis")
             load = {
                 "type": "node",
                 "node": args[1],
@@ -751,8 +789,8 @@ class CommandScript:
             )
             beam = self._find(self._beams, args[1], "beam")
             direction = _identifier(options["direction"], "direction")
-            if direction not in ("FX", "FZ", "MY"):
-                raise ValueError("Point load direction must be FX, FZ, or MY")
+            if direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ"):
+                raise ValueError("Point load direction must be a force or moment axis")
             position = _number(options["position"], "position")
             if position < 0 or position > float(beam["length"]):
                 raise ValueError(
@@ -782,8 +820,8 @@ class CommandScript:
         )
         beam = self._find(self._beams, args[1], "beam")
         direction = _identifier(options.get("direction", "FZ"), "direction")
-        if direction not in ("FX", "FZ"):
-            raise ValueError("Distributed load direction must be FX or FZ")
+        if direction not in ("FX", "FY", "FZ"):
+            raise ValueError("Distributed load direction must be FX, FY, or FZ")
         case = _identifier(options.get("case", "default"), "case")
         load: dict[str, object] = {
             "type": "beam_distributed",
@@ -933,15 +971,18 @@ def compile_script(source: Path) -> dict[str, object]:
 
 
 def model_to_commands(data: object) -> str:
-    """Convert a compatible 2D MyFEM model dictionary to command text."""
+    """Convert a compatible 3D MyFEM model dictionary to command text."""
     if not isinstance(data, dict):
         raise TypeError("MyFEM model JSON must contain a top-level object")
     if not is_compatible_format_version(data.get("format_version")):
         raise ValueError("The JSON file has an unsupported MyFEM format version")
     if data.get("units") != "SI":
         raise ValueError("The JSON file must use SI units")
-    if data.get("dimension") != 2:
-        raise ValueError("Only 2D MyFEM JSON models can be opened as scripts")
+    if data.get("dimension") != 3:
+        raise ValueError("Only 3D MyFEM JSON models can be opened as scripts")
+    plane = data.get("view_plane")
+    if plane not in ("xz", "xy"):
+        raise ValueError("MyFEM model view_plane must be 'xz' or 'xy'")
 
     def records(key: str) -> list[dict[str, object]]:
         value = data.get(key)
@@ -970,7 +1011,9 @@ def model_to_commands(data: object) -> str:
             raise ValueError(f"{kind} field {key!r} must be a non-empty string")
         return value
 
-    lines = ["model 2D xz x=right z=down"]
+    lines = [
+        "model 3D xz x=right z=down" if plane == "xz" else "model 3D xy x=right y=up"
+    ]
     for material in records("materials"):
         if material.get("auto_generated"):
             continue
@@ -989,15 +1032,11 @@ def model_to_commands(data: object) -> str:
         lines.append(_script_line(tokens, ""))
     for node in records("nodes"):
         kind = f"Node {node.get('id', '')!r}"
-        node_y = node.get("y", 0.0)
-        if isinstance(node_y, bool) or not isinstance(node_y, (int, float)):
-            raise TypeError(f"{kind} field 'y' must be numeric")
-        if node_y != 0:
-            raise ValueError(f"{kind} is outside the 2D x-z plane (y must be 0)")
         tokens = [
             "node",
             identifier(node, "id", kind),
             option(node, "x", kind),
+            option(node, "y", kind),
             option(node, "z", kind),
         ]
         lines.append(_script_line(tokens, ""))

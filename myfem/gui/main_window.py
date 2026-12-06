@@ -21,6 +21,7 @@
 # 2026-12-02 23:59 CET: Copilot: Omits default load options and formats material moduli
 # 2026-12-04 23:49 CET: Copilot: Opens JSON models when no matching script exists
 # 2026-12-05 13:50 CET: Copilot: Adds independent geometry-only SOFiSTiK export
+# 2026-12-05 19:45 CET: Copilot: Exposes 3D coordinates, restraints, and load axes
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -105,15 +106,16 @@ from myfem.versioning import (
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
 _GUI_INSTRUCTIONS = (
-    "Enter nodes and beams in the x-z plane. Canvas clicks snap to 0.5 m.\n\n"
+    "Enter 3D nodes and beams through the selected x-z or x-y canvas plane. "
+    "Canvas clicks snap to 0.5 m; all three node coordinates remain editable.\n\n"
     "Left-click the Node or Beam toolbar icon, then click the canvas to create "
     "objects graphically. Right-click either icon to enter coordinates or "
     "beam endpoints in a dialog.\n\n"
     "Three gray dashes indicate the reference fiber (+local z). Click a node, "
     "beam, or support to select it; double-click to edit. Right-click a node "
     "for its context menu.\n\n"
-    "Supports use their DX, DZ, and RY restraints. Changes are recorded in "
-    "the .mfs script. Press Esc to return to Select mode."
+    "Supports expose all six translational and rotational restraints. Changes "
+    "are recorded in the .mfs script. Press Esc to return to Select mode."
 )
 _ICON_DIRECTORY = (
     _PROJECT_ROOT / "not_GPLv3" / "CC-BY-SA4.0" / "RFEM-6-Scaled-Sums-Envelope"
@@ -460,7 +462,7 @@ class MainWindow(QMainWindow):
             self.canvas_2d.set_model(None)
             self._live_calculation_timer.stop()
             if self.script_editor.toPlainText().strip():
-                self.statusBar().showMessage(f"2D view unavailable: {error}", 5000)
+                self.statusBar().showMessage(f"Model view unavailable: {error}", 5000)
             return
 
         node_ids = _record_ids(model, "nodes")
@@ -544,7 +546,9 @@ class MainWindow(QMainWindow):
             return
         output_path = Path(str(process.property("output_path")))
         try:
-            reactions = self._read_support_reactions(output_path)
+            model = compile_commands(signature)
+            plane = model.get("view_plane", "xz")
+            reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
         except OSError, ValueError:
             self.statusBar().showMessage(
@@ -556,7 +560,7 @@ class MainWindow(QMainWindow):
         self._calculated_script_signature = signature
         self.statusBar().showMessage("Live calculation complete.", 3000)
 
-    def _add_canvas_node(self, x: float, z: float) -> None:
+    def _add_canvas_node(self, x: float, coordinate: float) -> None:
         try:
             model = compile_commands(self.script_editor.toPlainText())
         except (TypeError, ValueError) as error:
@@ -564,14 +568,21 @@ class MainWindow(QMainWindow):
             return
 
         node_id = _next_identifier("N", _record_ids(model, "nodes"))
-        command = f"node {node_id} x={_format_number(x)} z={_format_number(z)}"
+        plane = model.get("view_plane", "xz")
+        y, z = (0.0, coordinate) if plane == "xz" else (coordinate, 0.0)
+        command = (
+            f"node {_script_token(node_id)} x={_format_number(x)} "
+            f"y={_format_number(y)} z={_format_number(z)}"
+        )
         if self.canvas_2d.mode == "beam":
             if self._append_model_command(command, "Could not add beam endpoint"):
                 self._canvas_node_selected(node_id)
             return
-        self._record_new_node(node_id, x, z, command)
+        self._record_new_node(node_id, x, coordinate, command)
 
-    def _record_new_node(self, node_id: str, x: float, z: float, command: str) -> None:
+    def _record_new_node(
+        self, node_id: str, x: float, coordinate: float, command: str
+    ) -> None:
         source = self.script_editor.toPlainText()
         separator = "" if not source or source.endswith("\n") else "\n"
         raw_candidate = f"{source}{separator}{command}"
@@ -579,7 +590,7 @@ class MainWindow(QMainWindow):
         if candidate is None:
             return
         try:
-            compile_commands(candidate)
+            candidate_model = compile_commands(candidate)
             if candidate != raw_candidate:
                 if candidate != source:
                     self._replace_script_text(candidate)
@@ -587,7 +598,23 @@ class MainWindow(QMainWindow):
                     f"Node {node_id} definition resolved.", 3000
                 )
                 return
-            beam_ids = beams_at_point(source, x, z)
+            candidate_nodes = candidate_model.get("nodes")
+            if not isinstance(candidate_nodes, list):
+                raise TypeError("Model nodes must be a list")
+            new_node = next(
+                node
+                for node in candidate_nodes
+                if isinstance(node, dict) and node.get("id") == node_id
+            )
+            plane = candidate_model.get("view_plane", "xz")
+            if plane not in ("xz", "xy"):
+                raise TypeError("Model view_plane must be 'xz' or 'xy'")
+            off_plane_coordinate = (
+                float(new_node["y"]) if plane == "xz" else float(new_node["z"])
+            )
+            beam_ids = beams_at_point(
+                source, x, coordinate, plane, off_plane_coordinate
+            )
         except (TypeError, ValueError) as error:
             QMessageBox.warning(self, "Could not add node", str(error))
             return
@@ -1350,25 +1377,27 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot edit node", f"Node {node_id!r} not found")
             return
         x = node.get("x")
+        y = node.get("y")
         z = node.get("z")
         if (
             isinstance(x, bool)
             or not isinstance(x, (int, float))
+            or isinstance(y, bool)
+            or not isinstance(y, (int, float))
             or isinstance(z, bool)
             or not isinstance(z, (int, float))
         ):
-            raise TypeError(f"Node {node_id!r} must have numeric x and z coordinates")
+            raise TypeError(f"Node {node_id!r} must have numeric x, y, and z coordinates")
 
         x_field = _number_field(float(x))
         x_field.setObjectName("edit_node_x")
+        y_field = _number_field(float(y))
+        y_field.setObjectName("edit_node_y")
         z_field = _number_field(float(z))
         z_field.setObjectName("edit_node_z")
         displayed_x = x_field.value()
+        displayed_y = y_field.value()
         displayed_z = z_field.value()
-        y_field = _number_field()
-        y_field.setObjectName("edit_node_y")
-        y_field.setReadOnly(True)
-        y_field.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
 
         dialog = QDialog(self)
         dialog.setObjectName("edit_node_dialog")
@@ -1376,7 +1405,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(dialog)
         form.addRow("Node", QLabel(node_id))
         form.addRow("X", x_field)
-        form.addRow("Y (fixed at 0 in 2D)", y_field)
+        form.addRow("Y", y_field)
         form.addRow("Z", z_field)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -1389,12 +1418,16 @@ class MainWindow(QMainWindow):
             return
 
         updated_x = float(x) if x_field.value() == displayed_x else x_field.value()
+        updated_y = float(y) if y_field.value() == displayed_y else y_field.value()
         updated_z = float(z) if z_field.value() == displayed_z else z_field.value()
-        self._replace_node_command(node_id, updated_x, updated_z)
+        self._replace_node_command(node_id, updated_x, updated_y, updated_z)
 
-    def _replace_node_command(self, node_id: str, x: float, z: float) -> None:
+    def _replace_node_command(
+        self, node_id: str, x: float, y: float, z: float
+    ) -> None:
         command = (
-            f"node {_script_token(node_id)} x={_format_number(x)} z={_format_number(z)}"
+            f"node {_script_token(node_id)} x={_format_number(x)} "
+            f"y={_format_number(y)} z={_format_number(z)}"
         )
         self._replace_model_command("node", node_id, command, "node")
 
@@ -1652,25 +1685,21 @@ class MainWindow(QMainWindow):
             and isinstance(rz_state, bool)
         ):
             raise TypeError(f"Support at node {node_id!r} must define six Boolean DOFs")
-        dx = QCheckBox()
-        dx.setObjectName("edit_support_dx")
-        dx.setChecked(dx_state)
-        dz = QCheckBox()
-        dz.setObjectName("edit_support_dz")
-        dz.setChecked(dz_state)
-        ry = QCheckBox()
-        ry.setObjectName("edit_support_ry")
-        ry.setChecked(ry_state)
+        dofs = ("DX", "DY", "DZ", "RX", "RY", "RZ")
+        restraints: dict[str, QCheckBox] = {}
+        for dof in dofs:
+            checkbox = QCheckBox()
+            checkbox.setObjectName(f"edit_support_{dof.lower()}")
+            checkbox.setChecked(support[dof])
+            restraints[dof] = checkbox
 
         dialog = QDialog(self)
         dialog.setObjectName("edit_support_dialog")
         dialog.setWindowTitle(f"Edit support at {node_id}")
         form = QFormLayout(dialog)
         form.addRow("Node", QLabel(node_id))
-        form.addRow("DX", dx)
-        form.addRow("DZ", dz)
-        form.addRow("RY", ry)
-        form.addRow(QLabel("DY, RX, and RZ are preserved from the script."))
+        for dof, checkbox in restraints.items():
+            form.addRow(dof, checkbox)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -1682,14 +1711,9 @@ class MainWindow(QMainWindow):
             return
 
         editable_dofs = {
-            "DX": dx.isChecked(),
-            "DY": dy_state,
-            "DZ": dz.isChecked(),
-            "RX": rx_state,
-            "RY": ry.isChecked(),
-            "RZ": rz_state,
+            dof: checkbox.isChecked() for dof, checkbox in restraints.items()
         }
-        if not any(editable_dofs[key] for key in ("DX", "DZ", "RY")):
+        if not any(editable_dofs.values()):
             try:
                 updated_script = delete_support_from_script(
                     self.script_editor.toPlainText(), node_id
@@ -1699,15 +1723,13 @@ class MainWindow(QMainWindow):
                 return
             self._replace_script_text(updated_script)
             self.statusBar().showMessage(
-                f"Support at node {node_id} removed; all 2D restraints are free.",
+                f"Support at node {node_id} removed; all restraints are free.",
                 5000,
             )
             return
 
         options = " ".join(
-            f"{key}={str(value).lower()}"
-            for key, value in editable_dofs.items()
-            if key in ("DX", "DZ", "RY") or not value
+            f"{dof}={str(value).lower()}" for dof, value in editable_dofs.items()
         )
         command = f"support {_script_token(node_id)} {options}"
         self._replace_model_command("support", node_id, command, "support")
@@ -1723,8 +1745,6 @@ class MainWindow(QMainWindow):
         x_field.setObjectName("node_x")
         y_field = _number_field()
         y_field.setObjectName("node_y")
-        y_field.setReadOnly(True)
-        y_field.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         z_field = _number_field()
         z_field.setObjectName("node_z")
 
@@ -1734,7 +1754,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(dialog)
         form.addRow("Node name", node_name)
         form.addRow("X", x_field)
-        form.addRow("Y (fixed at 0 in 2D)", y_field)
+        form.addRow("Y", y_field)
         form.addRow("Z", z_field)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -1749,9 +1769,13 @@ class MainWindow(QMainWindow):
         node_id = node_name.text().strip()
         command = (
             f"node {_script_token(node_id)} "
-            f"x={_format_number(x_field.value())} z={_format_number(z_field.value())}"
+            f"x={_format_number(x_field.value())} "
+            f"y={_format_number(y_field.value())} "
+            f"z={_format_number(z_field.value())}"
         )
-        self._record_new_node(node_id, x_field.value(), z_field.value(), command)
+        plane = model.get("view_plane", "xz")
+        coordinate = z_field.value() if plane == "xz" else y_field.value()
+        self._record_new_node(node_id, x_field.value(), coordinate, command)
 
     def add_beam(self) -> None:
         model = self._model_for_dialog()
@@ -1813,24 +1837,26 @@ class MainWindow(QMainWindow):
         node.addItems(node_ids)
         if node_id is not None:
             node.setCurrentText(node_id)
-        dx = QCheckBox()
-        dx.setObjectName("support_dx")
-        dx.setChecked(True)
-        dz = QCheckBox()
-        dz.setObjectName("support_dz")
-        dz.setChecked(True)
-        ry = QCheckBox()
-        ry.setObjectName("support_ry")
+        plane = model.get("view_plane", "xz")
+        restraint_defaults = (
+            {"DX": True, "DY": True, "DZ": True, "RX": True, "RY": False, "RZ": True}
+            if plane == "xz"
+            else {"DX": True, "DY": True, "DZ": True, "RX": True, "RY": True, "RZ": False}
+        )
+        restraints: dict[str, QCheckBox] = {}
+        for dof, checked in restraint_defaults.items():
+            checkbox = QCheckBox()
+            checkbox.setObjectName(f"support_{dof.lower()}")
+            checkbox.setChecked(checked)
+            restraints[dof] = checkbox
 
         dialog = QDialog(self)
         dialog.setObjectName("add_support_dialog")
         dialog.setWindowTitle("Add support")
         form = QFormLayout(dialog)
         form.addRow("Node", node)
-        form.addRow("DX", dx)
-        form.addRow("DZ", dz)
-        form.addRow("RY", ry)
-        form.addRow(QLabel("In the 2D setup, DY, RX, and RZ are fixed to true."))
+        for dof, checkbox in restraints.items():
+            form.addRow(dof, checkbox)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -1841,16 +1867,18 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        if not (dx.isChecked() or dz.isChecked() or ry.isChecked()):
+        if not any(checkbox.isChecked() for checkbox in restraints.values()):
             self.statusBar().showMessage(
-                "No support added because all 2D restraints are free.", 5000
+                "No support added because all restraints are free.", 5000
             )
             return
 
         command = (
             f"support {_script_token(node.currentText())} "
-            f"DX={str(dx.isChecked()).lower()} "
-            f"DZ={str(dz.isChecked()).lower()} RY={str(ry.isChecked()).lower()}"
+            + " ".join(
+                f"{dof}={str(checkbox.isChecked()).lower()}"
+                for dof, checkbox in restraints.items()
+            )
         )
         self._append_model_command(command, "Could not add support")
 
@@ -2205,8 +2233,8 @@ class MainWindow(QMainWindow):
         beam_ids = _record_ids(model, "beams")
         if not isinstance(beam_id, str) or beam_id not in beam_ids:
             raise TypeError("The distributed load must reference a beam")
-        if direction not in ("FX", "FZ"):
-            raise TypeError("The distributed load direction must be FX or FZ")
+        if direction not in ("FX", "FY", "FZ"):
+            raise TypeError("The distributed load direction must be FX, FY, or FZ")
 
         beam = QComboBox()
         beam.setObjectName("edit_load_beam")
@@ -2214,7 +2242,7 @@ class MainWindow(QMainWindow):
         beam.setCurrentText(beam_id)
         load_direction = QComboBox()
         load_direction.setObjectName("edit_load_direction")
-        load_direction.addItems(("FZ", "FX"))
+        load_direction.addItems(("FZ", "FX", "FY"))
         load_direction.setCurrentText(direction)
 
         value_start = _number_field(float(load["value_start"]))
@@ -2314,8 +2342,8 @@ class MainWindow(QMainWindow):
         direction = load.get("direction")
         if not isinstance(node_id, str) or node_id not in node_ids:
             raise TypeError("The nodal load must reference a node")
-        if direction not in ("FX", "FZ", "MY"):
-            raise TypeError("The nodal load direction must be FX, FZ, or MY")
+        if direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ"):
+            raise TypeError("The nodal load direction must be a force or moment axis")
 
         node = QComboBox()
         node.setObjectName("edit_nodal_load_node")
@@ -2323,7 +2351,7 @@ class MainWindow(QMainWindow):
         node.setCurrentText(node_id)
         load_direction = QComboBox()
         load_direction.setObjectName("edit_nodal_load_direction")
-        load_direction.addItems(("FZ", "FX", "MY"))
+        load_direction.addItems(("FZ", "FX", "FY", "MX", "MY", "MZ"))
         load_direction.setCurrentText(direction)
         value = _number_field(float(load["value"]))
         value.setObjectName("edit_nodal_load_value")
@@ -2372,8 +2400,8 @@ class MainWindow(QMainWindow):
         direction = load.get("direction")
         if not isinstance(beam_id, str) or beam_id not in beam_ids:
             raise TypeError("The point load must reference a beam")
-        if direction not in ("FX", "FZ", "MY"):
-            raise TypeError("The point load direction must be FX, FZ, or MY")
+        if direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ"):
+            raise TypeError("The point load direction must be a force or moment axis")
 
         beam_records = model.get("beams")
         beam_length = 0.0
@@ -2389,7 +2417,7 @@ class MainWindow(QMainWindow):
         beam.setCurrentText(beam_id)
         load_direction = QComboBox()
         load_direction.setObjectName("edit_point_load_direction")
-        load_direction.addItems(("FZ", "FX", "MY"))
+        load_direction.addItems(("FZ", "FX", "FY", "MX", "MY", "MZ"))
         load_direction.setCurrentText(direction)
         value = _number_field(float(load["value"]))
         value.setObjectName("edit_point_load_value")
@@ -2583,7 +2611,9 @@ class MainWindow(QMainWindow):
             target.addItems(node_ids if is_node else beam_ids)
             direction.clear()
             direction.addItems(
-                ("FZ", "FX", "MY") if not is_distributed else ("FZ", "FX")
+                ("FZ", "FX", "FY", "MX", "MY", "MZ")
+                if not is_distributed
+                else ("FZ", "FX", "FY")
             )
             value_end.setVisible(is_distributed)
             value_end_label.setVisible(is_distributed)
@@ -2599,7 +2629,7 @@ class MainWindow(QMainWindow):
             update_value_units()
 
         def update_value_units() -> None:
-            moment = direction.currentText() == "MY"
+            moment = direction.currentText().startswith("M")
             kind = load_type.currentData()
             unit = "N·m" if moment else ("N/m" if kind == "distributed" else "N")
             value_start_label.setText(
@@ -2861,18 +2891,24 @@ class MainWindow(QMainWindow):
 
     def _new_script_source(self, body: str) -> str:
         now = datetime.now().astimezone()
-        body_lines = [
-            line
-            for line in body.splitlines()
-            if not (tokens := shlex.split(line, comments=True)) or tokens[0] != "model"
-        ]
+        model_lines: list[str] = []
+        body_lines: list[str] = []
+        for line in body.splitlines():
+            tokens = shlex.split(line, comments=True)
+            if tokens and tokens[0] == "model":
+                model_lines.append(line)
+            else:
+                body_lines.append(line)
+        if len(model_lines) > 1:
+            raise ValueError("A model declaration may only appear once")
+        model_line = model_lines[0] if model_lines else "model 3D xz x=right z=down"
         display_version = _application_version().split("_", maxsplit=1)[0]
         version_line = f"# Created with MyFEM GUI version {display_version}"
         return "\n".join(
             (
                 version_line,
                 f"# Created: {now.isoformat(timespec='seconds')}",
-                "model 2D xz x=right z=down",
+                model_line,
                 *body_lines,
             )
         )
@@ -2897,7 +2933,9 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Calculation failed", str(error))
             return False
         try:
-            reactions = self._read_support_reactions(output_path)
+            model_data = json.loads(model_path.read_text(encoding="utf-8"))
+            plane = model_data.get("view_plane", "xz")
+            reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
         except (OSError, ValueError) as error:
             QMessageBox.critical(
@@ -2955,9 +2993,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _read_support_reactions(
-        output_path: Path,
+        output_path: Path, plane: str = "xz"
     ) -> dict[str, tuple[float, float]]:
+        if plane not in ("xz", "xy"):
+            raise ValueError("Model view_plane must be 'xz' or 'xy'")
         reactions: dict[str, tuple[float, float]] = {}
+        vertical_axis = "FZ" if plane == "xz" else "FY"
         in_support_results = False
         for raw_line in output_path.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
@@ -2966,17 +3007,28 @@ class MainWindow(QMainWindow):
                 continue
             if in_support_results and line.startswith("---"):
                 break
-            if not in_support_results or ": FX=" not in line or ", FZ=" not in line:
+            if not in_support_results or ": FX=" not in line:
                 continue
-            node_id, values = line.split(": FX=", 1)
-            fx_text, fz_text = values.split(", FZ=", 1)
-            fx_text = fx_text.removesuffix(" kN").strip()
-            fz_text = fz_text.removesuffix(" kN").strip()
+            node_id, values_text = line.split(": ", 1)
+            components: dict[str, float] = {}
             try:
-                reactions[node_id.strip()] = (float(fx_text), float(fz_text))
+                for component in values_text.split(", "):
+                    axis, value_text = component.split("=", 1)
+                    if axis in ("FX", "FY", "FZ"):
+                        components[axis] = float(
+                            value_text.removesuffix(" kN").strip()
+                        )
+                reactions[node_id.strip()] = (
+                    components["FX"],
+                    components[vertical_axis],
+                )
             except ValueError as error:
                 raise ValueError(
                     f"Could not parse support reaction line: {raw_line}"
+                ) from error
+            except KeyError as error:
+                raise ValueError(
+                    f"Support reaction line is missing {error.args[0]}: {raw_line}"
                 ) from error
         return reactions
 

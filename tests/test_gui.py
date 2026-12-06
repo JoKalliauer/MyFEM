@@ -36,6 +36,8 @@
 # 2026-12-02 23:59 CET: Copilot: Tests point-load case and modulus formatting
 # 2026-12-04 23:49 CET: Copilot: Tests opening JSON models from Open Script
 # 2026-12-05 13:50 CET: Copilot: Tests geometry-only SOFiSTiK export action
+# 2026-12-05 19:45 CET: Copilot: Tests editable 3D coordinates, restraints, and view planes
+# 2026-12-05 22:04 CET: Copilot: Tests saving legacy 2D x-z model declarations
 
 import json
 import os
@@ -123,7 +125,7 @@ def test_gui_command_is_saved_and_generates_json(
     display_version = _application_version().split("_", maxsplit=1)[0]
     assert saved_lines[0] == (f"# Created with MyFEM GUI version {display_version}")
     assert saved_lines[1].startswith("# Created: ")
-    assert saved_lines[2] == "model 2D xz x=right z=down"
+    assert saved_lines[2] == "model 3D xz x=right z=down"
     assert saved_lines[3] == "node N1 x=0 z=0"
 
     output_path = script_path.with_suffix(".json")
@@ -131,6 +133,23 @@ def test_gui_command_is_saved_and_generates_json(
     data = json.loads(output_path.read_text(encoding="utf-8"))
     assert data["nodes"] == [{"id": "N1", "x": 0.0, "y": 0.0, "z": 0.0}]
     assert window.script_editor.toPlainText().splitlines() == saved_lines
+    window.close()
+
+
+def test_gui_saves_2d_xz_declaration_as_3d_xz_model(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText("model 2D xz x=right z=down\nnode N1 x=0 z=0\n")
+    script_path = tmp_path / "2d-model.mfs"
+
+    assert window._save_to(script_path)
+    saved_script = script_path.read_text(encoding="utf-8")
+    assert "model 2D xz x=right z=down" in saved_script.splitlines()
+    model = json.loads(script_path.with_suffix(".json").read_text(encoding="utf-8"))
+    assert model["dimension"] == 3
+    assert model["view_plane"] == "xz"
+    assert model["nodes"] == [{"id": "N1", "x": 0.0, "y": 0.0, "z": 0.0}]
     window.close()
 
 
@@ -187,7 +206,7 @@ def test_gui_exports_current_geometry_to_teddy_dat(
     destination = tmp_path / "geometry.dat"
     window = MainWindow()
     window.script_editor.setPlainText(
-        "model 2D xz x=right z=down\nnode N1 x=0 z=0\nnode N2 x=4 z=1\nbeam B1 N1 N2\n"
+        "model 3D xz x=right z=down\nnode N1 x=0 z=0\nnode N2 x=4 z=1\nbeam B1 N1 N2\n"
     )
     monkeypatch.setattr(
         QFileDialog,
@@ -406,11 +425,12 @@ def test_toolbar_dialogs_append_complete_model_commands(
         if dialog_name == "add_node_dialog":
             y_field = dialog.findChild(QDoubleSpinBox, "node_y")
             assert y_field is not None
-            assert y_field.isReadOnly()
+            assert not y_field.isReadOnly()
             if window.script_editor.toPlainText():
                 x_field = dialog.findChild(QDoubleSpinBox, "node_x")
                 assert x_field is not None
                 x_field.setValue(8)
+                y_field.setValue(0.5)
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(QDialog, "exec", accept_dialog)
@@ -421,10 +441,10 @@ def test_toolbar_dialogs_append_complete_model_commands(
     window.add_distributed_load()
 
     assert window.script_editor.toPlainText().splitlines() == [
-        "node N1 x=0 z=0",
-        "node N2 x=8 z=0",
+        "node N1 x=0 y=0 z=0",
+        "node N2 x=8 y=0.5 z=0",
         "beam B1 N1 N2",
-        "support N1 DX=true DZ=true RY=false",
+        "support N1 DX=true DY=true DZ=true RX=true RY=false RZ=true",
         "load distributed B1 value_start=10000 value_end=10000",
     ]
     window.script_editor.document().setModified(False)
@@ -518,9 +538,12 @@ def test_edit_distributed_load_keeps_implicit_fz_omitted(
     ("load_type", "direction", "expected_prefix"),
     (
         ("node", "MY", "load node N1 direction=MY"),
+        ("node", "FY", "load node N1 direction=FY"),
         ("point", "MY", "load point B1 direction=MY"),
+        ("point", "MZ", "load point B1 direction=MZ"),
         ("distributed", "FZ", "load distributed B1 value_start=10000"),
         ("distributed", "FX", "load distributed B1 direction=FX"),
+        ("distributed", "FY", "load distributed B1 direction=FY"),
     ),
 )
 def test_load_dialog_selects_nodal_point_and_distributed_loads(
@@ -611,8 +634,8 @@ def test_2d_canvas_adds_snapped_nodes_and_beam(qapp: QApplication) -> None:
         )
 
     assert window.script_editor.toPlainText().splitlines() == [
-        "node N1 x=1 z=-0.5",
-        "node N2 x=4 z=0",
+        "node N1 x=1 y=0 z=-0.5",
+        "node N2 x=4 y=0 z=0",
         "beam B1 N1 N2",
     ]
     window.script_editor.document().setModified(False)
@@ -639,8 +662,8 @@ def test_2d_canvas_beam_adds_end_nodes_to_empty_model(
         )
 
     assert window.script_editor.toPlainText().splitlines() == [
-        "node N1 x=1 z=-0.5",
-        "node N2 x=4 z=0",
+        "node N1 x=1 y=0 z=-0.5",
+        "node N2 x=4 y=0 z=0",
         "beam B1 N1 N2",
     ]
     window.script_editor.document().setModified(False)
@@ -701,7 +724,7 @@ def test_2d_canvas_beam_creates_node_when_outside_existing_snap_radius(
     assert window.script_editor.toPlainText().splitlines() == [
         "node N1 x=0 z=0",
         "node N2 x=4 z=0",
-        "node N3 x=1 z=-0.5",
+        "node N3 x=1 y=0 z=-0.5",
         "beam B1 N3 N2",
     ]
     window.script_editor.document().setModified(False)
@@ -781,7 +804,7 @@ def test_adding_node_on_beam_prompts_and_splits_undoably(
     assert window.script_editor.toPlainText().splitlines() == [
         "node N1 x=0 y=0 z=0",
         "node N2 x=4 y=0 z=0",
-        "node N3 x=2 z=0",
+        "node N3 x=2 y=0 z=0",
         "beam B1a N1 N3",
         "beam B1b N3 N2",
     ]
@@ -907,13 +930,13 @@ def test_node_context_menu_creates_or_edits_support_at_that_node(
     assert support_actions == ["Add support", "Edit support"]
     assert window.script_editor.toPlainText().splitlines() == [
         "node N1 x=0 z=0",
-        "support N1 DX=true DZ=true RY=true",
+        "support N1 DX=true DY=true DZ=true RX=true RY=true RZ=true",
     ]
     window.script_editor.document().setModified(False)
     window.close()
 
 
-def test_editing_support_with_all_2d_restraints_free_removes_it(
+def test_editing_support_with_all_restraints_free_removes_it(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = "node N1 x=0 z=0\nsupport N1 DX=true DZ=true RY=false"
@@ -925,8 +948,11 @@ def test_editing_support_with_all_2d_restraints_free_removes_it(
         assert dialog.objectName() == "edit_support_dialog"
         for field_name in (
             "edit_support_dx",
+            "edit_support_dy",
             "edit_support_dz",
+            "edit_support_rx",
             "edit_support_ry",
+            "edit_support_rz",
         ):
             field = dialog.findChild(QCheckBox, field_name)
             assert field is not None
@@ -943,7 +969,7 @@ def test_editing_support_with_all_2d_restraints_free_removes_it(
     window.close()
 
 
-def test_adding_support_with_all_2d_restraints_free_adds_nothing(
+def test_adding_support_with_all_restraints_free_adds_nothing(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = MainWindow()
@@ -952,7 +978,14 @@ def test_adding_support_with_all_2d_restraints_free_adds_nothing(
 
     def accept_unrestrained_support(dialog: QDialog) -> QDialog.DialogCode:
         assert dialog.objectName() == "add_support_dialog"
-        for field_name in ("support_dx", "support_dz", "support_ry"):
+        for field_name in (
+            "support_dx",
+            "support_dy",
+            "support_dz",
+            "support_rx",
+            "support_ry",
+            "support_rz",
+        ):
             field = dialog.findChild(QCheckBox, field_name)
             assert field is not None
             field.setChecked(False)
@@ -1186,10 +1219,13 @@ def test_double_click_node_edits_coordinates_and_preserves_comment(
     def accept_edit(dialog: QDialog) -> QDialog.DialogCode:
         assert dialog.objectName() == "edit_node_dialog"
         x_field = dialog.findChild(QDoubleSpinBox, "edit_node_x")
+        y_field = dialog.findChild(QDoubleSpinBox, "edit_node_y")
         z_field = dialog.findChild(QDoubleSpinBox, "edit_node_z")
         assert x_field is not None
+        assert y_field is not None
         assert z_field is not None
         x_field.setValue(1.5)
+        y_field.setValue(0.25)
         z_field.setValue(0.5)
         return QDialog.DialogCode.Accepted
 
@@ -1201,12 +1237,13 @@ def test_double_click_node_edits_coordinates_and_preserves_comment(
 
     assert warnings == []
     assert window.script_editor.toPlainText().splitlines() == [
-        "node N1 x=1.5 z=0.5 # origin",
+        "node N1 x=1.5 y=0.25 z=0.5 # origin",
         "node N2 x=2 y=0 z=0",
         "beam B1 N1 N2 material=default section=default",
     ]
     model = compile_commands(window.script_editor.toPlainText())
     assert model["nodes"][0]["x"] == pytest.approx(1.5)
+    assert model["nodes"][0]["y"] == pytest.approx(0.25)
     assert model["nodes"][0]["z"] == pytest.approx(0.5)
     window.undo_action.trigger()
     assert window.script_editor.toPlainText().splitlines() == [
@@ -1617,6 +1654,42 @@ def test_support_reactions_are_parsed_from_output(
     }
 
 
+def test_xy_canvas_projects_y_up_and_creates_nodes_with_z_zero(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText("model 3D xy x=right y=up\nnode N1 x=1 y=2 z=3")
+    window.canvas_2d.set_mode("node")
+    window.show()
+    qapp.processEvents()
+
+    assert window.canvas_2d._node_positions["N1"] == QPointF(30, -60)
+    click_position = window.canvas_2d.mapFromScene(QPointF(60, -30))
+    QTest.mouseClick(
+        window.canvas_2d.viewport(), Qt.MouseButton.LeftButton, pos=click_position
+    )
+
+    model = compile_commands(window.script_editor.toPlainText())
+    assert model["nodes"][-1] == {"id": "N2", "x": 2.0, "y": 1.0, "z": 0.0}
+    window.close()
+
+
+def test_xy_support_reactions_use_global_fy_component(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    output_path = tmp_path / "model.out"
+    output_path.write_text(
+        "--- Support reactions ---\n"
+        "N1: FX=12.34 kN, FZ=-40.00 kN, FY=25.50 kN\n"
+        "--- Beam results ---\n",
+        encoding="utf-8",
+    )
+
+    assert MainWindow._read_support_reactions(output_path, "xy") == {
+        "N1": (12.34, 25.5)
+    }
+
+
 def test_2d_canvas_displays_support_reactions(qapp: QApplication) -> None:
     window = MainWindow()
     model = compile_commands(
@@ -1681,7 +1754,7 @@ def test_2d_canvas_displays_distributed_loads(qapp: QApplication) -> None:
     assert len(load_lines) >= 3
     assert len(load_regions) == 1
     assert len(node_fills) == 2
-    assert load_labels == ["FZ 10 kN/m"]
+    assert load_labels == ["FZ +10 kN/m"]
     window.close()
 
 

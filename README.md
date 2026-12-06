@@ -3,11 +3,6 @@
 [comment]: # (Created: 2026-11-20
 Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
-2026-11-24 22:40 CET: Copilot:     Documented Undo toolbar action
-2026-11-24 22:50 CET: Copilot:     Documented beam and support selection and editing
-2026-11-24 23:05 CET: Copilot:     Documented node-on-beam splitting
-2026-11-24 23:15 CET: Copilot:     Documented node context menu and script defaults
-2026-11-24 23:24 CET: Copilot:     Documented canvas zoom and node deletion
 2026-11-24 23:39 CET: Copilot:     Documented coordinated date-based versions
 2026-11-24 23:47 CET: Copilot:     Documented timestamped model filename suggestion
 2026-11-24 23:51 CET: Copilot:     Documented split confirmation button order
@@ -15,10 +10,13 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-11-25 00:01 CET: Copilot:     Documented GUI help instructions menu
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented default sections and loads, Ubuntu file association and manuals; removed obsolete manual and outdated model-entry details
 2026-12-05 13:50 CET: Copilot: Documented standalone SOFiSTiK converter and separate tests
+2026-12-05 19:45 CET: Copilot: Documents 3D projections, coordinate editing, and version 0.3
+2026-12-06 14:57 CET: Copilot: Documented private maintenance, educational scope, safety limits, and GPLv3 usage terms
 )
 
 # MyFEM
-Open-source 2D-Beam-Mechanics with simple GUI-Input for Linux-like-systems for making the structural analysis free accessible, transparent and easy reproducible.
+Open-source 3D beam mechanics with a simple GUI for Linux, Windows, and WSL,
+making structural analysis freely accessible, transparent, and reproducible.
 
 ## Aim and Scope
 There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/main/Developer_Scratchpad/Shedule_german.odt) for Developers
@@ -77,18 +75,21 @@ Alternatively, use `run_myfem.bat` on Windows or `./run_myfem.sh` on Linux/WSL.
 
 The toolbar provides **New**, **Open**, **Save**, **Undo**, **Node**, **Beam**,
 **Support**, **Load**, and **Calculate**. Load opens a dialog for nodal loads,
-point loads on a beam, or distributed beam loads. `FX`, `FZ`, and `MY` are
-available for nodal and beam point loads; distributed loads support `FX` and
-`FZ`. The Help menu contains
+point loads on a beam, or distributed beam loads. Nodal and beam point loads
+support all three global force axes and all three global moment axes. Distributed
+loads support the three global force axes; PyNite does not support distributed
+moments. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
 dialog. Press
 **Esc** to return to Select mode. Scroll the mouse wheel to zoom the canvas.
 Click a node, beam, or support to select it;
 the selected object is highlighted. Double-click to edit it. Node coordinates,
-beam endpoints and material/section references, and a support's 2D restraints
-can be edited; support restraints outside the 2D plane are preserved. Changes
-remain recorded in the `.mfs` script. On WSLg, Qt may require `libxcb-cursor0`.
+beam endpoints and material/section references, and support restraints can be
+edited; support dialogs expose all six translational and rotational restraints.
+Changes remain recorded in the `.mfs` script. Choose the x-z or x-y
+canvas projection with the `.mfs` model declaration. Off-plane node coordinates
+remain editable in the node dialog. On WSLg, Qt may require `libxcb-cursor0`.
 When a node is added in the interior of a beam, MyFEM asks whether to split
 that beam, with **Yes** before **No**. The split preserves its material,
 section, distributed and point loads, and finds unused child beam IDs. Right-click a
@@ -97,14 +98,15 @@ Deleting a node also removes connected beams, their loads, nodal loads, and any
 support at the node.
 
 On the first save of a new GUI model, the `.mfs` file receives version/date
-comments and `model 2D xz x=right z=down` at the top. This metadata is not
+comments and `model 3D xz x=right z=down` at the top. This metadata is not
 added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
 
 ## Model-entry defaults
 
-New JSON models use a string `format_version` with base `0.2` and a top-level
-`beams` collection. The GUI/package version and format version share this base,
+New JSON models use a string `format_version` with base `0.3`, a 3D `dimension`
+of `3`, a `view_plane` of `xz` or `xy`, and a top-level `beams` collection.
+The GUI/package version and format version share this base,
 but their date suffixes can differ. The canonical date suffix supports year,
 month, day, hour, and minute precision. Package metadata uses equivalent PEP 440 dotted numeric components.
 
@@ -164,8 +166,8 @@ uv run --project converter myfem-convert model.json
 ```
 
 The output defaults to `model.dat`; an output path can be provided as a second
-argument. The first converter version exports 2D nodes and beams only, preserves
-MyFEM's z-down coordinates, and marks the result as geometry-only. It is not
+argument. The converter exports 3D nodes and beams only and marks the result as
+geometry-only. It is not
 ready for structural analysis: define and independently verify material and
 section properties, supports, loads, and combinations in TEDDY. The GUI offers
 the same export under **File > Export geometry as SOFiSTiK TEDDY .dat...**.
@@ -220,16 +222,35 @@ Last-Changes: If something breaks, to find the important milestones.
 
 # Safety and liability
 
-MyFEM is a structural analysis tool. Results may be wrong, for example because of
-software bugs, wrong input, unsuitable modelling assumptions or unsupported cases.
-They must be independently checked by a qualified engineer before they are used
-for any design, construction or safety-relevant decision. MyFEM does not replace
-code (standard) checks such as Eurocode verifications.
+MyFEM is maintained privately by Johannes Kalliauer as a free-time, non-commercial
+project. It is currently maintained without remuneration and without a commercial
+business purpose. Maintenance, support and further development are voluntary and
+not offered as a paid service. This project-status statement does not create a
+separate license or restriction; users receive the software under GPLv3.
 
-The software is provided free of charge under the GPLv3. To the extent permitted
-by applicable law, it comes without any warranty and the authors and copyright
-holders are not liable for damages arising from its use (see sections 15 to 17 of
-the [GPLv3](LICENSE)).
+MyFEM is intended for learning, teaching, demonstration and independent software
+testing. It is not intended for real structural design or safety-relevant
+evaluations. Results may be wrong because of software bugs, incorrect input,
+unsuitable modelling assumptions or unsupported cases. They must not be used as
+a basis for a real design, construction, certification or safety decision unless
+they are independently verified and approved in the applicable professional
+context. MyFEM does not replace code or standard checks such as Eurocode
+verifications.
+
+The software is provided without charge as GPLv3 software. GPLv3 permits
+commercial use and distribution by recipients, including distribution for a fee,
+provided that the GPLv3 terms are followed. A statement of private, non-commercial
+maintenance by the author is therefore not a restriction on a recipient's use.
+
+To the extent permitted by applicable law, the software comes without warranty
+and the authors and copyright holders are not liable for damages arising from its
+use (see sections 15 to 17 of the [GPLv3](LICENSE)). A license disclaimer cannot
+exclude statutory rights or mandatory liability. For example, the EU Product Liability
+Directive (Directive (EU) 2024/2853), applicable from 9 December 2026, and
+national implementing laws may impose mandatory obligations regardless of
+contractual labels or disclaimer text. Operators placing software into commerce or
+using it in a professional or safety-relevant context should obtain qualified
+legal and engineering advice.
 
 ```
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
@@ -242,8 +263,12 @@ SOFTWARE.
 ```
 
 # LICENSE
-except written otherwise everything is published under GPLv3 https://github.com/JoKalliauer/MyFEM/blob/main/LICENSE<br/>
-upon reasonable request other licenses might be possible (not for external sources)
+Unless stated otherwise, everything in this repository is published under GPLv3:
+https://github.com/JoKalliauer/MyFEM/blob/main/LICENSE
+
+Upon reasonable request, separate licensing arrangements may be possible. Such
+arrangements are not available for third-party source or assets, and are not
+granted merely by the repository's private-maintenance status.
 
 ## Exceptions from GPLv3:
 Some are compatible with GPLv3, however I try to keep the original license wherever easily accessable
