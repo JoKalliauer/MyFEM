@@ -16,11 +16,13 @@
 # 2026-11-24 23:39 CET: Copilot: Tests compatible timestamped format versions
 # 2026-11-28 22:03 CET: Copilot: Tests nodal and beam point load export
 # 2026-12-05 19:45 CET: Copilot: Tests version 0.3 and 3D load directions
+# 2026-12-06 12:00 CET: Claude Opus 5.5: Checks moment-load reactions by equilibrium
 
 import json
 from pathlib import Path
 
 import pytest
+from result_log import FORCE_TOLERANCE, MOMENT_TOLERANCE, parse_result_log
 
 from myfem.pynite_export import (
     _normalize_model_data,
@@ -127,7 +129,36 @@ def test_generated_pynite_model_calculates_nodal_and_point_moments(
     generated_script = python_path.read_text(encoding="utf-8")
     assert "model.add_node_load(" in generated_script
     assert "model.add_member_pt_load(" in generated_script
-    assert "=== RESULTS: SLS ===" in output_path.read_text(encoding="utf-8")
+
+    # Expected reactions: the uniform load gives -q*L/2 per support. The MY
+    # moments (500 + 1000 N·m, right-hand rule about global y) are carried by a
+    # force couple: a +z reaction at x = L contributes -L*R to MY, so
+    # R_N2 = +1500/L and R_N1 = -1500/L. RY is free, so MY reactions vanish.
+    # In the y direction both ends are clamped (DY and RZ restrained), so the
+    # midspan MZ = 250 N·m acts on a fixed-fixed beam: end reactions
+    # +/- 3*M/(2*L) in y and end moments +M/4 about z each,
+    # which satisfies M + 2*(M/4) + L*(-3*M/(2*L)) = 0.
+    length = model_data["beams"][0]["length"]
+    q = model_data["loads"][0]["value_start"]
+    total_my = 500.0 + 1000.0
+    mz = 250.0
+    reactions = parse_result_log(output_path)["SLS"]["reactions"]
+    assert reactions["N1"]["FZ"] == pytest.approx(
+        -q * length / 2 - total_my / length, abs=FORCE_TOLERANCE
+    )
+    assert reactions["N2"]["FZ"] == pytest.approx(
+        -q * length / 2 + total_my / length, abs=FORCE_TOLERANCE
+    )
+    assert reactions["N1"]["MY"] == pytest.approx(0.0, abs=MOMENT_TOLERANCE)
+    assert reactions["N2"]["MY"] == pytest.approx(0.0, abs=MOMENT_TOLERANCE)
+    assert reactions["N1"]["FY"] == pytest.approx(
+        -500.0 + 3 * mz / (2 * length), abs=FORCE_TOLERANCE
+    )
+    assert reactions["N2"]["FY"] == pytest.approx(
+        -3 * mz / (2 * length), abs=FORCE_TOLERANCE
+    )
+    for node in ("N1", "N2"):
+        assert reactions[node]["MZ"] == pytest.approx(mz / 4, abs=MOMENT_TOLERANCE)
 
 
 def test_fallback_properties_omit_deformation_results(tmp_path: Path) -> None:

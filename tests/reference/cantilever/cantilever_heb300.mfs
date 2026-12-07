@@ -1,0 +1,25 @@
+# AI created the file
+# Author: Claude Opus 5.5
+# Copyright, License: GPLv3
+# Created: 2026-12-06
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-06 12:00 CET: Claude Opus 5.5: Added cantilever reference with tip force and tip moment
+
+# Cantilever, L = 3 m, clamped at N1, free at N2.
+# TIP_FORCE:  P = 10 kN in +FZ at N2 -> M = P*L, delta = P*L^3/(3*E*I)
+# TIP_MOMENT: M0 = -20 kNm in MY at N2 -> delta = -M0*L^2/(2*E*I)
+
+material steel E=210000000000 G=80770000000 nu=0.3 rho=78500
+section HEB300 A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185
+
+node N1 x=0 y=0 z=0
+node N2 x=3 y=0 z=0
+beam M1 N1 N2 material=steel section=HEB300
+
+support N1 DX=true DY=true DZ=true RX=true RY=true RZ=true
+load node N2 direction=FZ value=10000 case=P
+load node N2 direction=MY value=-20000 case=M
+combination TIP_FORCE P=1
+combination TIP_MOMENT M=1
