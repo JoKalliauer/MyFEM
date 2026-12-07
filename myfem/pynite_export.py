@@ -16,6 +16,8 @@
 # 2026-11-27 20:06 CET: Copilot: Exports sampled N, V, and M diagrams
 # 2026-11-28 22:03 CET: Copilot: Exports nodal loads and member point loads
 # 2026-12-05 19:45 CET: Copilot: Validates format 0.3 and all 3D load directions
+# 2026-12-07 20:00 CET: Claude: Generated scripts locate a sibling result file
+#   relative to themselves, so they stay runnable after moving to another computer
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -51,7 +53,7 @@ from pathlib import Path
 from Pynite import FEModel3D
 
 MODEL_DATA = json.loads($model_data)
-OUTPUT_LOG = Path($output_log)
+OUTPUT_LOG = $output_log
 
 
 def build_model() -> FEModel3D:
@@ -557,6 +559,20 @@ def _strip_combination_metadata(
     return python_data, comment
 
 
+def _output_log_expression(python_path: Path, log_path: Path) -> str:
+    """Return the Python expression for the result path in a generated script.
+
+    A result file next to the script is referenced relative to the script's own
+    location, so the script and its result can be moved together to another
+    folder or operating system. Other locations keep their absolute path.
+    """
+    python_directory = python_path.resolve().parent
+    log_absolute = log_path.resolve()
+    if log_absolute.parent == python_directory:
+        return f"Path(__file__).resolve().parent / {log_absolute.name!r}"
+    return f"Path({str(log_absolute)!r})"
+
+
 def generate_python_script(model_path: Path, python_path: Path, log_path: Path) -> None:
     """Write a standalone PyNite Python script for a MyFEM JSON model."""
     data = json.loads(model_path.read_text(encoding="utf-8"))
@@ -572,7 +588,7 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
     source = PYTHON_TEMPLATE.substitute(
         created_date=now.strftime("%Y-%m-%d"),
         created_time=now.strftime("%Y-%m-%d %H:%M %Z"),
-        output_log=repr(str(log_path)),
+        output_log=_output_log_expression(python_path, log_path),
         model_data=repr(model_data),
         combination_comment=combination_comment,
     )

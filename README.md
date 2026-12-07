@@ -47,11 +47,50 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
 ```
 
 ## Installation
-Install the project dependencies from the repository root with:
+
+MyFEM needs [Git](https://git-scm.com/) and
+[uv](https://docs.astral.sh/uv/getting-started/installation/). Python does not
+need to be installed: uv is a standalone program and downloads the required
+Python version automatically if no suitable one is found.
+
+### 1. Install Git and uv (once per computer)
+
+Ubuntu / WSL:
 
 ```shell
+sudo apt install git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+winget install --id Git.Git -e
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Open a new terminal afterwards so that `uv` is found.
+
+### 2. Get MyFEM and its dependencies
+
+```shell
+git clone https://github.com/JoKalliauer/MyFEM.git
+cd MyFEM
 uv sync
 ```
+
+The same commands work on Linux, Windows, and WSL. Update an existing clone
+with `git pull` followed by `uv sync`.
+
+### Moving MyFEM to another computer
+
+Clone it there again, or copy the folder. The `.venv` folder does not need to be
+copied; `uv sync` recreates it. If `.venv` is copied anyway, start MyFEM only
+through `uv run` (or `run_myfem.sh` / `run_myfem.bat`), which repairs the
+environment automatically. Do not run programs from `.venv` directly in a copy:
+they may still use the code of the original folder. If anything misbehaves,
+delete `.venv` and run `uv sync` again. Model files (`.mfs`, `.json`, `.dat`)
+can be copied freely.
 
 
 ## Already implemented

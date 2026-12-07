@@ -1675,6 +1675,7 @@ def test_xy_canvas_projects_y_up_and_creates_nodes_with_z_zero(
 
     model = compile_commands(window.script_editor.toPlainText())
     assert model["nodes"][-1] == {"id": "N2", "x": 2.0, "y": 1.0, "z": 0.0}
+    window.script_editor.document().setModified(False)
     window.close()
 
 
@@ -1964,7 +1965,7 @@ def test_help_menu_shows_attributions_version_and_manual_update(
         lambda _parent, title, text: messages.update({title: text}),
     )
     window.instructions_action.trigger()
-    assert "x-z plane" in messages["GUI instructions"]
+    assert "x-z or x-y canvas plane" in messages["GUI instructions"]
     assert "0.5 m" in messages["GUI instructions"]
     assert "reference fiber" in messages["GUI instructions"]
     assert "Esc" in messages["GUI instructions"]

@@ -17,8 +17,11 @@
 # 2026-11-28 22:03 CET: Copilot: Tests nodal and beam point load export
 # 2026-12-05 19:45 CET: Copilot: Tests version 0.3 and 3D load directions
 # 2026-12-06 12:00 CET: Claude Opus 5.5: Checks moment-load reactions by equilibrium
+# 2026-12-07 20:00 CET: Claude: Tests relocatable generated scripts
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -78,6 +81,41 @@ def test_generated_pynite_script_saves_results_to_log(tmp_path: Path) -> None:
     assert "N1: FX=0.00 kN, FZ=-40.00 kN" in log
     assert "My max/min: 80.00 / 0.00 kNm" in log
     assert "dz max: 10.09 mm" in log
+
+
+def test_generated_script_writes_result_next_to_itself_after_moving(
+    tmp_path: Path,
+) -> None:
+    original = tmp_path / "original"
+    moved = tmp_path / "moved"
+    original.mkdir()
+    moved.mkdir()
+    python_path = original / "model.py"
+
+    generate_python_script(REFERENCE_JSON, python_path, original / "model.out")
+    source = python_path.read_text(encoding="utf-8")
+    assert str(original) not in source
+    moved_script = moved / "model.py"
+    moved_script.write_text(source, encoding="utf-8")
+    subprocess.run([sys.executable, str(moved_script)], check=True)
+
+    assert not (original / "model.out").exists()
+    assert "My max/min: 80.00 / 0.00 kNm" in (moved / "model.out").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_generated_script_keeps_result_path_in_other_directory(
+    tmp_path: Path,
+) -> None:
+    results = tmp_path / "results"
+    results.mkdir()
+    python_path = tmp_path / "model.py"
+    log_path = results / "model.out"
+
+    generate_python_script(REFERENCE_JSON, python_path, log_path)
+
+    assert repr(str(log_path.resolve())) in python_path.read_text(encoding="utf-8")
 
 
 def test_generated_pynite_model_calculates_nodal_and_point_moments(
