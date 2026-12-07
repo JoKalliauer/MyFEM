@@ -38,6 +38,9 @@
 # 2026-12-05 13:50 CET: Copilot: Tests geometry-only SOFiSTiK export action
 # 2026-12-05 19:45 CET: Copilot: Tests editable 3D coordinates, restraints, and view planes
 # 2026-12-05 22:04 CET: Copilot: Tests saving legacy 2D x-z model declarations
+# 2026-12-07 19:30 CET: Claude: Tests the complete SOFiSTiK model export action;
+#   avoids the blocking unsaved-script dialog in the x-y canvas test
+#   and matches the current x-z/x-y GUI instructions
 
 import json
 import os
@@ -200,7 +203,7 @@ def test_open_json_prefers_matching_script(qapp: QApplication, tmp_path: Path) -
     window.close()
 
 
-def test_gui_exports_current_geometry_to_teddy_dat(
+def test_gui_exports_current_model_to_teddy_dat(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     destination = tmp_path / "geometry.dat"
@@ -217,11 +220,12 @@ def test_gui_exports_current_geometry_to_teddy_dat(
         QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Ok
     )
 
-    assert window.export_teddy_geometry()
+    assert window.export_teddy_dat()
     exported = destination.read_text(encoding="utf-8")
-    assert "KNOT NR X Y Z" in exported
+    assert "KNOT 1 X 0 Y 0 Z 0 $ N1" in exported
     assert "STAB NR 1 KA 1 KE 2 QNR 1" in exported
-    assert "not ready for structural analysis" in exported
+    assert "+PROG AQUA" in exported
+    assert "verified independently" in exported
     window.close()
 
 

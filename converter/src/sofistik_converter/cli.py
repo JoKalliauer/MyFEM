@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-05 13:50 CET: Copilot: Added standalone JSON-to-TEDDY command line
+# 2026-12-07 19:30 CET: Claude: Reports the complete model export
 
 """Command-line entry point for the standalone MyFEM to TEDDY converter."""
 
@@ -18,7 +19,7 @@ from sofistik_converter.teddy import convert_json_file
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Convert a MyFEM JSON model to a geometry-only TEDDY file."""
+    """Convert a MyFEM JSON model to a TEDDY file."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path, help="MyFEM JSON model")
     parser.add_argument(
@@ -40,9 +41,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as error:
         parser.error(str(error))
 
-    print(f"Generated geometry-only TEDDY file: {output}")
+    print(f"Generated TEDDY file: {output}")
     print(
-        "Not ready for structural analysis: add and verify materials, sections, "
-        "supports, loads, and combinations in TEDDY."
+        "Verify units, local axes, supports, and loads in TEDDY. Results must be "
+        "checked independently by a qualified person."
     )
     return 0

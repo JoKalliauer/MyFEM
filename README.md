@@ -12,6 +12,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-05 13:50 CET: Copilot: Documented standalone SOFiSTiK converter and separate tests
 2026-12-05 19:45 CET: Copilot: Documents 3D projections, coordinate editing, and version 0.3
 2026-12-06 14:57 CET: Copilot: Documented private maintenance, educational scope, safety limits, and GPLv3 usage terms
+2026-12-07 19:30 CET: Claude: Documented the complete SOFiSTiK model export, git clone, uv/Git setup and moving to other computers
 )
 
 # MyFEM
@@ -166,11 +167,12 @@ uv run --project converter myfem-convert model.json
 ```
 
 The output defaults to `model.dat`; an output path can be provided as a second
-argument. The converter exports 3D nodes and beams only and marks the result as
-geometry-only. It is not
-ready for structural analysis: define and independently verify material and
-section properties, supports, loads, and combinations in TEDDY. The GUI offers
-the same export under **File > Export geometry as SOFiSTiK TEDDY .dat...**.
+argument. The converter exports materials, sections, nodes, supports, beams,
+load cases, loads, and load combinations (programs AQUA, SOFIMSHA, SOFILOAD, and
+ASE); see [converter/README.md](converter/README.md) for the conventions. Check
+units, local axes, supports, and loads in TEDDY, and have all results verified
+independently. The GUI offers the same export under
+**File > Export model as SOFiSTiK TEDDY .dat...**.
 
 ## Tests
 

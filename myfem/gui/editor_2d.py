@@ -214,9 +214,7 @@ class ModelCanvas2D(QGraphicsView):
             projected_translation = record.get(
                 "DZ" if self._view_plane == "xz" else "DY"
             )
-            projected_rotation = record.get(
-                "RY" if self._view_plane == "xz" else "RZ"
-            )
+            projected_rotation = record.get("RY" if self._view_plane == "xz" else "RZ")
             if (
                 not isinstance(node_id, str)
                 or node_id not in self._node_positions
@@ -225,7 +223,9 @@ class ModelCanvas2D(QGraphicsView):
                 or not isinstance(projected_rotation, bool)
             ):
                 raise TypeError("Each support must define its projected restraints")
-            self._supports.append((node_id, dx, projected_translation, projected_rotation))
+            self._supports.append(
+                (node_id, dx, projected_translation, projected_rotation)
+            )
 
         load_records = model.get("loads")
         if not isinstance(load_records, list):
@@ -809,8 +809,7 @@ class ModelCanvas2D(QGraphicsView):
             tip = position
             tail = QPointF(
                 position.x(),
-                position.y()
-                - vertical_sign * (1.0 if fz >= 0 else -1.0) * length,
+                position.y() - vertical_sign * (1.0 if fz >= 0 else -1.0) * length,
             )
             self._draw_reaction_arrow(
                 tail,
@@ -1092,15 +1091,13 @@ class ModelCanvas2D(QGraphicsView):
             arrow_length = _LOAD_ARROW_LENGTH * max(0.35, relative_length)
             screen_vector = self._projected_load_vector(direction)
             if screen_vector is None:
-                if math.hypot(
-                    position.x() - point.x(), position.y() - point.y()
-                ) <= 8.0:
+                if (
+                    math.hypot(position.x() - point.x(), position.y() - point.y())
+                    <= 8.0
+                ):
                     continue
                 distance = abs(
-                    math.hypot(
-                        position.x() - point.x(), position.y() - point.y()
-                    )
-                    - 3.0
+                    math.hypot(position.x() - point.x(), position.y() - point.y()) - 3.0
                 )
                 nearest = distance if nearest is None else min(nearest, distance)
                 continue

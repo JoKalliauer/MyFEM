@@ -22,6 +22,7 @@
 # 2026-12-04 23:49 CET: Copilot: Opens JSON models when no matching script exists
 # 2026-12-05 13:50 CET: Copilot: Adds independent geometry-only SOFiSTiK export
 # 2026-12-05 19:45 CET: Copilot: Exposes 3D coordinates, restraints, and load axes
+# 2026-12-07 19:30 CET: Claude: Exports the complete model to SOFiSTiK TEDDY
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -945,9 +946,9 @@ class MainWindow(QMainWindow):
         calculate_action = file_menu.addAction("&Calculate")
         calculate_action.triggered.connect(self.calculate)
         export_teddy_action = file_menu.addAction(
-            "Export geometry as SOFiSTiK TEDDY .dat..."
+            "Export model as SOFiSTiK TEDDY .dat..."
         )
-        export_teddy_action.triggered.connect(self.export_teddy_geometry)
+        export_teddy_action.triggered.connect(self.export_teddy_dat)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
@@ -1387,7 +1388,9 @@ class MainWindow(QMainWindow):
             or isinstance(z, bool)
             or not isinstance(z, (int, float))
         ):
-            raise TypeError(f"Node {node_id!r} must have numeric x, y, and z coordinates")
+            raise TypeError(
+                f"Node {node_id!r} must have numeric x, y, and z coordinates"
+            )
 
         x_field = _number_field(float(x))
         x_field.setObjectName("edit_node_x")
@@ -1422,9 +1425,7 @@ class MainWindow(QMainWindow):
         updated_z = float(z) if z_field.value() == displayed_z else z_field.value()
         self._replace_node_command(node_id, updated_x, updated_y, updated_z)
 
-    def _replace_node_command(
-        self, node_id: str, x: float, y: float, z: float
-    ) -> None:
+    def _replace_node_command(self, node_id: str, x: float, y: float, z: float) -> None:
         command = (
             f"node {_script_token(node_id)} x={_format_number(x)} "
             f"y={_format_number(y)} z={_format_number(z)}"
@@ -1841,7 +1842,14 @@ class MainWindow(QMainWindow):
         restraint_defaults = (
             {"DX": True, "DY": True, "DZ": True, "RX": True, "RY": False, "RZ": True}
             if plane == "xz"
-            else {"DX": True, "DY": True, "DZ": True, "RX": True, "RY": True, "RZ": False}
+            else {
+                "DX": True,
+                "DY": True,
+                "DZ": True,
+                "RX": True,
+                "RY": True,
+                "RZ": False,
+            }
         )
         restraints: dict[str, QCheckBox] = {}
         for dof, checked in restraint_defaults.items():
@@ -1873,12 +1881,9 @@ class MainWindow(QMainWindow):
             )
             return
 
-        command = (
-            f"support {_script_token(node.currentText())} "
-            + " ".join(
-                f"{dof}={str(checkbox.isChecked()).lower()}"
-                for dof, checkbox in restraints.items()
-            )
+        command = f"support {_script_token(node.currentText())} " + " ".join(
+            f"{dof}={str(checkbox.isChecked()).lower()}"
+            for dof, checkbox in restraints.items()
         )
         self._append_model_command(command, "Could not add support")
 
@@ -2952,12 +2957,12 @@ class MainWindow(QMainWindow):
         )
         return True
 
-    def export_teddy_geometry(self) -> bool:
-        """Export the current script's nodes and beams as a TEDDY .dat file."""
+    def export_teddy_dat(self) -> bool:
+        """Export the current script's model as a SOFiSTiK TEDDY .dat file."""
         try:
             model = compile_commands(self.script_editor.toPlainText())
         except (TypeError, ValueError) as error:
-            QMessageBox.critical(self, "Could not export TEDDY geometry", str(error))
+            QMessageBox.critical(self, "Could not export TEDDY model", str(error))
             return False
 
         suggested_path = (
@@ -2967,7 +2972,7 @@ class MainWindow(QMainWindow):
         )
         filename, _ = QFileDialog.getSaveFileName(
             self,
-            "Export SOFiSTiK TEDDY geometry",
+            "Export SOFiSTiK TEDDY model",
             str(suggested_path),
             "SOFiSTiK TEDDY files (*.dat);;All files (*)",
         )
@@ -2979,15 +2984,15 @@ class MainWindow(QMainWindow):
         try:
             write_dat(model, destination)
         except (OSError, TypeError, ValueError) as error:
-            QMessageBox.critical(self, "Could not export TEDDY geometry", str(error))
+            QMessageBox.critical(self, "Could not export TEDDY model", str(error))
             return False
 
         QMessageBox.warning(
             self,
-            "Geometry-only SOFiSTiK export",
-            f"Saved {destination} with nodes and beams only. It is not ready for "
-            "structural analysis; add and verify materials, sections, supports, "
-            "loads, and combinations in TEDDY.",
+            "SOFiSTiK export",
+            f"Saved {destination}. Check units, local axes, supports, and loads "
+            "in TEDDY. SOFiSTiK results must be verified independently by a "
+            "qualified person.",
         )
         return True
 
@@ -3015,9 +3020,7 @@ class MainWindow(QMainWindow):
                 for component in values_text.split(", "):
                     axis, value_text = component.split("=", 1)
                     if axis in ("FX", "FY", "FZ"):
-                        components[axis] = float(
-                            value_text.removesuffix(" kN").strip()
-                        )
+                        components[axis] = float(value_text.removesuffix(" kN").strip())
                 reactions[node_id.strip()] = (
                     components["FX"],
                     components[vertical_axis],

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-05 13:50 CET: Copilot: Exposed the geometry-only converter API
+# 2026-12-07 19:30 CET: Claude: Converter now exports the complete model
 
 """Convert MyFEM models to SOFiSTiK TEDDY input."""
 
