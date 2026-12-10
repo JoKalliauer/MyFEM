@@ -1,6 +1,6 @@
 <!-- AI helped creating the file -->
-[//]: # (Author: Johannes Kalliauer, ChatGPT, Claude, Copilot)
-[comment]: # (Created: 2026-11-20
+[comment]: # (Author: Johannes Kalliauer, ChatGPT, Claude, Copilot)
+[//]: # (Created: 2026-11-20
 Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-11-24 23:39 CET: Copilot:     Documented coordinated date-based versions
