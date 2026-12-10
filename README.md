@@ -1,19 +1,16 @@
 <!-- AI helped creating the file -->
 [comment]: # (Author: Johannes Kalliauer, ChatGPT, Claude, Copilot)
-[//]: # (Created: 2026-11-20
-Last Changes:
+[//]: # (Created: 2026-11-20)
+<!--Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
-2026-11-24 23:39 CET: Copilot:     Documented coordinated date-based versions
-2026-11-24 23:47 CET: Copilot:     Documented timestamped model filename suggestion
-2026-11-24 23:51 CET: Copilot:     Documented split confirmation button order
-2026-11-24 23:53 CET: Copilot:     Separated GUI startup and usage instructions
 2026-11-25 00:01 CET: Copilot:     Documented GUI help instructions menu
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented default sections and loads, Ubuntu file association and manuals; removed obsolete manual and outdated model-entry details
 2026-12-05 13:50 CET: Copilot: Documented standalone SOFiSTiK converter and separate tests
 2026-12-05 19:45 CET: Copilot: Documents 3D projections, coordinate editing, and version 0.3
 2026-12-06 14:57 CET: Copilot: Documented private maintenance, educational scope, safety limits, and GPLv3 usage terms
 2026-12-07 19:30 CET: Claude: Documented the complete SOFiSTiK model export, git clone, uv/Git setup and moving to other computers
-)
+2026-12-10 18:05 CET: Johannes Kalliauer: Fixed header comments for GitHub rendering
+-->
 
 # MyFEM
 Open-source 3D beam mechanics with a simple GUI for Linux, Windows, and WSL,
