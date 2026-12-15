@@ -7,6 +7,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-05 13:50 CET: Copilot: Documented standalone converter usage and scope
 2026-12-05 19:45 CET: Copilot: Documents 3D geometry export
 2026-12-07 19:30 CET: Claude: Documents the complete model export
+2026-12-14 12:00 CET: Claude: Names the German AQUA section record QUER
 -->
 
 # MyFEM SOFiSTiK Converter
@@ -36,7 +37,7 @@ as in SOFiSTiK's own ASCII export):
 
 | Program | MyFEM content |
 |---|---|
-| `AQUA` | materials (`MATE`) and sections (`SVAL`, one per section/material pair) |
+| `AQUA` | materials (`MATE`) and sections (`QUER`, one per section/material pair) |
 | `SOFIMSHA` | nodes with supports (`KNOT ... FIX`) and beams (`STAB`) |
 | `SOFILOAD` | one load case (`LF`) per MyFEM case with nodal and beam loads |
 | `ASE` | linear analysis of all load cases, then each combination as its own load case (`LF` with `LC ... FAKT`) |

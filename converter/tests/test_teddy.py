@@ -9,6 +9,7 @@
 # 2026-12-05 19:45 CET: Copilot: Tests 3D coordinate and version handling
 # 2026-12-07 19:30 CET: Claude: Tests materials, sections, supports, loads,
 #   beam splitting at point loads, combinations, and local-axis mapping
+# 2026-12-14 12:00 CET: Claude: Expects the German AQUA section record QUER
 
 import json
 from pathlib import Path
@@ -98,7 +99,7 @@ def test_export_is_deterministic_and_complete() -> None:
         'MATE 1 E 210000[MPa] MUE 0.3 G 80770[MPa] GAM 78.5[kN/m3] BEZ "S235"' in text
     )
     assert (
-        "SVAL 1 MNO 1 A 0.005[m2] AY 0 AZ 0 IT 2e-07[m4] IY 0.0002[m4] "
+        "QUER 1 MNR 1 A 0.005[m2] AY 0 AZ 0 IT 2e-07[m4] IY 0.0002[m4] "
         'IZ 1e-05[m4] BEZ "IPE"' in text
     )
     assert "+PROG SOFIMSHA" in text

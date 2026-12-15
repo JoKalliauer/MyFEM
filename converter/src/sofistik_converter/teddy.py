@@ -9,6 +9,8 @@
 # 2026-12-05 19:45 CET: Copilot: Accepts MyFEM 0.3 3D node coordinates
 # 2026-12-07 19:30 CET: Claude: Exports materials, sections, supports, loads,
 #   load cases, and combinations (AQUA, SOFIMSHA, SOFILOAD, ASE)
+# 2026-12-14 12:00 CET: Claude: Writes sections with the German AQUA record
+#   QUER ... MNR instead of the English SVAL ... MNO, which AQUA rejected
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -475,7 +477,7 @@ def _aqua_lines(
         )
         note = " (I_yy and I_zz swapped for local axes)" if swapped else ""
         lines.append(
-            f"SVAL {number} MNO {material_numbers[material_id]}"
+            f"QUER {number} MNR {material_numbers[material_id]}"
             f" A {_format_number(section['A'])}[m2]"
             f" AY 0 AZ 0"
             f" IT {_format_number(section['I_T'])}[m4]"
