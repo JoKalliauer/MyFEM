@@ -10,6 +10,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-06 14:57 CET: Copilot: Documented private maintenance, educational scope, safety limits, and GPLv3 usage terms
 2026-12-07 19:30 CET: Claude: Documented the complete SOFiSTiK model export, git clone, uv/Git setup and moving to other computers
 2026-12-10 18:05 CET: Johannes Kalliauer: Fixed header comments for GitHub rendering
+2026-12-15 12:00 CET: Claude: Documented Help > Update instructions > Update now
 -->
 
 # MyFEM
@@ -78,6 +79,13 @@ uv sync
 
 The same commands work on Linux, Windows, and WSL. Update an existing clone
 with `git pull` followed by `uv sync`.
+
+Alternatively, use **Help > Update instructions... > Update now** in the GUI. It
+runs `git pull --ff-only` in a Git clone. A copied folder without `.git` is
+turned into a Git clone if Git is installed; otherwise the files are downloaded
+from GitHub. Files that would be overwritten are copied to `update_backup/`
+first; model files and other local files are left untouched. Restart MyFEM
+afterwards; `uv run` installs new dependencies on start.
 
 ### Moving MyFEM to another computer
 

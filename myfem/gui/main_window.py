@@ -23,6 +23,8 @@
 # 2026-12-05 13:50 CET: Copilot: Adds independent geometry-only SOFiSTiK export
 # 2026-12-05 19:45 CET: Copilot: Exposes 3D coordinates, restraints, and load axes
 # 2026-12-07 19:30 CET: Claude: Exports the complete model to SOFiSTiK TEDDY
+# 2026-12-15 12:00 CET: Claude: Adds an "Update now" button to the update
+#   instructions (git pull, Git conversion of copies, or archive download)
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -59,6 +61,7 @@ from PySide6.QtGui import (
     QTextCursor,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -98,6 +101,15 @@ from myfem.script import (
     model_to_commands,
     split_beams_at_node,
     write_model,
+)
+from myfem.updater import (
+    UpdateError,
+    check_installation_root,
+    choose_update_method,
+    describe_update_method,
+    find_git,
+    installation_root,
+    run_update,
 )
 from myfem.versioning import (
     FORMAT_VERSION,
@@ -140,9 +152,13 @@ def _distribution_version(distribution_name: str, fallback: str) -> str:
 def _update_instructions() -> str:
     return (
         f"MyFEM version {_application_version()}\n\n"
-        "Updates are not installed automatically. For a source checkout, "
-        "save or commit your work, then run these commands from the "
-        "repository root:\n\n"
+        "Click 'Update now' to install the newest MyFEM from GitHub. A Git "
+        "checkout is updated with 'git pull --ff-only'. A copied folder is "
+        "turned into a Git checkout if Git is installed; otherwise the files "
+        "are downloaded. Files that would be overwritten are backed up first, "
+        "and your model files are not touched. Restart MyFEM afterwards.\n\n"
+        "To update a Git checkout manually, save or commit your work, then run "
+        "these commands from the repository root:\n\n"
         "    git status\n"
         "    git pull --ff-only\n"
         "    uv sync\n"
@@ -1169,10 +1185,65 @@ class MainWindow(QMainWindow):
             )
 
     def show_update_information(self) -> None:
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Information)
+        dialog.setWindowTitle("MyFEM update instructions")
+        dialog.setText(_update_instructions())
+        update_button = dialog.addButton(
+            "Update now", QMessageBox.ButtonRole.AcceptRole
+        )
+        dialog.addButton(QMessageBox.StandardButton.Close)
+        dialog.exec()
+        if dialog.clickedButton() is update_button:
+            self.install_update()
+
+    def install_update(self) -> None:
+        """Update this MyFEM folder from GitHub after asking for confirmation."""
+        root = installation_root()
+        git = find_git()
+        try:
+            check_installation_root(root)
+            method = choose_update_method(root, git)
+        except UpdateError as error:
+            QMessageBox.warning(self, "MyFEM update not possible", str(error))
+            return
+        answer = QMessageBox.question(
+            self,
+            "Install MyFEM update",
+            f"{describe_update_method(method, root)}\n\nContinue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = run_update(
+                root, method, git, datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            )
+        except (UpdateError, OSError) as error:
+            QMessageBox.warning(self, "MyFEM update failed", str(error))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not result.changed_files:
+            QMessageBox.information(
+                self,
+                "MyFEM update",
+                f"MyFEM is already up to date.\n\n{result.details}",
+            )
+            return
+        backup = (
+            f"\n\nReplaced files were backed up to:\n{result.backup_folder}"
+            if result.backup_folder is not None
+            else ""
+        )
         QMessageBox.information(
             self,
-            "MyFEM update instructions",
-            _update_instructions(),
+            "MyFEM update installed",
+            f"{result.details}\n{len(result.changed_files)} file(s) updated."
+            f"{backup}\n\nRestart MyFEM (run_myfem.sh, run_myfem.bat or "
+            "'uv run myfem'); uv installs new dependencies on start.",
         )
 
     def open_project_page(self) -> None:

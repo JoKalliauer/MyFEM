@@ -41,6 +41,7 @@
 # 2026-12-07 19:30 CET: Claude: Tests the complete SOFiSTiK model export action;
 #   avoids the blocking unsaved-script dialog in the x-y canvas test
 #   and matches the current x-z/x-y GUI instructions
+# 2026-12-15 12:00 CET: Claude: Tests the "Update now" button and update flow
 
 import json
 import os
@@ -1970,11 +1971,25 @@ def test_help_menu_shows_attributions_version_and_manual_update(
     assert "reference fiber" in messages["GUI instructions"]
     assert "Esc" in messages["GUI instructions"]
 
+    update_dialogs: list[QMessageBox] = []
+
+    def inspect_update_dialog(dialog: QMessageBox) -> int:
+        update_dialogs.append(dialog)
+        messages[dialog.windowTitle()] = dialog.text()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", inspect_update_dialog)
+    monkeypatch.setattr(
+        window, "install_update", lambda: pytest.fail("update must not start")
+    )
     window.update_action.trigger()
 
     assert _application_version() in messages["MyFEM update instructions"]
     assert "git pull --ff-only" in messages["MyFEM update instructions"]
-    assert "not installed automatically" in messages["MyFEM update instructions"]
+    assert "Update now" in messages["MyFEM update instructions"]
+    assert [button.text() for button in update_dialogs[0].buttons()].count(
+        "Update now"
+    ) == 1
 
     documentation_urls: list[str] = []
     monkeypatch.setattr(
@@ -2181,3 +2196,56 @@ def test_script_token_removes_surrounding_identifier_quotes(
     quoted_name: str,
 ) -> None:
     assert _script_token(quoted_name) == "QS1"
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_update_now_runs_the_chosen_update_after_confirmation(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    confirmed: bool,
+) -> None:
+    import myfem.gui.main_window as main_window_module
+    from myfem.updater import UpdateResult
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "myfem"\n', encoding="utf-8"
+    )
+    calls: list[tuple[Path, str]] = []
+
+    def fake_update(root: Path, method: str, git: object, backup: str):
+        calls.append((root, method))
+        return UpdateResult("download", ["myfem/a.py"], tmp_path / "b", "done")
+
+    monkeypatch.setattr(main_window_module, "installation_root", lambda: tmp_path)
+    monkeypatch.setattr(main_window_module, "find_git", lambda: None)
+    monkeypatch.setattr(main_window_module, "run_update", fake_update)
+    questions: list[str] = []
+
+    def answer(_parent, _title, text, *_args):
+        questions.append(text)
+        if confirmed:
+            return QMessageBox.StandardButton.Yes
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    messages: dict[str, str] = {}
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, title, text: messages.update({title: text}),
+    )
+
+    window = MainWindow()
+    window.install_update()
+
+    assert "Git is not installed" in questions[0]
+    if confirmed:
+        assert calls == [(tmp_path, "download")]
+        assert "1 file(s) updated" in messages["MyFEM update installed"]
+        assert str(tmp_path / "b") in messages["MyFEM update installed"]
+        assert "Restart MyFEM" in messages["MyFEM update installed"]
+    else:
+        assert calls == []
+        assert messages == {}
+    window.close()

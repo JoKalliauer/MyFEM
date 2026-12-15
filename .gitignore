@@ -1,7 +1,10 @@
-# This file does currently not use LLM or AI
+# AI helped creating the file
+# Last Changes:
+# 2026-12-15 12:00 CET: Claude: Ignores backups written by the MyFEM updater
 
 # User-defined
 .odt#
+update_backup/
 
 
 # Byte-compiled / optimized / DLL files
