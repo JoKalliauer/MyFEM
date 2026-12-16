@@ -11,6 +11,8 @@
 #   load cases, and combinations (AQUA, SOFIMSHA, SOFILOAD, ASE)
 # 2026-12-14 12:00 CET: Claude: Writes sections with the German AQUA record
 #   QUER ... MNR instead of the English SVAL ... MNO, which AQUA rejected
+# 2026-12-16 17:00 CET: Claude: Deletes the old .cdb first (+Sys Del) and runs
+#   load cases and combinations in one ASE task (maintainer's TEDDY test)
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -321,7 +323,9 @@ def convert_model(data: object) -> str:
     )
     section_numbers = {key: index for index, key in enumerate(section_keys, 1)}
 
-    lines = [_NOTICE, ""]
+    # Start from an empty database: data left by another SOFiSTiK version
+    # (e.g. 2027) can make the file unusable for an older one (e.g. 2024).
+    lines = [_NOTICE, "", "+Sys Del $(name).cdb", ""]
     lines.extend(_aqua_lines(materials, material_numbers, sections, section_numbers))
 
     # Split beams at interior point-load positions.
@@ -540,12 +544,16 @@ def _load_lines(
         ]
     )
     lines.extend(f"LF {case_numbers[case]}" for case in sorted(case_numbers))
-    lines.extend(["ENDE", ""])
-
-    if combination_numbers:
+    if not combination_numbers:
+        lines.extend(["ENDE", ""])
+    else:
+        # One ASE task is faster than two. The commented-out ENDE and +PROG
+        # keep both parts readable and easy to split again.
         lines.extend(
             [
-                "+PROG ASE",
+                "$ENDE",
+                "",
+                "$+PROG ASE",
                 "KOPF MyFEM load combinations (linear superposition)",
                 "SYST PROB LINE",
             ]

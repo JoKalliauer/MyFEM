@@ -10,6 +10,7 @@
 # 2026-12-07 19:30 CET: Claude: Tests materials, sections, supports, loads,
 #   beam splitting at point loads, combinations, and local-axis mapping
 # 2026-12-14 12:00 CET: Claude: Expects the German AQUA section record QUER
+# 2026-12-16 17:00 CET: Claude: Expects .cdb deletion and a single ASE task
 
 import json
 from pathlib import Path
@@ -118,6 +119,9 @@ def test_export_is_deterministic_and_complete() -> None:
     assert "  LC 1 FAKT 1.35 $ G" in text
     assert "  LC 2 FAKT 1.5 $ Q" in text
     assert text.count("ENDE") == 5
+    assert text.index("+Sys Del $(name).cdb\n") < text.index("+PROG AQUA")
+    assert text.count("\n+PROG ASE") == 1
+    assert "LF 2\n$ENDE\n\n$+PROG ASE\nKOPF MyFEM load combinations" in text
     assert convert_model(_model()) == text
 
 
@@ -323,3 +327,14 @@ def test_write_dat_and_cli_default_to_dat_suffix(tmp_path: Path) -> None:
     assert source.with_suffix(".dat").read_text(encoding="utf-8") == convert_model(
         _model()
     )
+
+
+def test_without_combinations_ase_ends_normally() -> None:
+    model = _model()
+    model["load_combinations"] = []
+
+    text = convert_model(model)
+
+    assert "$ENDE" not in text
+    assert "$+PROG ASE" not in text
+    assert "LF 2\nENDE\n" in text
