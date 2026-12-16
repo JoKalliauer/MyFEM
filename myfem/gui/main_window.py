@@ -25,6 +25,7 @@
 # 2026-12-07 19:30 CET: Claude: Exports the complete model to SOFiSTiK TEDDY
 # 2026-12-15 12:00 CET: Claude: Adds an "Update now" button to the update
 #   instructions (git pull, Git conversion of copies, or archive download)
+# 2026-12-16 10:30 CET: Claude: Offers to force the update over local changes
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -103,6 +104,7 @@ from myfem.script import (
     write_model,
 )
 from myfem.updater import (
+    ForceableUpdateError,
     UpdateError,
     check_installation_root,
     choose_update_method,
@@ -1216,16 +1218,33 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            result = run_update(
-                root, method, git, datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-            )
-        except (UpdateError, OSError) as error:
-            QMessageBox.warning(self, "MyFEM update failed", str(error))
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
+        backup_name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        force = False
+        while True:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                result = run_update(root, method, git, backup_name, force=force)
+                break
+            except ForceableUpdateError as error:
+                QApplication.restoreOverrideCursor()
+                answer = QMessageBox.question(
+                    self,
+                    "Force MyFEM update?",
+                    f"{error}\n\nForce the update? Changed files are copied to "
+                    f"'update_backup' and local commits are kept on a backup "
+                    "branch; then the folder is set to the GitHub version.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                force = True
+                continue
+            except (UpdateError, OSError) as error:
+                QApplication.restoreOverrideCursor()
+                QMessageBox.warning(self, "MyFEM update failed", str(error))
+                return
+        QApplication.restoreOverrideCursor()
         if not result.changed_files:
             QMessageBox.information(
                 self,

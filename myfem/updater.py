@@ -7,12 +7,15 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-15 12:00 CET: Claude: Updates MyFEM by git pull, by turning a copied
 #   folder into a Git checkout, or by downloading the GitHub archive
+# 2026-12-16 10:30 CET: Claude: Can force a git update over local changes or
+#   local commits after backing them up
 
 """Update a MyFEM installation folder from GitHub.
 
 Three methods are supported, chosen by :func:`choose_update_method`:
 
-* ``git-pull``: the folder is a Git checkout; run ``git pull --ff-only``.
+* ``git-pull``: the folder is a Git checkout; fast-forward it. Local changes
+  stop the update unless it is forced, which backs them up first.
 * ``git-convert``: the folder was copied without ``.git`` and Git is installed;
   turn it into a checkout of the GitHub repository.
 * ``download``: Git is not installed; download the branch archive and write the
@@ -48,6 +51,10 @@ Downloader = Callable[[str], bytes]
 
 class UpdateError(RuntimeError):
     """An update could not be carried out; the message explains why."""
+
+
+class ForceableUpdateError(UpdateError):
+    """Local changes or commits stop the update; ``force=True`` overrides it."""
 
 
 @dataclass
@@ -100,8 +107,9 @@ def describe_update_method(method: UpdateMethod, root: Path) -> str:
     """Return a user-facing description of what ``method`` will do."""
     if method == "git-pull":
         return (
-            f"{root} is a Git checkout. MyFEM will run 'git pull --ff-only'. "
-            "Local changes to tracked files stop the update."
+            f"{root} is a Git checkout. MyFEM will fetch {BRANCH} from GitHub "
+            "and fast-forward to it. If files or commits were changed locally, "
+            "MyFEM asks before overwriting them."
         )
     if method == "git-convert":
         return (
@@ -125,34 +133,78 @@ def run_update(
     *,
     repository_url: str = REPOSITORY_URL,
     downloader: Downloader | None = None,
+    force: bool = False,
 ) -> UpdateResult:
-    """Update ``root`` with ``method``; ``backup_name`` names the backup folder."""
+    """Update ``root`` with ``method``; ``backup_name`` names the backup folder.
+
+    ``force`` only matters for ``git-pull``: local changes and commits are
+    backed up and then replaced by the GitHub state.
+    """
     check_installation_root(root)
     backup_folder = root / BACKUP_DIRECTORY / backup_name
     if method == "git-pull":
-        return pull_with_git(root, _require_git(git))
+        return pull_with_git(
+            root, _require_git(git), backup_folder, force, f"myfem-backup-{backup_name}"
+        )
     if method == "git-convert":
         return convert_to_git(root, _require_git(git), backup_folder, repository_url)
     return update_from_archive(root, backup_folder, downloader or download)
 
 
-def pull_with_git(root: Path, git: str) -> UpdateResult:
-    """Fast-forward an existing checkout; refuse if tracked files are modified."""
-    status = _git(git, root, "status", "--porcelain", "--untracked-files=no")
-    if status.strip():
-        raise UpdateError(
-            "The MyFEM folder has local changes to tracked files. Commit or "
-            "discard them first:\n\n" + status.strip()
-        )
+def pull_with_git(
+    root: Path,
+    git: str,
+    backup_folder: Path,
+    force: bool = False,
+    backup_branch: str = "myfem-backup",
+) -> UpdateResult:
+    """Fast-forward a checkout to its upstream branch.
+
+    Without ``force``, local changes to tracked files or local commits raise
+    :class:`ForceableUpdateError`. With ``force``, changed files are copied to
+    ``backup_folder``, local commits are kept on ``backup_branch``, and the
+    checkout is reset to the upstream branch. Untracked files are kept unless
+    the update brings a file of the same name; such files are backed up too.
+    """
+    local_changes = _names(_git(git, root, "diff", "--name-only", "-z", "HEAD"))
+    _git(git, root, "fetch", "--quiet")
+    upstream = _git(git, root, "rev-parse", "@{upstream}").strip()
     before = _git(git, root, "rev-parse", "HEAD").strip()
-    output = _git(git, root, "pull", "--ff-only")
-    after = _git(git, root, "rev-parse", "HEAD").strip()
-    changed = (
-        _git(git, root, "diff", "--name-only", before, after).splitlines()
-        if before != after
-        else []
+    diverged = not _git_succeeds(
+        git, root, "merge-base", "--is-ancestor", before, upstream
     )
-    return UpdateResult("git-pull", changed, None, output.strip())
+    incoming = _names(_git(git, root, "diff", "--name-only", "-z", before, upstream))
+    untracked = set(_names(_git(git, root, "ls-files", "--others", "-z")))
+    clashes = [n for n in incoming if n in untracked and (root / n).is_file()]
+    if not force and (local_changes or clashes or diverged):
+        problems = []
+        if local_changes or clashes:
+            problems.append(
+                "Files that would be overwritten:\n"
+                + "\n".join(f"  {n}" for n in local_changes + clashes)
+            )
+        if diverged:
+            problems.append("The folder contains commits that are not on GitHub.")
+        raise ForceableUpdateError("\n\n".join(problems))
+
+    overwritten = [n for n in local_changes if (root / n).is_file()] + clashes
+    _backup(root, overwritten, backup_folder)
+    details = []
+    if diverged:
+        _git(git, root, "branch", "--force", backup_branch, before)
+        details.append(f"Local commits were kept on branch '{backup_branch}'.")
+    if force:
+        _git(git, root, "reset", "--quiet", "--hard", upstream)
+    else:
+        _git(git, root, "merge", "--quiet", "--ff-only", upstream)
+    details.insert(0, f"Updated to {upstream[:7]}.")
+    changed = sorted(set(incoming) | set(local_changes))
+    return UpdateResult(
+        "git-pull",
+        changed,
+        backup_folder if overwritten else None,
+        " ".join(details),
+    )
 
 
 def convert_to_git(
@@ -255,6 +307,10 @@ def _backup(root: Path, relative_paths: Iterable[str], backup_folder: Path) -> N
         shutil.copy2(root / relative, target)
 
 
+def _names(output: str) -> list[str]:
+    return [name for name in output.split("\0") if name]
+
+
 def _require_git(git: str | None) -> str:
     if git is None:
         raise UpdateError("Git is not installed.")
@@ -262,12 +318,24 @@ def _require_git(git: str | None) -> str:
 
 
 def _git(git: str, root: Path, *arguments: str) -> str:
+    completed = _run_git(git, root, *arguments)
+    if completed.returncode != 0:
+        message = (completed.stderr or completed.stdout).strip()
+        raise UpdateError(f"git {' '.join(arguments)} failed:\n{message}")
+    return completed.stdout
+
+
+def _git_succeeds(git: str, root: Path, *arguments: str) -> bool:
+    return _run_git(git, root, *arguments).returncode == 0
+
+
+def _run_git(git: str, root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     environment = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     creation_flags = (
         subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0  # type: ignore[attr-defined]
     )
     try:
-        completed = subprocess.run(
+        return subprocess.run(
             [git, *arguments],
             cwd=root,
             capture_output=True,
@@ -281,7 +349,3 @@ def _git(git: str, root: Path, *arguments: str) -> str:
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise UpdateError(f"git {' '.join(arguments)} failed: {error}") from error
-    if completed.returncode != 0:
-        message = (completed.stderr or completed.stdout).strip()
-        raise UpdateError(f"git {' '.join(arguments)} failed:\n{message}")
-    return completed.stdout

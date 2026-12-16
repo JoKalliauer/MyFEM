@@ -42,6 +42,7 @@
 #   avoids the blocking unsaved-script dialog in the x-y canvas test
 #   and matches the current x-z/x-y GUI instructions
 # 2026-12-15 12:00 CET: Claude: Tests the "Update now" button and update flow
+# 2026-12-16 10:30 CET: Claude: Tests forcing the update over local changes
 
 import json
 import os
@@ -2213,7 +2214,9 @@ def test_update_now_runs_the_chosen_update_after_confirmation(
     )
     calls: list[tuple[Path, str]] = []
 
-    def fake_update(root: Path, method: str, git: object, backup: str):
+    def fake_update(
+        root: Path, method: str, git: object, backup: str, force: bool = False
+    ):
         calls.append((root, method))
         return UpdateResult("download", ["myfem/a.py"], tmp_path / "b", "done")
 
@@ -2247,5 +2250,61 @@ def test_update_now_runs_the_chosen_update_after_confirmation(
         assert "Restart MyFEM" in messages["MyFEM update installed"]
     else:
         assert calls == []
+        assert messages == {}
+    window.close()
+
+
+@pytest.mark.parametrize("forced", [True, False])
+def test_update_offers_to_force_over_local_changes(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    forced: bool,
+) -> None:
+    import myfem.gui.main_window as main_window_module
+    from myfem.updater import ForceableUpdateError, UpdateResult
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "myfem"\n', encoding="utf-8"
+    )
+    (tmp_path / ".git").mkdir()
+    force_values: list[bool] = []
+
+    def fake_update(
+        root: Path, method: str, git: object, backup: str, force: bool = False
+    ):
+        force_values.append(force)
+        if not force:
+            raise ForceableUpdateError("Files that would be overwritten:\n  a.py")
+        return UpdateResult("git-pull", ["a.py"], tmp_path / "b", "Updated.")
+
+    monkeypatch.setattr(main_window_module, "installation_root", lambda: tmp_path)
+    monkeypatch.setattr(main_window_module, "find_git", lambda: "git")
+    monkeypatch.setattr(main_window_module, "run_update", fake_update)
+    titles: list[str] = []
+
+    def answer(_parent, title, _text, *_args):
+        titles.append(title)
+        if title == "Force MyFEM update?" and not forced:
+            return QMessageBox.StandardButton.No
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    messages: dict[str, str] = {}
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, title, text: messages.update({title: text}),
+    )
+
+    window = MainWindow()
+    window.install_update()
+
+    assert titles == ["Install MyFEM update", "Force MyFEM update?"]
+    if forced:
+        assert force_values == [False, True]
+        assert "MyFEM update installed" in messages
+    else:
+        assert force_values == [False]
         assert messages == {}
     window.close()

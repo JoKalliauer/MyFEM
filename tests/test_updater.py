@@ -7,6 +7,8 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-15 12:00 CET: Claude: Tests git pull, conversion of copied folders
 #   to Git checkouts, and archive downloads, all without network access
+# 2026-12-16 10:30 CET: Claude: Tests forced updates over local changes,
+#   untracked clashes, and local commits
 
 import io
 import shutil
@@ -18,6 +20,7 @@ import pytest
 
 from myfem.updater import (
     BACKUP_DIRECTORY,
+    ForceableUpdateError,
     UpdateError,
     choose_update_method,
     run_update,
@@ -148,9 +151,51 @@ def test_git_pull_fast_forwards_and_refuses_local_changes(tmp_path: Path) -> Non
 
     _commit_upstream(work, {"myfem/a.py": "three\n"})
     (clone / "myfem/a.py").write_text("local edit\n", encoding="utf-8")
-    with pytest.raises(UpdateError, match="local changes"):
+    with pytest.raises(ForceableUpdateError, match="myfem/a.py"):
         run_update(clone, "git-pull", _GIT, "backup")
     assert (clone / "myfem/a.py").read_text(encoding="utf-8") == "local edit\n"
+
+
+@needs_git
+def test_forced_git_update_backs_up_changes_and_local_commits(
+    tmp_path: Path,
+) -> None:
+    work, remote = _upstream(
+        tmp_path,
+        {"pyproject.toml": _PYPROJECT, "run.bat": "old\n", "myfem/a.py": "one\n"},
+    )
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "--quiet", str(remote), str(clone))
+    _write(clone, {"myfem/a.py": "local commit\n"})
+    _git(clone, "commit", "--quiet", "-am", "local")
+    local_commit = _git(clone, "rev-parse", "HEAD").strip()
+    _write(clone, {"run.bat": "edited\n", "new.py": "mine\n", "model.mfs": "m\n"})
+    _git(clone, "add", "run.bat")
+    _commit_upstream(work, {"myfem/a.py": "two\n", "new.py": "theirs\n"})
+
+    with pytest.raises(ForceableUpdateError) as error:
+        run_update(clone, "git-pull", _GIT, "b1")
+    message = str(error.value)
+    assert "run.bat" in message
+    assert "new.py" in message
+    assert "commits that are not on GitHub" in message
+
+    result = run_update(clone, "git-pull", _GIT, "b1", force=True)
+
+    upstream = _git(work, "rev-parse", "HEAD").strip()
+    assert _git(clone, "rev-parse", "HEAD").strip() == upstream
+    assert _git(clone, "status", "--porcelain", "--untracked-files=no") == ""
+    assert (clone / "run.bat").read_text(encoding="utf-8") == "old\n"
+    assert (clone / "new.py").read_text(encoding="utf-8") == "theirs\n"
+    assert (clone / "myfem/a.py").read_text(encoding="utf-8") == "two\n"
+    assert (clone / "model.mfs").read_text(encoding="utf-8") == "m\n"
+    backup = clone / BACKUP_DIRECTORY / "b1"
+    assert result.backup_folder == backup
+    assert (backup / "run.bat").read_text(encoding="utf-8") == "edited\n"
+    assert (backup / "new.py").read_text(encoding="utf-8") == "mine\n"
+    branch = _git(clone, "rev-parse", "myfem-backup-b1").strip()
+    assert branch == local_commit
+    assert "myfem-backup-b1" in result.details
 
 
 def _archive(files: dict[str, str], top: str = "MyFEM-main") -> bytes:
