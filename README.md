@@ -21,7 +21,7 @@ Open-source 3D beam mechanics with a simple GUI for Linux, Windows, and WSL,
 making structural analysis freely accessible, transparent, and reproducible.
 
 ## Aim and Scope
-There exists a [German Scratchpad](https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/Developer_Scratchpad/Shedule_german.odt) for Developers
+There exists a [German Scratchpad](https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/Developer_Scratchpad/Shedule_german.md) for Developers
 
 ## Structure
 ```
@@ -109,7 +109,7 @@ can be copied freely.
 ## Already implemented
  [x] first testfile
  [x] decission which GUI-Structure: PySide6
- [x] PyNite-Test-file: https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/test-files
+ [x] PyNite-Test-file: https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/tests/reference
  [x] JSON-Test-file:
  [x] plain-text-GUI-Protokoll for test-file
  [x] command-oriented GUI prototype
