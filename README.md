@@ -13,7 +13,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-15 12:00 CET: Claude: Documented Help > Update instructions > Update now, including forced updates
 2026-12-19 12:00 CET: Claude: Marked the IQ100 solver as planned
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented hinges, springs, settlements, self-weight, and P-Delta
-2026-12-21 23:39 CET: Claude Opus 5.6: Moved the project links from GitHub to Codeberg
+2026-12-21 23:39 CET: Claude Opus 5.6: Moved the project links and updates from GitHub to Codeberg
 -->
 
 # MyFEM
@@ -87,7 +87,8 @@ The same commands work on Linux, Windows, and WSL. Update an existing clone
 with `git pull` followed by `uv sync`.
 
 Alternatively, use **Help > Update instructions... > Update now** in the GUI. In
-a Git clone it fast-forwards to Codeberg; if files or commits were changed
+a Git clone it fast-forwards to Codeberg (clones of the archived GitHub
+repository are switched to Codeberg first); if files or commits were changed
 locally, it asks whether to force the update (changed files are backed up,
 local commits are kept on a `myfem-backup-...` branch). A copied folder without `.git` is
 turned into a Git clone if Git is installed; otherwise the files are downloaded

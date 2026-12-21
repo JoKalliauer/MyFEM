@@ -9,6 +9,7 @@
 #   to Git checkouts, and archive downloads, all without network access
 # 2026-12-16 10:30 CET: Claude: Tests forced updates over local changes,
 #   untracked clashes, and local commits
+# 2026-12-21 23:55 CET: Claude Opus 5.6: Tests switching GitHub clones to Codeberg
 
 import io
 import shutil
@@ -154,6 +155,50 @@ def test_git_pull_fast_forwards_and_refuses_local_changes(tmp_path: Path) -> Non
     with pytest.raises(ForceableUpdateError, match="myfem/a.py"):
         run_update(clone, "git-pull", _GIT, "backup")
     assert (clone / "myfem/a.py").read_text(encoding="utf-8") == "local edit\n"
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "url",
+    (
+        "https://github.com/JoKalliauer/MyFEM.git",
+        "https://github.com/jokalliauer/MyFEM",
+        "git@github.com:JoKalliauer/MyFEM.git",
+        "ssh://git@github.com/JoKalliauer/MyFEM.git",
+    ),
+)
+def test_git_pull_switches_github_clone_to_codeberg(tmp_path: Path, url: str) -> None:
+    work, remote = _upstream(
+        tmp_path, {"pyproject.toml": _PYPROJECT, "myfem/a.py": "one\n"}
+    )
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "--quiet", str(remote), str(clone))
+    _git(clone, "remote", "set-url", "origin", url)
+    _commit_upstream(work, {"myfem/a.py": "two\n"})
+
+    result = run_update(clone, "git-pull", _GIT, "backup", repository_url=str(remote))
+
+    assert result.changed_files == ["myfem/a.py"]
+    assert _git(clone, "remote", "get-url", "origin").strip() == str(remote)
+    assert "origin" in result.details
+
+
+@needs_git
+def test_git_pull_keeps_other_remotes(tmp_path: Path) -> None:
+    work, remote = _upstream(
+        tmp_path, {"pyproject.toml": _PYPROJECT, "myfem/a.py": "one\n"}
+    )
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "--quiet", str(remote), str(clone))
+    archived = "git@github.com:JoKalliauer/MyFEM.git"
+    _git(clone, "remote", "add", "github", archived)
+    _commit_upstream(work, {"myfem/a.py": "two\n"})
+
+    result = run_update(clone, "git-pull", _GIT, "backup", repository_url="unused")
+
+    assert result.changed_files == ["myfem/a.py"]
+    assert _git(clone, "remote", "get-url", "origin").strip() == str(remote)
+    assert _git(clone, "remote", "get-url", "github").strip() == archived
 
 
 @needs_git

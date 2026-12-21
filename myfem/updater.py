@@ -10,13 +10,16 @@
 # 2026-12-16 10:30 CET: Claude: Can force a git update over local changes or
 #   local commits after backing them up
 # 2026-12-21 23:39 CET: Claude Opus 5.6: Updates from Codeberg instead of GitHub
+# 2026-12-21 23:55 CET: Claude Opus 5.6: Switches clones of the archived GitHub
+#   repository to Codeberg before fetching
 
 """Update a MyFEM installation folder from Codeberg.
 
 Three methods are supported, chosen by :func:`choose_update_method`:
 
 * ``git-pull``: the folder is a Git checkout; fast-forward it. Local changes
-  stop the update unless it is forced, which backs them up first.
+  stop the update unless it is forced, which backs them up first. A clone of the
+  archived GitHub repository is switched to Codeberg.
 * ``git-convert``: the folder was copied without ``.git`` and Git is installed;
   turn it into a checkout of the Codeberg repository.
 * ``download``: Git is not installed; download the branch archive and write the
@@ -29,6 +32,7 @@ touched or deleted. This module does not import Qt.
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +49,9 @@ BRANCH = "main"
 ARCHIVE_URL = f"https://codeberg.org/JoKalliauer/MyFEM/archive/{BRANCH}.zip"
 BACKUP_DIRECTORY = "update_backup"
 _TIMEOUT_SECONDS = 120
+_ARCHIVED_REPOSITORY = re.compile(
+    r"(?:^|[/@])(?:www\.)?github\.com[:/]JoKalliauer/MyFEM(?:\.git)?/?$", re.IGNORECASE
+)
 
 UpdateMethod = Literal["git-pull", "git-convert", "download"]
 Downloader = Callable[[str], bytes]
@@ -145,7 +152,12 @@ def run_update(
     backup_folder = root / BACKUP_DIRECTORY / backup_name
     if method == "git-pull":
         return pull_with_git(
-            root, _require_git(git), backup_folder, force, f"myfem-backup-{backup_name}"
+            root,
+            _require_git(git),
+            backup_folder,
+            force,
+            f"myfem-backup-{backup_name}",
+            repository_url,
         )
     if method == "git-convert":
         return convert_to_git(root, _require_git(git), backup_folder, repository_url)
@@ -158,6 +170,7 @@ def pull_with_git(
     backup_folder: Path,
     force: bool = False,
     backup_branch: str = "myfem-backup",
+    repository_url: str = REPOSITORY_URL,
 ) -> UpdateResult:
     """Fast-forward a checkout to its upstream branch.
 
@@ -166,7 +179,10 @@ def pull_with_git(
     ``backup_folder``, local commits are kept on ``backup_branch``, and the
     checkout is reset to the upstream branch. Untracked files are kept unless
     the update brings a file of the same name; such files are backed up too.
+    A remote that is the archived GitHub repository is changed to
+    ``repository_url``; other remotes, such as forks, are kept.
     """
+    switched_remote = _leave_archived_repository(root, git, repository_url)
     local_changes = _names(_git(git, root, "diff", "--name-only", "-z", "HEAD"))
     _git(git, root, "fetch", "--quiet")
     upstream = _git(git, root, "rev-parse", "@{upstream}").strip()
@@ -191,6 +207,8 @@ def pull_with_git(
     overwritten = [n for n in local_changes if (root / n).is_file()] + clashes
     _backup(root, overwritten, backup_folder)
     details = []
+    if switched_remote:
+        details.append(f"Remote '{switched_remote}' now points to {repository_url}.")
     if diverged:
         _git(git, root, "branch", "--force", backup_branch, before)
         details.append(f"Local commits were kept on branch '{backup_branch}'.")
@@ -206,6 +224,19 @@ def pull_with_git(
         backup_folder if overwritten else None,
         " ".join(details),
     )
+
+
+def _leave_archived_repository(root: Path, git: str, repository_url: str) -> str | None:
+    """Point the current branch's remote away from GitHub; return its name."""
+    branch = _run_git(git, root, "symbolic-ref", "--short", "HEAD").stdout.strip()
+    remote = _run_git(
+        git, root, "config", "--get", f"branch.{branch}.remote"
+    ).stdout.strip()
+    url = _run_git(git, root, "config", "--get", f"remote.{remote}.url").stdout.strip()
+    if not _ARCHIVED_REPOSITORY.search(url):
+        return None
+    _git(git, root, "remote", "set-url", remote, repository_url)
+    return remote
 
 
 def convert_to_git(
