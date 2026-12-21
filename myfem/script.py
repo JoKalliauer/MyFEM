@@ -23,6 +23,7 @@
 # 2026-12-05 22:04 CET: Copilot: Accepts the legacy 2D x-z projection declaration
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Adds beam releases, tension/compression-only
 #   beams, support springs, prescribed displacements, self-weight, and analysis order
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Adds buckling=<modes> to the analysis command
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -38,6 +39,7 @@ from myfem.structural_options import (
     GLOBAL_DOFS,
     LOCAL_DOFS,
     analysis_order,
+    buckling_mode_count,
     validate_beam_options,
     validate_self_weight,
     validate_support_options,
@@ -967,11 +969,18 @@ class CommandScript:
     def _set_analysis(self, args: list[str]) -> None:
         if self._analysis is not None:
             raise ValueError("The analysis command may only appear once")
-        options = _required(_parse_options(args), ("order",))
-        order = _number(options["order"], "order")
+        options = _required(_parse_options(args), (), ("order", "buckling"))
+        if not options:
+            raise ValueError("The analysis command needs order=1|2 or buckling=<modes>")
+        order = _number(options.get("order", 1.0), "order")
+        modes = _number(options.get("buckling", 0.0), "buckling")
         if order not in (1, 2):
             raise ValueError("Analysis order must be 1 or 2")
+        if not modes.is_integer():
+            raise ValueError("The number of buckling modes must be an integer")
         self._analysis = {"order": int(order)}
+        if modes:
+            self._analysis["buckling_modes"] = int(modes)
 
     @classmethod
     def _resolve_property(
@@ -1041,9 +1050,10 @@ class CommandScript:
             or {"absolute": 0.0, "relative": 1e-12, "defaulted": True},
         }
         # First order is the default and stays implicit in the JSON file.
-        if self._analysis == {"order": 2}:
+        if self._analysis not in (None, {"order": 1}):
             model["analysis"] = self._analysis
         analysis_order(model)
+        buckling_mode_count(model)
         return model
 
 
@@ -1250,8 +1260,11 @@ def model_to_commands(data: object) -> str:
         if len(tokens) > 1:
             lines.append(_script_line(tokens, ""))
 
-    if analysis_order(data) == 2:
-        lines.append("analysis order=2")
+    order, modes = analysis_order(data), buckling_mode_count(data)
+    if order == 2 or modes:
+        lines.append(
+            f"analysis order={order}" + (f" buckling={modes}" if modes else "")
+        )
 
     commands = "\n".join(lines) + "\n"
     compile_commands(commands, source_name="<imported JSON>")

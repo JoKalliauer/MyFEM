@@ -20,6 +20,7 @@
 #   relative to themselves, so they stay runnable after moving to another computer
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Exports releases, axial behavior, springs,
 #   prescribed displacements, self-weight, and second-order (P-Delta) analysis
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Exports buckling loads and shapes
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -34,6 +35,7 @@ from string import Template
 
 from myfem.structural_options import (
     analysis_order,
+    buckling_mode_count,
     validate_beam_options,
     validate_self_weight,
     validate_support_options,
@@ -60,15 +62,22 @@ from pathlib import Path
 
 import numpy as np
 from Pynite import FEModel3D
+from scipy.linalg import eigh
+from scipy.sparse import csc_matrix, diags
+from scipy.sparse.linalg import LinearOperator, eigsh, splu
 
 MODEL_DATA = json.loads($model_data)
 OUTPUT_LOG = $output_log
 SECOND_ORDER = MODEL_DATA.get("analysis", {}).get("order", 1) == 2
-# Second-order accuracy needs several elements per beam (see _add_inner_nodes).
-SECOND_ORDER_SEGMENTS = 8
+BUCKLING_MODES = MODEL_DATA.get("analysis", {}).get("buckling_modes", 0)
+# Second-order and buckling accuracy need several elements per beam
+# (see _add_inner_nodes).
+BEAM_SEGMENTS = 8
+INNER_NODE_PREFIX = "__myfem_"
+GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 
 
-def _add_inner_nodes(model: FEModel3D) -> None:
+def _add_inner_nodes(model: FEModel3D, beam_ids: set[str]) -> None:
     """Subdivide beams, because one element per beam overestimates buckling loads.
 
     PyNite splits a member at every node on its axis. Points that also lie on
@@ -90,11 +99,11 @@ def _add_inner_nodes(model: FEModel3D) -> None:
         return np.linalg.norm(point - start - ratio * axis) <= 1e-6 * (1.0 + length)
 
     for beam in MODEL_DATA["beams"]:
-        if beam.get("tension_only") or beam.get("compression_only"):
-            continue  # Inner nodes would be unsupported once the beam goes slack.
+        if beam["id"] not in beam_ids:
+            continue
         start, end = axes[beam["id"]]
-        for index in range(1, SECOND_ORDER_SEGMENTS):
-            point = start + (end - start) * index / SECOND_ORDER_SEGMENTS
+        for index in range(1, BEAM_SEGMENTS):
+            point = start + (end - start) * index / BEAM_SEGMENTS
             if any(np.linalg.norm(point - other) <= 1e-6 for other in position.values()):
                 continue
             if any(
@@ -104,11 +113,27 @@ def _add_inner_nodes(model: FEModel3D) -> None:
             ):
                 continue
             model.add_node(
-                f"__myfem_{beam['id']}_{index}", *(float(value) for value in point)
+                f"{INNER_NODE_PREFIX}{beam['id']}_{index}",
+                *(float(value) for value in point),
             )
 
 
-def build_model() -> FEModel3D:
+def _one_sided(beam: dict) -> bool:
+    return bool(beam.get("tension_only") or beam.get("compression_only"))
+
+
+def build_model(subdivided: set[str] | None = None) -> FEModel3D:
+    """Build the model; beams named in ``subdivided`` get inner nodes.
+
+    A one-sided beam goes slack as a whole, which would leave inner nodes
+    unsupported. A subdivided beam therefore always acts in both directions.
+    """
+    if subdivided is None:
+        subdivided = set()
+        if SECOND_ORDER:
+            subdivided = {
+                beam["id"] for beam in MODEL_DATA["beams"] if not _one_sided(beam)
+            }
     model = FEModel3D()
 
     for node in MODEL_DATA["nodes"]:
@@ -139,8 +164,10 @@ def build_model() -> FEModel3D:
             beam["node_end"],
             beam["material"],
             beam["section"],
-            tension_only=beam.get("tension_only", False),
-            comp_only=beam.get("compression_only", False),
+            tension_only=beam.get("tension_only", False)
+            and beam["id"] not in subdivided,
+            comp_only=beam.get("compression_only", False)
+            and beam["id"] not in subdivided,
         )
         releases = {
             f"{direction}{end}": True
@@ -165,8 +192,7 @@ def build_model() -> FEModel3D:
         for direction, value in support.get("displacements", {}).items():
             model.def_node_disp(support["node"], direction, value)
 
-    if SECOND_ORDER:
-        _add_inner_nodes(model)
+    _add_inner_nodes(model, subdivided)
 
     for load in MODEL_DATA["loads"]:
         if load["type"] == "node":
@@ -207,6 +233,24 @@ def build_model() -> FEModel3D:
     return model
 
 
+def _free_dofs(model: FEModel3D) -> dict[int, tuple[str, str]]:
+    """Return direction and node name of every unrestrained equation."""
+    return {
+        node.ID * 6 + index: (dof, node.name)
+        for node in model.nodes.values()
+        for index, dof in enumerate(GLOBAL_DOFS)
+        if not getattr(node, f"support_{dof}")
+        and getattr(node, f"Enforced{dof}") is None
+    }
+
+
+def _place(node_name: str) -> str:
+    if node_name.startswith(INNER_NODE_PREFIX):
+        beam_id = node_name.removeprefix(INNER_NODE_PREFIX).rsplit("_", 1)[0]
+        return f"beam {beam_id}"
+    return f"node {node_name}"
+
+
 def _check_buckling(model: FEModel3D) -> None:
     """Reject loads beyond the critical load.
 
@@ -214,13 +258,7 @@ def _check_buckling(model: FEModel3D) -> None:
     results there. Equilibrium is stable only while the elastic plus geometric
     stiffness of the free directions is positive definite.
     """
-    labels = {
-        node.ID * 6 + index: (dof, node.name)
-        for node in model.nodes.values()
-        for index, dof in enumerate(("DX", "DY", "DZ", "RX", "RY", "RZ"))
-        if not getattr(node, f"support_{dof}")
-        and getattr(node, f"Enforced{dof}") is None
-    }
+    labels = _free_dofs(model)
     free = list(labels)
     if not free:
         return
@@ -237,15 +275,250 @@ def _check_buckling(model: FEModel3D) -> None:
         except np.linalg.LinAlgError:
             mode = np.linalg.eigh(scaled)[1][:, 0]
             dof, node_name = labels[free[int(np.argmax(np.abs(mode)))]]
-            place = f"node {node_name}"
-            if node_name.startswith("__myfem_"):
-                beam_id = node_name.removeprefix("__myfem_").rsplit("_", 1)[0]
-                place = f"beam {beam_id}"
             raise RuntimeError(
                 f"Load combination {name} exceeds the critical (buckling) load; "
-                f"the structure gives way mainly in {dof} at {place}. "
+                f"the structure gives way mainly in {dof} at {_place(node_name)}. "
                 "Torsional buckling is judged without warping stiffness."
             ) from None
+
+
+def _nodes_along(model: FEModel3D, beam_id: str) -> list[tuple[float, object]]:
+    """Return (relative position, node) of all nodes of a beam in order."""
+    member = model.members[beam_id]
+    origin = np.array([member.i_node.X, member.i_node.Y, member.i_node.Z])
+    nodes = {
+        node.name: node
+        for part in member.sub_members.values()
+        for node in (part.i_node, part.j_node)
+    }
+    length = member.L()
+    return sorted(
+        (
+            (float(np.linalg.norm([node.X, node.Y, node.Z] - origin)) / length, node)
+            for node in nodes.values()
+        ),
+        key=lambda entry: entry[0],
+    )
+
+
+def _buckling_basis(model: FEModel3D) -> csc_matrix:
+    """Map the independent buckling unknowns to all nodal displacements.
+
+    Twist inside a beam varies linearly between its real nodes. Without this
+    condition every beam would add many identical St. Venant torsional modes,
+    which hide the flexural ones; torsion is checked by _torsional_factor.
+    """
+    rows, columns, values = [], [], []
+    unknown = {}
+    for equation, (_dof, node_name) in _free_dofs(model).items():
+        if not node_name.startswith(INNER_NODE_PREFIX):
+            unknown[equation] = len(unknown)
+            rows.append(equation)
+            columns.append(unknown[equation])
+            values.append(1.0)
+    count = len(unknown)
+
+    for beam in MODEL_DATA["beams"]:
+        nodes = _nodes_along(model, beam["id"])
+        first, last = nodes[0][1], nodes[-1][1]
+        axis = np.array([last.X - first.X, last.Y - first.Y, last.Z - first.Z])
+        axis /= np.linalg.norm(axis)
+        # Rows 1 and 2 of the transposed SVD basis are normal to the axis.
+        normals = np.linalg.svd(axis[None, :])[2][1:]
+        real = [
+            entry for entry in nodes if not entry[1].name.startswith(INNER_NODE_PREFIX)
+        ]
+        for position, node in nodes:
+            if not node.name.startswith(INNER_NODE_PREFIX):
+                continue
+            for index in range(3):
+                rows.append(node.ID * 6 + index)
+                columns.append(count)
+                values.append(1.0)
+                count += 1
+            for normal in normals:
+                rows.extend(node.ID * 6 + 3 + index for index in range(3))
+                columns.extend([count] * 3)
+                values.extend(normal)
+                count += 1
+            before = max((e for e in real if e[0] < position), key=lambda e: e[0])
+            after = min((e for e in real if e[0] > position), key=lambda e: e[0])
+            share = (position - before[0]) / (after[0] - before[0])
+            if before[1] is first and "Rx" in beam.get("releases_start", []):
+                share = 1.0
+            elif after[1] is last and "Rx" in beam.get("releases_end", []):
+                share = 0.0
+            for (_position, end), weight in ((before, 1 - share), (after, share)):
+                for source in range(3):
+                    column = unknown.get(end.ID * 6 + 3 + source)
+                    if column is None:
+                        continue
+                    for index in range(3):
+                        rows.append(node.ID * 6 + 3 + index)
+                        columns.append(column)
+                        values.append(weight * axis[index] * axis[source])
+    return csc_matrix(
+        (values, (rows, columns)), shape=(len(model.nodes) * 6, count)
+    )
+
+
+def _compression(model: FEModel3D, combination_id: str) -> dict[str, float]:
+    """Return the largest compressive force of each compressed beam."""
+    compression, scale = {}, 0.0
+    for beam in MODEL_DATA["beams"]:
+        member = model.members[beam["id"]]
+        if not member.active[combination_id]:
+            continue
+        for part in member.sub_members.values():
+            strain = part.d(combination_id)[6, 0] - part.d(combination_id)[0, 0]
+            axial = part.material.E * part.section.A / part.L() * strain
+            ends = np.abs(part.f(combination_id)[:, 0]).reshape(4, 3)
+            forces, moments = ends[0::2].max(), ends[1::2].max()
+            scale = max(scale, float(forces), float(moments / member.L()))
+            compression[beam["id"]] = max(
+                compression.get(beam["id"], 0.0), -float(axial)
+            )
+    # Smaller values are rounding errors of beams without axial force.
+    return {
+        beam_id: value for beam_id, value in compression.items() if value > 1e-9 * scale
+    }
+
+
+def _torsional_factor(
+    model: FEModel3D, compression: dict[str, float]
+) -> tuple[float, str]:
+    """Return the smallest St. Venant torsional load factor and its beam."""
+    factors = []
+    for beam_id, force in compression.items():
+        member = model.members[beam_id]
+        section = member.section
+        critical = member.material.G * section.J * section.A / (section.Iy + section.Iz)
+        factors.append((critical / force, beam_id))
+    return min(factors)
+
+
+def _largest_eigenpairs(stress, elastic, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """Solve stress * x = mu * elastic * x for the largest mu, in descending order."""
+    size = elastic.shape[0]
+    scale = diags(1.0 / np.sqrt(elastic.diagonal()))
+    elastic = (scale @ elastic @ scale).tocsc()
+    stress = (scale @ stress @ scale).tocsc()
+    elastic = (elastic + elastic.T) / 2
+    stress = (stress + stress.T) / 2
+    if size <= 600 or count >= size - 1:
+        values, vectors = eigh(
+            stress.toarray(),
+            elastic.toarray(),
+            subset_by_index=[max(0, size - count), size - 1],
+        )
+    else:
+        solver = splu(elastic.tocsc())
+        values, vectors = eigsh(
+            stress,
+            k=count,
+            M=elastic,
+            Minv=LinearOperator((size, size), matvec=solver.solve, dtype=float),
+            which="LA",
+            v0=np.random.default_rng(0).standard_normal(size),
+        )
+    order = np.argsort(values)[::-1]
+    return values[order], scale @ vectors[:, order]
+
+
+def _buckling_modes(model: FEModel3D, combination_id: str) -> list[tuple]:
+    """Return (load factor, nodal displacements) of the lowest buckling modes.
+
+    (Ke + factor * Kg) * shape = 0 is solved for 1 / factor, because Ke is
+    positive definite while Kg is not. Only positive factors are of interest:
+    negative ones belong to reversed loads.
+    """
+    basis = _buckling_basis(model)
+    elastic = basis.T @ model.Ke(combination_id, check_stability=False).tocsc() @ basis
+    geometric = model.Kg(combination_id, first_step=False).tocsc()
+    stress = -(basis.T @ geometric @ basis)
+    size = basis.shape[1]
+    if size == 0:
+        return []
+    longest = max(member.L() for member in model.members.values())
+    count = min(size, BUCKLING_MODES + 2)
+    while True:
+        values, vectors = _largest_eigenpairs(stress, elastic, count)
+        modes = []
+        for value, vector in zip(values, vectors.T):
+            if value <= 1e-9 * abs(values[0]) or value <= 0:
+                break
+            shape = (basis @ vector).reshape(-1, 6)
+            translation = np.linalg.norm(shape[:, :3], axis=1).max()
+            # Pure twist is covered by _torsional_factor.
+            if translation > 1e-6 * longest * np.abs(shape[:, 3:]).max():
+                shape = shape / translation
+                largest = np.abs(shape[:, :3]).max()
+                peak = np.argmax(np.abs(shape[:, :3]).ravel() > 0.999 * largest)
+                modes.append(
+                    (1.0 / value, shape * np.sign(shape[:, :3].ravel()[peak]))
+                )
+        complete = len(values) == size or values[-1] <= 1e-9 * abs(values[0])
+        if len(modes) >= BUCKLING_MODES or complete:
+            return modes[:BUCKLING_MODES]
+        count = min(size, 2 * count)
+
+
+def print_buckling(result_model: FEModel3D) -> None:
+    """Print critical load factors and buckling shapes of all combinations."""
+    for combination in MODEL_DATA["load_combinations"]:
+        combination_id = combination["id"]
+        # Slack beams stay one-sided, so that the solver removes them again.
+        model = build_model(
+            {
+                beam["id"]
+                for beam in MODEL_DATA["beams"]
+                if result_model.members[beam["id"]].active[combination_id]
+            }
+        )
+        with redirect_stdout(StringIO()):
+            model.analyze()
+        print(f"=== BUCKLING: {combination_id} ===")
+        compression = _compression(model, combination_id)
+        if not compression:
+            print("No buckling: no beam is in compression.")
+            print()
+            continue
+        names = {node.ID: node.name for node in model.nodes.values()}
+        modes = _buckling_modes(model, combination_id)
+        if not modes:
+            print("No flexural buckling mode exists for this load direction.")
+        for number, (factor, shape) in enumerate(modes, 1):
+            translations = np.abs(shape[:, :3])
+            node_id, axis = np.unravel_index(
+                np.argmax(translations > 0.999 * translations.max()),
+                translations.shape,
+            )
+            print(
+                f"Mode {number}: critical load factor {factor:.5g}, "
+                f"mainly {GLOBAL_DOFS[axis]} at {_place(names[int(node_id)])}"
+            )
+            for beam in MODEL_DATA["beams"]:
+                points = []
+                for position, node in _nodes_along(model, beam["id"]):
+                    values = (position, *shape[node.ID, :3])
+                    points.append(" ".join(f"{round(value, 4) + 0.0:.4f}" for value in values))
+                print(f"  shape {beam['id']}: " + "; ".join(points))
+        torsion, beam_id = _torsional_factor(model, compression)
+        print(
+            f"Torsional buckling without warping stiffness: "
+            f"critical load factor {torsion:.5g} at beam {beam_id}"
+        )
+        if modes and modes[0][0] <= 1.0:
+            print(
+                f"WARNING: The loads of {combination_id} exceed the critical "
+                "(buckling) load."
+            )
+        if torsion <= 1.0:
+            print(
+                f"WARNING: The loads of {combination_id} exceed the torsional "
+                f"buckling load of beam {beam_id} (without warping stiffness)."
+            )
+        print()
 
 
 def _result_scales(model: FEModel3D) -> dict[str, float]:
@@ -461,6 +734,15 @@ def main() -> None:
         log_file.write(_normalize_statics_output(analysis_output.getvalue(), scales))
         with redirect_stdout(log_file):
             print_results(model, scales)
+        if BUCKLING_MODES:
+            buckling_output = StringIO()
+            try:
+                with redirect_stdout(buckling_output):
+                    print_buckling(model)
+            except Exception as error:
+                log_file.write(f"CALCULATION FAILED: Buckling analysis: {error}\\n")
+                raise
+            log_file.write(buckling_output.getvalue())
 
 
 if __name__ == "__main__":
@@ -514,6 +796,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
             raise TypeError("Each model support must be an object")
         validate_support_options(support)
     analysis_order(data)
+    buckling_mode_count(data)
 
     for load in loads:
         if not isinstance(load, dict):

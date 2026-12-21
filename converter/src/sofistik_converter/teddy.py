@@ -15,6 +15,7 @@
 #   load cases and combinations in one ASE task (maintainer's TEDDY test)
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Rejects model options it cannot export yet
 #   instead of dropping them silently
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Rejects buckling analysis
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -250,8 +251,11 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
     if any(load.get("type") == "self_weight" for load in _records(data, "loads")):
         found.append("self-weight load")
     analysis = data.get("analysis")
-    if analysis is not None and analysis != {"order": 1}:
-        found.append("second-order analysis")
+    if isinstance(analysis, dict):
+        if analysis.get("order", 1) != 1:
+            found.append("second-order analysis")
+        if analysis.get("buckling_modes"):
+            found.append("buckling analysis")
     if found:
         raise ValueError(
             "The SOFiSTiK export does not support these options yet: "

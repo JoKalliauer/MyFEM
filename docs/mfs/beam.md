@@ -48,4 +48,6 @@ otherwise the calculation stops with an unstable-structure error. Releasing
 The solver removes such a beam from a load combination while its axial force
 has the wrong sign. It then also carries no bending. These beams cannot be
 split at an inner node. In a second-order analysis they are not subdivided, so
-buckling of the beam itself between its nodes is not captured accurately.
+buckling of the beam itself between its nodes is not captured accurately. The
+separate [buckling analysis](analysis.md#buckling-loads-and-shapes) does
+capture it.

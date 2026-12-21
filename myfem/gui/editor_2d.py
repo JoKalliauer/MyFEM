@@ -25,6 +25,7 @@
 # 2026-12-01 20:12 CET: Copilot: Exposes the selected canvas object for Delete key handling
 # 2026-12-05 19:45 CET: Copilot: Projects 3D models onto x-z or x-y planes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Draws beam hinges and support springs
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Draws buckling shapes
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -45,6 +46,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
+from myfem.buckling_results import BucklingShape
+
 _PIXELS_PER_METER = 30.0
 _GRID_STEP = 0.5
 _GRID_PIXELS = _PIXELS_PER_METER * _GRID_STEP
@@ -63,6 +66,8 @@ _NODE_COLOR = "#c62828"
 _NODE_PEN_COLOR = "#8e1b1b"
 _REACTION_COLOR = "#2e7d32"
 _REACTION_ARROW_LENGTH = 42.0
+_BUCKLING_COLOR = "#d84315"
+_BUCKLING_AMPLITUDE = 45.0
 
 
 class ModelCanvas2D(QGraphicsView):
@@ -99,6 +104,8 @@ class ModelCanvas2D(QGraphicsView):
         self._support_reactions: dict[str, tuple[float, float]] = {}
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
         self._result_diagram: Literal["N", "V", "M"] | None = None
+        self._buckling_shape: BucklingShape | None = None
+        self._buckling_caption = ""
         self._selected_object: tuple[str, str] | None = None
         self._pending_node_id: str | None = None
         self.setMinimumSize(360, 300)
@@ -153,6 +160,7 @@ class ModelCanvas2D(QGraphicsView):
         self._support_reactions = {}
         self._beam_diagrams = {}
         self._result_diagram = None
+        self._buckling_shape = None
         self._scene.clear()
         if model is None:
             self._selected_object = None
@@ -348,6 +356,14 @@ class ModelCanvas2D(QGraphicsView):
         self._result_diagram = diagram
         self._redraw_model()
 
+    def set_buckling_shape(
+        self, shape: BucklingShape | None, caption: str = ""
+    ) -> None:
+        """Draw a buckling shape over the undeformed beams, or hide it."""
+        self._buckling_shape = shape
+        self._buckling_caption = caption
+        self._redraw_model()
+
     def _draw_grid(self) -> None:
         minor_pen = QPen(QColor("#e5eaf0"), 0.8)
         major_pen = QPen(QColor("#d0d9e3"), 1)
@@ -450,6 +466,7 @@ class ModelCanvas2D(QGraphicsView):
                     break
 
         self._draw_hinges()
+        self._draw_buckling_shape()
         for node_id, dx, projected_translation, projected_rotation in self._supports:
             pen = (
                 QPen(QColor("#e67700"), 2.5)
@@ -558,6 +575,46 @@ class ModelCanvas2D(QGraphicsView):
                 pen,
                 brush,
             )
+
+    def _draw_buckling_shape(self) -> None:
+        if self._buckling_shape is None:
+            return
+        pen = QPen(QColor(_BUCKLING_COLOR), 2.5)
+        pen.setCosmetic(True)
+        largest = 0.0
+        for beam_id, start_id, end_id in self._beam_endpoints:
+            start = self._node_positions[start_id]
+            end = self._node_positions[end_id]
+            points = []
+            for fraction, dx, dy, dz in self._buckling_shape.get(beam_id, []):
+                vertical = dz if self._view_plane == "xz" else -dy
+                largest = max(largest, math.hypot(dx, vertical))
+                points.append(
+                    start
+                    + (end - start) * fraction
+                    + QPointF(dx, vertical) * _BUCKLING_AMPLITUDE
+                )
+            if len(points) < 2:
+                continue
+            path = QPainterPath(points[0])
+            for index, (tail, tip) in enumerate(itertools.pairwise(points)):
+                before = points[max(index - 1, 0)]
+                after = points[min(index + 2, len(points) - 1)]
+                path.cubicTo(tail + (tip - before) / 6, tip - (after - tail) / 6, tip)
+            self._scene.addPath(path, pen).setData(0, "buckling")
+
+        caption = self._buckling_caption
+        if largest < 0.1:
+            plane = "x-z" if self._view_plane == "xz" else "x-y"
+            caption += f"\nThis mode moves out of the displayed {plane} plane."
+        label = self._scene.addSimpleText(caption)
+        label.setData(0, "buckling_caption")
+        label.setBrush(QColor(_BUCKLING_COLOR))
+        positions = self._node_positions.values()
+        label.setPos(
+            min(position.x() for position in positions),
+            max(position.y() for position in positions) + _BUCKLING_AMPLITUDE + 20,
+        )
 
     def _draw_distributed_load(
         self,

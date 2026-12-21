@@ -44,6 +44,7 @@
 # 2026-12-15 12:00 CET: Claude: Tests the "Update now" button and update flow
 # 2026-12-16 10:30 CET: Claude: Tests forcing the update over local changes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Tests hinge, spring, self-weight, and P-Delta input
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Tests the buckling menu, shapes, and warnings
 
 import json
 import os
@@ -2435,4 +2436,68 @@ def test_exceeded_buckling_load_is_explained_to_the_user(
     )
     assert not window.calculate()
     assert "exceeds the critical (buckling) load" in messages[0]
+    _close(window)
+
+
+def _buckling_window(tmp_path: Path, force: float) -> MainWindow:
+    window = MainWindow(tmp_path / "config.toml")
+    window.script_editor.setPlainText(
+        "material steel E=210E9 G=80.77E9 nu=0.3 rho=78500\n"
+        "section S A=0.01 I_yy=0.0001 I_zz=0.0002 I_T=0.0001\n"
+        "node N1 x=0 z=0\nnode N2 x=6 z=0\nbeam B1 N1 N2\n"
+        "support N1 DX=true DZ=true RY=false\nsupport N2 DX=false DZ=true RY=false\n"
+        f"load node N2 direction=FX value={-force} case=default"
+    )
+    window._new_model = False
+    window.current_script = tmp_path / "column.mfs"
+    return window
+
+
+def test_buckling_menu_and_shape_selection(qapp: QApplication, tmp_path: Path) -> None:
+    window = _buckling_window(tmp_path, 1e6)
+    assert not window._buckling_box_action.isVisible()
+    window.second_order_action.trigger()
+    window.buckling_action.trigger()
+    assert window.script_editor.toPlainText().endswith("\nanalysis order=2 buckling=3")
+    window.second_order_action.trigger()
+    assert window.script_editor.toPlainText().endswith("\nanalysis buckling=3")
+    assert window.buckling_action.isChecked()
+    assert not window.second_order_action.isChecked()
+    assert window._buckling_box_action.isVisible()
+
+    def drawn() -> list[str]:
+        items = window.canvas_2d.scene().items()
+        return [item.data(0) for item in items if "buckling" in str(item.data(0))]
+
+    assert not drawn()
+    assert window.calculate()
+    # Enabling the analysis selects the first mode; pi^2*E*I/L^2 = 5.757 MN.
+    assert window.buckling_box.currentText() == "SLS mode 1: factor 5.758"
+    assert sorted(drawn()) == ["buckling", "buckling_caption"]
+
+    window.result_m_button.click()
+    assert window.buckling_box.currentIndex() == 0
+    assert not drawn()
+    window.buckling_box.setCurrentIndex(2)
+    window.buckling_box.activated.emit(2)
+    assert not window.result_m_button.isChecked()
+    assert sorted(drawn()) == ["buckling", "buckling_caption"]
+
+    window.buckling_action.trigger()
+    assert "analysis" not in window.script_editor.toPlainText()
+    assert not drawn()
+    _close(window)
+
+
+def test_exceeded_critical_load_warns_after_calculation(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 7e6)
+    window.buckling_action.trigger()
+    messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, _title, text: messages.append(text)
+    )
+    assert window.calculate()
+    assert "exceed the critical (buckling) load" in messages[0]
     _close(window)

@@ -14,6 +14,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-19 12:00 CET: Claude: Marked the IQ100 solver as planned
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented hinges, springs, settlements, self-weight, and P-Delta
 2026-12-21 23:39 CET: Claude Opus 5.6: Moved the project links and updates from GitHub to Codeberg
+2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
 -->
 
 # MyFEM
@@ -160,8 +161,9 @@ Beam dialogs offer end releases (hinges) and tension- or compression-only
 behavior. Support dialogs offer a spring stiffness for each free direction and a
 prescribed displacement for each restrained one. **Load** can add the
 self-weight of all beams. **File > Second-order analysis (P-Delta)** switches
-between first- and second-order theory; see the
-[`analysis` manual](./docs/mfs/analysis.md) for its limits.
+between first- and second-order theory. **File > Buckling analysis** calculates
+critical load factors and buckling shapes; choose the displayed shape in the
+toolbar. See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
 
 ## Model-entry defaults
 

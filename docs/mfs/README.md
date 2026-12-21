@@ -23,7 +23,7 @@ An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per l
 | [`support`](support.md) | Restrains, springs, or displaces a node |
 | [`load`](load.md) | Adds a nodal, point, distributed, or self-weight load |
 | [`combination`](combination.md) | Defines a load combination |
-| [`analysis`](analysis.md) | Selects first- or second-order analysis |
+| [`analysis`](analysis.md) | Selects first- or second-order analysis and requests buckling modes |
 | [`precision`](precision.md) | Configures output precision suppression |
 
 ## Minimal example

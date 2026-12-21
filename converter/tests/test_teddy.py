@@ -357,6 +357,15 @@ def test_unsupported_options_are_rejected_instead_of_dropped(
         convert_model(model)
 
 
-def test_second_order_analysis_is_not_exported() -> None:
-    with pytest.raises(ValueError, match="second-order analysis"):
-        convert_model({**_model(), "analysis": {"order": 2}})
+@pytest.mark.parametrize(
+    ("analysis", "message"),
+    (
+        ({"order": 2}, "second-order analysis"),
+        ({"order": 1, "buckling_modes": 3}, "buckling analysis"),
+    ),
+)
+def test_other_analysis_types_are_not_exported(
+    analysis: dict[str, int], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        convert_model({**_model(), "analysis": analysis})

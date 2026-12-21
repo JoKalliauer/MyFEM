@@ -7,6 +7,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-11-23 23:35 CET: Copilot: Documented 2D support symbols and reference-fiber markers
 2026-11-24 22:02 CET: Copilot: Renamed model orientation terminology to beams
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented releases, springs, and prescribed displacements
+2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling factors and shapes
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -52,3 +53,10 @@ prescribed displacement moves the node along the positive axis (`DZ` is
 downward in the x-z view); a positive rotation follows the right-hand rule. A
 spring reaction is `-k * displacement` and is reported with the support
 reactions. The canvas draws in-plane springs as zigzags or spirals.
+
+## Buckling factors and shapes
+
+A critical load factor multiplies all loads of a combination; only positive
+factors are reported. Shapes use the global axes and are scaled to a largest
+nodal displacement of 1. Their sign is arbitrary; MyFEM makes the first largest
+component positive.

@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Validates optional releases, springs,
 #   prescribed displacements, axial behavior, self-weight, and analysis order
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Validates the number of buckling modes
 
 """Shared validation of optional structural model fields.
 
@@ -19,6 +20,7 @@ import math
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
 AXIAL_FLAGS = ("tension_only", "compression_only")
+MAX_BUCKLING_MODES = 20
 RELEASE_KEYS = ("releases_start", "releases_end")
 
 
@@ -103,9 +105,7 @@ def analysis_order(
     data: dict[str, object],
 ) -> int:
     """Return the validated analysis order (1 linear, 2 P-Delta) of a model."""
-    analysis = data.get("analysis", {"order": 1})
-    if not isinstance(analysis, dict) or set(analysis) != {"order"}:
-        raise TypeError("Model analysis must be an object with the field 'order'")
+    analysis = _analysis_options(data)
     order = analysis["order"]
     if isinstance(order, bool) or order not in (1, 2):
         raise ValueError("Analysis order must be 1 (first order) or 2 (second order)")
@@ -114,6 +114,38 @@ def analysis_order(
             data.get("beams", []), data.get("sections", []), "Second-order analysis"
         )
     return int(order)
+
+
+def buckling_mode_count(data: dict[str, object]) -> int:
+    """Return the validated number of requested buckling modes (0 for none)."""
+    count = _analysis_options(data).get("buckling_modes", 0)
+    if (
+        isinstance(count, bool)
+        or not isinstance(count, int)
+        or not 0 <= count <= MAX_BUCKLING_MODES
+    ):
+        raise ValueError(
+            f"The number of buckling modes must be 0 to {MAX_BUCKLING_MODES}"
+        )
+    if count:
+        _require_explicit_sections(
+            data.get("beams", []), data.get("sections", []), "Buckling analysis"
+        )
+    return count
+
+
+def _analysis_options(data: dict[str, object]) -> dict[str, object]:
+    analysis = data.get("analysis", {"order": 1})
+    if (
+        not isinstance(analysis, dict)
+        or "order" not in analysis
+        or not set(analysis) <= {"order", "buckling_modes"}
+    ):
+        raise TypeError(
+            "Model analysis must be an object with the field 'order' and "
+            "optionally 'buckling_modes'"
+        )
+    return analysis
 
 
 def _require_explicit_sections(

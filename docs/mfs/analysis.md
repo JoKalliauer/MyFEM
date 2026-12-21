@@ -3,21 +3,32 @@
 [comment]: # (Created: 2026-12-21
 Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented first- and second-order analysis
+2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
 )
 
 # `analysis`
 
-Selects the theory for all load combinations.
+Selects the theory for all load combinations and requests buckling modes.
 
 ```text
 analysis order=1
 analysis order=2
+analysis buckling=3
+analysis order=2 buckling=3
 ```
+
+| Option | Values | Default |
+|---|---|---|
+| `order` | `1` or `2` | `1` |
+| `buckling` | number of buckling modes, `0` to `20` | `0` |
+
+At least one option is required and the command may appear once.
+
+## First and second order
 
 `order=1` (default) is linear analysis. `order=2` runs PyNite's P-Delta
 analysis: equilibrium is formed on the deformed structure, so compression
-increases and tension reduces deflections and moments. The command may appear
-once. In the GUI, use **File > Second-order analysis (P-Delta)**.
+increases and tension reduces deflections and moments. In the GUI, use **File > Second-order analysis (P-Delta)**.
 
 * Every beam needs a defined cross section; the assumed default is rejected.
 * Beams are subdivided internally into eight elements. Where beams cross
@@ -29,3 +40,37 @@ once. In the GUI, use **File > Second-order analysis (P-Delta)**.
 * Initial imperfections are not added automatically. Model them with displaced
   nodes or equivalent loads.
 * PyNite's statics table is only written for first-order analysis.
+
+## Buckling loads and shapes
+
+`buckling=N` calculates the `N` lowest critical load factors and buckling
+shapes of every load combination (linear buckling analysis). At a factor of
+2.5, the structure buckles when all loads of the combination are multiplied by
+2.5. A factor of 1 or less means that the loads already exceed the critical
+load; the result then contains a warning. In the GUI, use **File > Buckling
+analysis** and choose the shape in the toolbar.
+
+```text
+=== BUCKLING: SLS ===
+Mode 1: critical load factor 3.6229, mainly DZ at beam B1
+  shape B1: 0.0000 0.0000 0.0000 0.0000; 0.1250 0.0000 0.0000 0.3827; ...
+Torsional buckling without warping stiffness: critical load factor 6.6046 at beam B1
+```
+
+Each shape point lists the relative position along the beam and the global
+displacements `DX DY DZ`. The largest displacement of a mode is scaled to 1;
+its real size and sign are undetermined.
+
+* Modes in all directions are reported, also out of the drawing plane. The
+  restraints `DY`, `RX`, and `RZ` of a support therefore matter in flat models.
+* The factor also multiplies self-weight and prescribed displacements, because
+  they belong to the combination.
+* The axial forces come from first-order analysis, also with `order=2`.
+* Tension-only and compression-only beams keep the state (active or slack) they
+  have under the unfactored loads. Slack beams do not contribute.
+* Torsional buckling is a separate check per beam with
+  `N = G * I_T * A / (I_yy + I_zz)`. It ignores warping stiffness, so it
+  underestimates open sections such as I-beams.
+* Lateral-torsional buckling, plate buckling, yielding, and imperfections are
+  not covered. The critical load is not a design resistance.
+* Every beam needs a defined cross section.

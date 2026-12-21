@@ -28,6 +28,7 @@
 # 2026-12-16 10:30 CET: Claude: Offers to force the update over local changes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Edits beam releases, axial behavior, support
 #   springs, prescribed displacements, self-weight, and analysis order
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Requests buckling modes and shows their shapes
 # 2026-12-21 23:39 CET: Claude Opus 5.6: Links to and updates from Codeberg
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
@@ -91,6 +92,7 @@ from PySide6.QtWidgets import (
 )
 from sofistik_converter import write_dat
 
+from myfem.buckling_results import BucklingResult, read_buckling_results
 from myfem.config import (
     load_user_config,
     save_user_config,
@@ -110,7 +112,13 @@ from myfem.script import (
     split_beams_at_node,
     write_model,
 )
-from myfem.structural_options import AXIAL_FLAGS, GLOBAL_DOFS, LOCAL_DOFS
+from myfem.structural_options import (
+    AXIAL_FLAGS,
+    GLOBAL_DOFS,
+    LOCAL_DOFS,
+    analysis_order,
+    buckling_mode_count,
+)
 from myfem.updater import (
     ForceableUpdateError,
     UpdateError,
@@ -127,6 +135,7 @@ from myfem.versioning import (
 )
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_BUCKLING_MODES = 3
 _PROJECT_URL = "https://codeberg.org/JoKalliauer/MyFEM"
 _GUI_INSTRUCTIONS = (
     "Enter 3D nodes and beams through the selected x-z or x-y canvas plane. "
@@ -141,7 +150,8 @@ _GUI_INSTRUCTIONS = (
     "spring stiffness for free and a prescribed displacement for restrained "
     "directions. Beams accept end releases (hinges) in local directions and can "
     "act in tension or compression only. File > Second-order analysis switches "
-    "to P-Delta theory. Changes "
+    "to P-Delta theory. File > Buckling analysis calculates critical load factors; "
+    "choose the displayed buckling shape in the toolbar. Changes "
     "are recorded in the .mfs script. Press Esc to return to Select mode."
 )
 _ICON_DIRECTORY = (
@@ -440,6 +450,7 @@ class MainWindow(QMainWindow):
         self._beam_start_node: str | None = None
         self._calculated_script_signature: str | None = None
         self._active_result_diagram: Literal["N", "V", "M"] | None = None
+        self._buckling_choice: tuple[str, int] | None = None
         self._live_calculation_timer = QTimer(self)
         self._live_calculation_timer.setSingleShot(True)
         self._live_calculation_timer.setInterval(600)
@@ -517,6 +528,16 @@ class MainWindow(QMainWindow):
         self.result_v_button.clicked.connect(lambda: self._set_result_diagram("V"))
         self.result_m_button.clicked.connect(lambda: self._set_result_diagram("M"))
 
+        self.buckling_box = QComboBox()
+        self.buckling_box.setObjectName("buckling_box")
+        self.buckling_box.setToolTip(
+            "Buckling shape and critical load factor of a load combination"
+        )
+        self.buckling_box.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToContents
+        )
+        self.buckling_box.activated.connect(self._choose_buckling_mode)
+
         layout = QVBoxLayout()
         model_splitter = QSplitter(Qt.Orientation.Horizontal)
         model_splitter.addWidget(self.canvas_2d)
@@ -531,8 +552,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central_widget)
         self._set_canvas_mode("select")
         self._create_menu()
-        self._refresh_model_canvas()
         self._create_toolbar()
+        self._refresh_model_canvas()
         self.select_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self.select_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         self.select_shortcut.activated.connect(lambda: self._set_canvas_mode("select"))
@@ -601,7 +622,9 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_model(model)
-        self.second_order_action.setChecked("analysis" in model)
+        self.second_order_action.setChecked(analysis_order(model) == 2)
+        self.buckling_action.setChecked(buckling_mode_count(model) > 0)
+        self._set_buckling_results([])
         if self.isVisible():
             self._live_signature_pending = self.script_editor.toPlainText()
             self._live_calculation_timer.start()
@@ -682,6 +705,7 @@ class MainWindow(QMainWindow):
             plane = model.get("view_plane", "xz")
             reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
+            buckling = read_buckling_results(output_path)
         except OSError, ValueError:
             self.statusBar().showMessage(
                 "Live calculation output was incomplete.", 5000
@@ -690,7 +714,12 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_support_reactions(reactions)
         self.canvas_2d.set_beam_diagrams(diagrams)
         self._calculated_script_signature = signature
-        self.statusBar().showMessage("Live calculation complete.", 3000)
+        self._set_buckling_results(buckling)
+        warnings = [text for result in buckling for text in result.warnings]
+        if warnings:
+            self.statusBar().showMessage("Warning: " + " ".join(warnings))
+        else:
+            self.statusBar().showMessage("Live calculation complete.", 3000)
 
     def _add_canvas_node(self, x: float, coordinate: float) -> None:
         try:
@@ -936,7 +965,59 @@ class MainWindow(QMainWindow):
         for name, button in buttons.items():
             button.setChecked(name == diagram)
         self._active_result_diagram = diagram
+        self._show_buckling_mode(None)
         self.canvas_2d.set_result_diagram(diagram)
+
+    def _set_buckling_results(self, results: list[BucklingResult]) -> None:
+        """List the calculated modes and show the previously chosen one again."""
+        self.buckling_box.clear()
+        self._buckling_box_action.setVisible(self.buckling_action.isChecked())
+        if not results:
+            self.buckling_box.addItem("Buckling: not calculated")
+            self.canvas_2d.set_buckling_shape(None)
+            return
+        self.buckling_box.addItem("Buckling: hidden")
+        for result in results:
+            if not result.modes:
+                self.buckling_box.addItem(f"{result.combination}: no buckling mode")
+            for mode in result.modes:
+                self.buckling_box.addItem(
+                    f"{result.combination} mode {mode.number}: "
+                    f"factor {mode.factor:.4g}",
+                    (result.combination, mode),
+                )
+        self._show_buckling_mode(self._buckling_choice)
+
+    def _choose_buckling_mode(self, index: int) -> None:
+        data = self.buckling_box.itemData(index)
+        self._show_buckling_mode((data[0], data[1].number) if data else None)
+
+    def _show_buckling_mode(self, choice: tuple[str, int] | None) -> None:
+        """Draw the mode ``(combination, number)``, or hide the buckling shape."""
+        self._buckling_choice = choice
+        for index in range(self.buckling_box.count()):
+            data = self.buckling_box.itemData(index)
+            if data and (data[0], data[1].number) == choice:
+                break
+        else:
+            self.buckling_box.setCurrentIndex(0)
+            self.canvas_2d.set_buckling_shape(None)
+            return
+        self.buckling_box.setCurrentIndex(index)
+        for button in (
+            self.result_n_button,
+            self.result_v_button,
+            self.result_m_button,
+        ):
+            button.setChecked(False)
+        self._active_result_diagram = None
+        self.canvas_2d.set_result_diagram(None)
+        combination, mode = data
+        self.canvas_2d.set_buckling_shape(
+            mode.shape,
+            f"{combination}, buckling mode {mode.number}: "
+            f"critical load factor {mode.factor:.4g}, mainly {mode.place}",
+        )
 
     def _edit_canvas_object(self, kind: str, identifier: str) -> None:
         if kind == "node":
@@ -1081,6 +1162,9 @@ class MainWindow(QMainWindow):
         )
         self.second_order_action.setCheckable(True)
         self.second_order_action.triggered.connect(self._set_second_order)
+        self.buckling_action = file_menu.addAction("Buckling analysis")
+        self.buckling_action.setCheckable(True)
+        self.buckling_action.triggered.connect(self._set_buckling)
         export_teddy_action = file_menu.addAction(
             "Export model as SOFiSTiK TEDDY .dat..."
         )
@@ -1208,6 +1292,7 @@ class MainWindow(QMainWindow):
         self.file_toolbar.addWidget(self.result_n_button)
         self.file_toolbar.addWidget(self.result_v_button)
         self.file_toolbar.addWidget(self.result_m_button)
+        self._buckling_box_action = self.file_toolbar.addWidget(self.buckling_box)
 
     def show_about(self) -> None:
         dialog = QDialog(self)
@@ -1770,22 +1855,51 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{label.title()} {identifier} updated.", 3000)
 
     def _set_second_order(self, enabled: bool) -> None:
-        """Record or remove the ``analysis order=2`` command."""
+        """Record or remove ``order=2`` in the ``analysis`` command."""
+        self._set_analysis(2 if enabled else 1, None)
+
+    def _set_buckling(self, enabled: bool) -> None:
+        """Record or remove ``buckling=N`` in the ``analysis`` command."""
+        first_combination = None
+        if enabled:
+            model = self._model_for_dialog()
+            if model is None:
+                self.buckling_action.setChecked(False)
+                return
+            first_combination = (str(model["load_combinations"][0]["id"]), 1)
+        if self._set_analysis(None, _DEFAULT_BUCKLING_MODES if enabled else 0):
+            self._buckling_choice = first_combination
+
+    def _set_analysis(self, order: int | None, modes: int | None) -> bool:
+        """Rewrite the ``analysis`` command; None keeps the current value."""
+        try:
+            model = compile_commands(self.script_editor.toPlainText())
+            order = analysis_order(model) if order is None else order
+            modes = buckling_mode_count(model) if modes is None else modes
+        except (TypeError, ValueError) as error:
+            self.second_order_action.setChecked(False)
+            self.buckling_action.setChecked(False)
+            QMessageBox.warning(self, "Could not change the analysis", str(error))
+            return False
+        options = ["order=2"] if order == 2 else []
+        options += [f"buckling={modes}"] if modes else []
         kept = []
         for line in self.script_editor.toPlainText().split("\n"):
             source, _ = _split_script_comment(line)
             if source.split()[:1] != ["analysis"]:
                 kept.append(line)
         candidate = "\n".join(kept)
-        if enabled:
-            candidate = f"{candidate.rstrip()}\nanalysis order=2".lstrip()
+        if options:
+            candidate = f"{candidate.rstrip()}\nanalysis {' '.join(options)}".lstrip()
         try:
             compile_commands(candidate)
         except (TypeError, ValueError) as error:
-            self.second_order_action.setChecked(not enabled)
+            self.second_order_action.setChecked(analysis_order(model) == 2)
+            self.buckling_action.setChecked(buckling_mode_count(model) > 0)
             QMessageBox.warning(self, "Could not change the analysis", str(error))
-            return
+            return False
         self._replace_script_text(candidate)
+        return True
 
     def edit_beam(self, beam_id: str) -> None:
         model = self._model_for_dialog()
@@ -3199,16 +3313,21 @@ class MainWindow(QMainWindow):
             plane = model_data.get("view_plane", "xz")
             reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
+            buckling = read_buckling_results(output_path)
         except (OSError, ValueError) as error:
             QMessageBox.critical(
                 self,
-                "Could not display support reactions",
+                "Could not display the results",
                 str(error),
             )
             return False
         self.canvas_2d.set_support_reactions(reactions)
         self.canvas_2d.set_beam_diagrams(diagrams)
         self._calculated_script_signature = self.script_editor.toPlainText()
+        self._set_buckling_results(buckling)
+        warnings = [text for result in buckling for text in result.warnings]
+        if warnings:
+            QMessageBox.warning(self, "Buckling", "\n\n".join(warnings))
         self.statusBar().showMessage(
             f"Calculation complete. Results saved to {output_path}", 5000
         )

@@ -8,6 +8,7 @@
 # 2026-11-24 23:39 CET: Copilot: Defines shared application and model version rules
 # 2026-12-05 19:45 CET: Copilot: Starts the incompatible 0.3 3D model format
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Dates the optional 0.3 fields as 0.3.2026-12
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Dates the buckling field as 0.3.2026-12-21
 
 """Shared MyFEM application and model-format version handling."""
 
@@ -15,7 +16,7 @@ import re
 from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
-FORMAT_VERSION = "0.3.2026-12"
+FORMAT_VERSION = "0.3.2026-12-21"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"
