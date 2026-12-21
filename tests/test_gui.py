@@ -48,6 +48,7 @@
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Tests imperfections, I_w, and load heights
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Tests strains, bedding, influence lines, mechanisms,
 #   and stiffness matrices
+# 2026-12-22 00:55 CET: Claude Opus 5.6: Tests 2D/3D result buttons and sign preferences
 
 import json
 import os
@@ -2700,4 +2701,94 @@ def test_stiffness_dialog_shows_the_matrix(
     monkeypatch.setattr(QDialog, "exec", read)
     window.stiffness_action.trigger()
     assert shown == ["DZ start", "3.5e+08", "0"]
+    _close(window)
+
+
+def test_result_preferences_switch_buttons_signs_and_shear_side(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1000)
+    window.script_editor.appendPlainText(
+        "load point B1 direction=FZ value=1000 position=3\n"
+        "load point B1 direction=FY value=1000 position=3"
+    )
+    text = window.script_editor.toPlainText().replace("RY=false", "RY=false RZ=false")
+    window.script_editor.setPlainText(text)
+
+    def visible() -> list[str]:
+        actions = window._result_actions.items()
+        return [name for name, action in actions if action.isVisible()]
+
+    def lowest() -> float:
+        pen = "#7b1fa2"
+        lines = window.canvas_2d.scene().items()
+        return max(
+            max(item.line().y1(), item.line().y2())
+            for item in lines
+            if isinstance(item, QGraphicsLineItem) and item.pen().color().name() == pen
+        )
+
+    assert visible() == ["N", "V", "M"]
+    window.result_v_button.click()
+    assert window.canvas_2d._result_diagram == "Vz"
+    assert "Not shown in 2D: Mz, Vy" in window.statusBar().currentMessage()
+    # Vz is positive in the first half, and local z points down.
+    samples = window.canvas_2d._beam_diagrams["B1"]["Vz"]
+    assert samples[0][1] == pytest.approx(0.5)
+    assert window.canvas_2d._diagram_side("B1", "Vz") == 1
+    assert window.canvas_2d._diagram_side("B1", "My") == 1
+    assert lowest() > 0
+
+    def choose(dialog: QDialog) -> QDialog.DialogCode:
+        dialog.findChild(QComboBox, "result_dimension").setCurrentIndex(1)
+        dialog.findChild(QComboBox, "axial_convention").setCurrentIndex(1)
+        dialog.findChild(QComboBox, "shear_drawing").setCurrentIndex(1)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", choose)
+    window.show_preferences()
+    assert visible() == ["N", "Vy", "Vz", "T", "My", "Mz"]
+    assert window._active_result_diagram is None
+    window.result_buttons["Vz"].click()
+    # The support force at the start is drawn upwards.
+    assert window.canvas_2d._diagram_side("B1", "Vz") == -1
+    window.result_buttons["Mz"].click()
+    assert window.canvas_2d._result_diagram == "Mz"
+    # An existing model keeps its convention; a new one records the preference.
+    assert "convention" not in window.script_editor.toPlainText()
+    window.script_editor.document().setModified(False)
+    window.new_script()
+    assert window.script_editor.toPlainText() == "convention axial=compression"
+    _close(window)
+    reopened = MainWindow(tmp_path / "config.toml")
+    assert reopened._user_config.result_dimension == "3D"
+    assert reopened._user_config.shear_drawing == "forces"
+    assert reopened.script_editor.toPlainText() == "convention axial=compression"
+    _close(reopened)
+
+
+@pytest.mark.parametrize(("start", "end"), ((0, 6), (6, 0)))
+def test_moments_in_the_xy_view_are_drawn_on_the_tension_side(
+    qapp: QApplication, tmp_path: Path, start: int, end: int
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    window.script_editor.setPlainText(
+        "model 2D xy x=right y=up\n"
+        f"node N1 x={start} y=0\nnode N2 x={end} y=0\nbeam B1 N1 N2\n"
+        "support N1 DX=true DY=true RZ=false\nsupport N2 DX=false DY=true RZ=false\n"
+        "load point B1 direction=FY value=-1000 position=3"
+    )
+    window._new_model = False
+    window.current_script = tmp_path / "xy.mfs"
+    window.result_m_button.click()
+    assert window.canvas_2d._result_diagram == "Mz"
+    assert window.canvas_2d._beam_diagrams["B1"]["Mz"][5][1] == pytest.approx(1.5)
+    points = [
+        item.line().y2()
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsLineItem)
+        and item.pen().color().name() == "#7b1fa2"
+    ]
+    assert max(points) == pytest.approx(60)  # downwards on the screen
+    assert min(points) == pytest.approx(0, abs=1)
     _close(window)

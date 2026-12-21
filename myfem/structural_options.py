@@ -11,6 +11,7 @@
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Validates warping constants, load heights, and imperfections
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Validates thermal expansion, imposed strains,
 #   bedding, and influence lines
+# 2026-12-22 00:55 CET: Claude Opus 5.6: Validates the sign convention; names shear forces Vy and Vz
 
 """Shared validation of optional structural model fields.
 
@@ -28,7 +29,7 @@ STRAIN_LOADS = {
     "beam_temperature": ("uniform", "gradient_y", "gradient_z"),
     "beam_prestress": ("value",),
 }
-SECTION_COMPONENTS = ("N", "Fy", "Fz", "My", "Mz")
+SECTION_COMPONENTS = ("N", "Vy", "Vz", "T", "My", "Mz")
 REACTION_COMPONENTS = ("FX", "FY", "FZ", "MX", "MY", "MZ")
 _IMPERFECTION_FIELDS = {
     "sway": ("direction",),
@@ -176,6 +177,18 @@ def validate_thermal_expansion(material: dict[str, object]) -> None:
     if not _is_finite_number(value) or value < 0:
         raise ValueError(
             f"Material {material.get('id')!r}: alpha must be a number of at least 0"
+        )
+
+
+def validate_conventions(data: dict[str, object]) -> None:
+    """Check the optional sign convention of a model."""
+    conventions = data.get("conventions", {"axial": "tension"})
+    if not isinstance(conventions, dict) or set(conventions) != {"axial"}:
+        raise TypeError("Model conventions must be an object with the field 'axial'")
+    if conventions["axial"] not in ("tension", "compression"):
+        raise ValueError(
+            "convention axial= must name the positive axial force: tension or "
+            "compression"
         )
 
 

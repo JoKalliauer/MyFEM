@@ -24,6 +24,7 @@
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Adds lateral-torsional buckling and initial imperfections
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, mechanism detection,
 #   and influence lines
+# 2026-12-22 00:55 CET: Claude Opus 5.6: Prints all six internal forces with right-handed signs
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -42,6 +43,7 @@ from myfem.structural_options import (
     buckling_mode_count,
     validate_beam_options,
     validate_beddings,
+    validate_conventions,
     validate_imperfections,
     validate_influence_lines,
     validate_load_height,
@@ -86,6 +88,9 @@ BUCKLING_MODES = MODEL_DATA.get("analysis", {}).get("buckling_modes", 0)
 BEAM_SEGMENTS = 8
 MAX_EIGENVALUES = 300
 MAX_MOTIONS = 6
+COMPRESSION_IS_POSITIVE = (
+    MODEL_DATA.get("conventions", {}).get("axial", "tension") == "compression"
+)
 MAX_IMPERFECTION_STEPS = 30
 INNER_NODE_PREFIX = "__myfem_"
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
@@ -198,6 +203,57 @@ def _moment(
     imposed = _imposed(beam_id, combination_id)
     shift = -imposed[1] if direction == "My" else imposed[2]
     return float(member.moment(direction, position, combination_id) + shift)
+
+
+def _axial_sign() -> int:
+    """Return -1 if the model asks for positive compression, else 1."""
+    return -1 if COMPRESSION_IS_POSITIVE else 1
+
+
+def _internal_force(
+    member, beam_id: str, name: str, position: float, combination_id: str
+) -> float:
+    """Return N, Vy, Vz, T, My, or Mz as acting on the positive face.
+
+    A force or moment on the face with the outward normal +x is positive along
+    the positive local axis. PyNite uses the opposite sign, except for My.
+    """
+    if name == "N":
+        return -_axial_sign() * _axial(member, beam_id, position, combination_id)
+    if name in ("Vy", "Vz"):
+        return -float(member.shear(f"F{name[1]}", position, combination_id))
+    if name == "T":
+        return -float(member.torque(position, combination_id))
+    sign = 1 if name == "My" else -1
+    return sign * _moment(member, beam_id, name, position, combination_id)
+
+
+def _internal_extremes(
+    member, beam_id: str, name: str, combination_id: str
+) -> tuple[float, float]:
+    """Return maximum and minimum of an internal force along a beam."""
+    normal, moment_y, moment_z = _imposed(beam_id, combination_id)
+    if name == "N":
+        values = [
+            -_axial_sign() * (extreme(combination_id) + normal)
+            for extreme in (member.max_axial, member.min_axial)
+        ]
+    elif name in ("Vy", "Vz"):
+        values = [
+            -extreme(f"F{name[1]}", combination_id)
+            for extreme in (member.max_shear, member.min_shear)
+        ]
+    elif name == "T":
+        values = [
+            -extreme(combination_id) for extreme in (member.max_torque, member.min_torque)
+        ]
+    else:
+        sign, shift = (1, -moment_y) if name == "My" else (-1, moment_z)
+        values = [
+            sign * (extreme(name, combination_id) + shift)
+            for extreme in (member.max_moment, member.min_moment)
+        ]
+    return float(max(values)), float(min(values))
 
 
 def _node_springs(model: FEModel3D) -> dict[str, dict[str, float]]:
@@ -850,13 +906,14 @@ def _reject_mechanisms(log_file) -> None:
 
 
 # Quantity: unknown at the end and at the start of an element, sign at the end and
-# at the start. The signs give the same convention as the result diagrams.
+# at the start. The signs are those of _internal_force with positive tension.
 SECTION_FORCES = {
-    "N": (6, 0, -1, 1),
-    "Fy": (7, 1, -1, 1),
-    "Fz": (8, 2, -1, 1),
+    "N": (6, 0, 1, -1),
+    "Vy": (7, 1, 1, -1),
+    "Vz": (8, 2, 1, -1),
+    "T": (9, 3, 1, -1),
     "My": (10, 4, 1, -1),
-    "Mz": (11, 5, -1, 1),
+    "Mz": (11, 5, 1, -1),
 }
 
 
@@ -903,7 +960,7 @@ def _influence_line(line: dict) -> dict[str, list[tuple[float, float]]]:
             else:
                 continue
             jump = np.zeros(14)
-            jump[entry] = -sign
+            jump[entry] = -sign * (_axial_sign() if line["component"] == "N" else 1)
             dislocation[index] = jump
             np.add.at(force, unknowns, -transformation.T @ matrices[index] @ jump)
             break
@@ -1305,25 +1362,10 @@ def _result_scales(model: FEModel3D) -> dict[str, float]:
 
         for beam_data in MODEL_DATA["beams"]:
             pynite_beam = model.members[beam_data["id"]]
-            normal, moment_y, moment_z = _imposed(beam_data["id"], combination_id)
-            force_values.extend(
-                (
-                    pynite_beam.max_axial(combination_id) + normal,
-                    pynite_beam.min_axial(combination_id) + normal,
-                )
-            )
-            for direction in ("Fy", "Fz"):
-                force_values.extend(
-                    (
-                        pynite_beam.max_shear(direction, combination_id),
-                        pynite_beam.min_shear(direction, combination_id),
-                    )
-                )
-            for direction, shift in (("My", -moment_y), ("Mz", moment_z)):
-                moment_values.extend(
-                    (
-                        pynite_beam.max_moment(direction, combination_id) + shift,
-                        pynite_beam.min_moment(direction, combination_id) + shift,
+            for name in ("N", "Vy", "Vz", "T", "My", "Mz"):
+                (force_values if name[0] in "NV" else moment_values).extend(
+                    _internal_extremes(
+                        pynite_beam, beam_data["id"], name, combination_id
                     )
                 )
             for direction in ("dx", "dy", "dz"):
@@ -1427,45 +1469,45 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
             )
 
         print("--- Beam results ---")
+        print(
+            "Sign convention: positive on the face towards the beam end, along the "
+            f"local axes; N is positive in {'compression' if COMPRESSION_IS_POSITIVE else 'tension'}"
+        )
         for beam_data in MODEL_DATA["beams"]:
             beam_id = beam_data["id"]
             pynite_beam = model.members[beam_id]
             print(f"{beam_id}:")
+            axes = pynite_beam.T()[:3, :3]
+            print(
+                "  Local axes: "
+                + ", ".join(
+                    f"{name}=" + " ".join(f"{value + 0.0:.6g}" for value in row.round(9))
+                    for name, row in zip("xyz", axes)
+                )
+            )
             length = pynite_beam.L()
-            imposed_moment = _imposed(beam_id, combination_id)[1]
-            positions = [length * index / 10 for index in range(11)]
-            n_values = [
-                _format_result(
-                    _axial(pynite_beam, beam_id, position, combination_id),
-                    scales["force"],
+            for name in ("N", "Vy", "Vz", "T", "My", "Mz"):
+                scale = scales["force" if name[0] in "NV" else "moment"]
+                unit = "kN" if name[0] in "NV" else "kNm"
+                values = [
+                    _internal_force(
+                        pynite_beam, beam_id, name, length * index / 10, combination_id
+                    )
+                    for index in range(11)
+                ]
+                extremes = _internal_extremes(
+                    pynite_beam, beam_id, name, combination_id
                 )
-                for position in positions
-            ]
-            v_values = [
-                _format_result(
-                    pynite_beam.shear("Fz", position, combination_id),
-                    scales["force"],
+                print(
+                    f"  {name} diagram: "
+                    + ", ".join(_format_result(value, scale) for value in values)
+                    + f" {unit}"
                 )
-                for position in positions
-            ]
-            m_values = [
-                _format_result(
-                    _moment(pynite_beam, beam_id, "My", position, combination_id),
-                    scales["moment"],
+                print(
+                    f"  {name} max/min: "
+                    + " / ".join(_format_result(value, scale) for value in extremes)
+                    + f" {unit}"
                 )
-                for position in positions
-            ]
-            print("  N diagram: " + ", ".join(n_values) + " kN")
-            print("  V diagram: " + ", ".join(v_values) + " kN")
-            print("  M diagram: " + ", ".join(m_values) + " kNm")
-            print(
-                f"  My max/min: {_format_result(pynite_beam.max_moment('My', combination_id) - imposed_moment, scales['moment'])} / "
-                f"{_format_result(pynite_beam.min_moment('My', combination_id) - imposed_moment, scales['moment'])} kNm"
-            )
-            print(
-                f"  Fz max/min: {_format_result(pynite_beam.max_shear('Fz', combination_id), scales['force'])} / "
-                f"{_format_result(pynite_beam.min_shear('Fz', combination_id), scales['force'])} kN"
-            )
             if (
                 beam_data["material"] in auto_materials
                 or beam_data["section"] in auto_sections
@@ -1477,6 +1519,10 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
             else:
                 print(
                     f"  dz max: {_format_result(pynite_beam.max_deflection('dz', combination_id), scales['length'], 0.001)} mm"
+                )
+                print(
+                    f"  dy max/min: {_format_result(pynite_beam.max_deflection('dy', combination_id), scales['length'], 0.001)} / "
+                    f"{_format_result(pynite_beam.min_deflection('dy', combination_id), scales['length'], 0.001)} mm"
                 )
             for direction, stiffness in beam_data.get("bedding", {}).items():
                 pressures = [
@@ -1660,6 +1706,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     validate_beddings(data)
     validate_strain_loads(data)
     validate_influence_lines(data)
+    validate_conventions(data)
 
     normalized = dict(data)
     defaults = {

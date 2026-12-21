@@ -75,12 +75,12 @@ def _diagram(output: Path, beam: str, name: str) -> list[float]:
 
 def test_restrained_temperature_gives_constant_force_and_moment(tmp_path: Path) -> None:
     output = _run(tmp_path, f"{CLAMPED}load temperature B1 uniform=30 gradient_z=50\n")
-    # Heating a clamped beam compresses it (positive in the N diagram).
+    # Heating a clamped beam compresses it.
     assert _diagram(output, "B1", "N") == pytest.approx(
-        [E * A * ALPHA * 30] * 11, abs=FORCE_TOLERANCE
+        [-E * A * ALPHA * 30] * 11, abs=FORCE_TOLERANCE
     )
     # The warmer +z side is compressed, which is a negative moment.
-    assert _diagram(output, "B1", "M") == pytest.approx(
+    assert _diagram(output, "B1", "My") == pytest.approx(
         [-E * I_YY * ALPHA * 50] * 11, abs=MOMENT_TOLERANCE
     )
 
@@ -89,7 +89,7 @@ def test_free_temperature_strain_causes_no_forces(tmp_path: Path) -> None:
     output = _run(tmp_path, f"{SIMPLE}load temperature B1 uniform=30 gradient_z=50\n")
     beam = parse_result_log(output)["SLS"]["beams"]["B1"]
     assert _diagram(output, "B1", "N") == pytest.approx([0] * 11, abs=1)
-    assert _diagram(output, "B1", "M") == pytest.approx([0] * 11, abs=1)
+    assert _diagram(output, "B1", "My") == pytest.approx([0] * 11, abs=1)
     assert (beam["My_max"], beam["My_min"]) == pytest.approx((0, 0), abs=1)
     assert beam["dz_max"] == pytest.approx(ALPHA * 50 * LENGTH**2 / 8, abs=6e-6)
 
@@ -106,7 +106,7 @@ def test_temperature_scales_with_the_combination(tmp_path: Path) -> None:
 
 def test_prestress_is_the_tension_of_a_rigidly_held_beam(tmp_path: Path) -> None:
     held = _run(tmp_path, f"{CLAMPED}load prestress B1 value=100000\n")
-    assert _diagram(held, "B1", "N") == pytest.approx([-1e5] * 11, abs=1)
+    assert _diagram(held, "B1", "N") == pytest.approx([1e5] * 11, abs=1)
     released = _run(tmp_path, f"{SIMPLE}load prestress B1 value=100000\n")
     assert _diagram(released, "B1", "N") == pytest.approx([0] * 11, abs=1)
 
@@ -215,8 +215,7 @@ def test_influence_lines_of_a_simple_beam(tmp_path: Path) -> None:
     )
     moment, shear, reaction = read_influence_lines(output)
     assert (moment.maximum, moment.minimum) == pytest.approx((4 / 3, 0), abs=1e-5)
-    # The V diagram of MyFEM is positive where the moment decreases.
-    assert (shear.maximum, shear.minimum) == pytest.approx((1 / 3, -2 / 3), abs=1e-5)
+    assert (shear.maximum, shear.minimum) == pytest.approx((2 / 3, -1 / 3), abs=1e-5)
     assert reaction.values["B1"][0] == pytest.approx((0, -1))
     # Ordinates are drawn in the direction of the load, scaled to 1.
     assert max(point[3] for point in moment.shape()["B1"]) == pytest.approx(1)
@@ -231,7 +230,7 @@ def test_influence_lines_equal_the_effect_of_a_real_load(
         tmp_path,
         f"{FRAME}load point {loaded} direction=FZ value={unit} position={position}\n"
         "influence section B1 component=My position=1.5\n"
-        "influence section B1 component=Fz position=1.5\n"
+        "influence section B1 component=Vz position=1.5\n"
         "influence section B1 component=N position=1.5\n"
         "influence section C1 component=My position=0\n"
         "influence section C2 component=My position=4\n"
@@ -241,11 +240,11 @@ def test_influence_lines_equal_the_effect_of_a_real_load(
     )
     reactions = parse_result_log(output)["SLS"]["reactions"]
     expected = [
-        _diagram(output, "B1", "M")[3],
-        _diagram(output, "B1", "V")[3],
+        _diagram(output, "B1", "My")[3],
+        _diagram(output, "B1", "Vz")[3],
         _diagram(output, "B1", "N")[3],
-        _diagram(output, "C1", "M")[0],
-        _diagram(output, "C2", "M")[10],
+        _diagram(output, "C1", "My")[0],
+        _diagram(output, "C2", "My")[10],
         reactions["N1"]["MY"],
         reactions["N5"]["FX"],
         reactions["N4"]["FZ"],

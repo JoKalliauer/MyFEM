@@ -17,6 +17,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 00:10 CET: Claude Opus 5.6: Moved the project back from Codeberg to GitHub, because Codeberg does not accept mostly AI-written projects
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling and imperfections
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented influence lines, strains, bedding, mechanisms, and stiffness matrices
+2026-12-22 00:55 CET: Claude Opus 5.6: Documented result signs and 2D/3D diagrams
 -->
 
 # MyFEM
@@ -173,6 +174,10 @@ and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding).
 **File > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
 and **File > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
+
+**Settings > Preferences** switches between the 2D diagrams `N`, `V`, `M` and the 3D
+diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`, and sets how signs are shown. See the
+[conventions](./docs/conventions.md#internal-forces-and-influence-lines).
 
 ## Model-entry defaults
 

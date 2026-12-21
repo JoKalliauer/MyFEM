@@ -26,18 +26,18 @@ _REACTION = re.compile(r"^(?P<node>\S+): (?P<values>FX=.*)$")
 _REACTION_VALUE = re.compile(r"(?P<key>[FM][XYZ])=(?P<value>-?\d+\.\d+)")
 _BEAM = re.compile(r"^(?P<beam>\S+):$")
 _MAX_MIN = re.compile(
-    r"^  (?P<key>My|Fz) max/min: (?P<max>-?\d+\.\d+) / (?P<min>-?\d+\.\d+)"
+    r"^  (?P<key>N|Vy|Vz|T|My|Mz) max/min: (?P<max>-?\d+\.\d+) / (?P<min>-?\d+\.\d+)"
 )
 _DEFLECTION = re.compile(r"^  dz max: (?P<value>-?\d+\.\d+) mm$")
 
-_SI_FACTOR = {"My": 1000.0, "Fz": 1000.0}
+_SI_FACTOR = 1000.0
 
 
 def parse_result_log(path: Path) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
     """Return ``{combination: {"reactions": {...}, "beams": {...}}}`` in SI units.
 
     Reactions are keyed by node and then by ``FX`` ... ``MZ``. Beam results are
-    keyed by beam and then by ``My_max``, ``My_min``, ``Fz_max``, ``Fz_min`` and
+    keyed by beam and then by ``My_max``, ``My_min``, ``Vz_max``, ``Vz_min`` and
     ``dz_max`` (when deflections are printed).
     """
     results: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
@@ -59,7 +59,7 @@ def parse_result_log(path: Path) -> dict[str, dict[str, dict[str, dict[str, floa
         elif match := _BEAM.match(line):
             beam = current["beams"].setdefault(match["beam"], {})
         elif beam is not None and (match := _MAX_MIN.match(line)):
-            factor = _SI_FACTOR[match["key"]]
+            factor = _SI_FACTOR
             beam[f"{match['key']}_max"] = float(match["max"]) * factor
             beam[f"{match['key']}_min"] = float(match["min"]) * factor
         elif beam is not None and (match := _DEFLECTION.match(line)):

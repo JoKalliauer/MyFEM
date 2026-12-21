@@ -26,6 +26,7 @@
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Adds buckling=<modes> to the analysis command
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Adds imperfections, warping constants, and load heights
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, and influence lines
+# 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the convention command and the 2D x-y model declaration
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -45,6 +46,7 @@ from myfem.structural_options import (
     buckling_mode_count,
     validate_beam_options,
     validate_beddings,
+    validate_conventions,
     validate_imperfections,
     validate_influence_lines,
     validate_load_height,
@@ -75,6 +77,7 @@ _RELEASE_OPTIONS = {
     "release_start": "releases_start",
     "release_end": "releases_end",
 }
+_SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
 _BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in GLOBAL_DOFS[:3])
 _LOAD_SYNTAX = (
     "load syntax: load node NODE, load point BEAM, load distributed BEAM, "
@@ -763,6 +766,8 @@ class CommandScript:
             self._set_precision(args)
         elif command == "imperfection":
             self._imperfection(args)
+        elif command == "convention":
+            self._convention(args)
         elif command == "influence":
             self._influence(args)
         elif command == "analysis":
@@ -782,12 +787,15 @@ class CommandScript:
             ["3D", "xz", "x=right", "z=down"],
         ):
             self._view_plane = "xz"
-        elif args == ["3D", "xy", "x=right", "y=up"]:
+        elif args in (
+            ["2D", "xy", "x=right", "y=up"],
+            ["3D", "xy", "x=right", "y=up"],
+        ):
             self._view_plane = "xy"
         else:
             raise ValueError(
                 "model syntax: model 2D xz x=right z=down, "
-                "model 3D xz x=right z=down, or "
+                "model 2D xy x=right y=up, model 3D xz x=right z=down, or "
                 "model 3D xy x=right y=up"
             )
         self._data["view_plane"] = self._view_plane
@@ -1004,6 +1012,13 @@ class CommandScript:
         load["case"] = _identifier(options.get("case", "default"), "case")
         self._loads.append(load)
 
+    def _convention(self, args: list[str]) -> None:
+        if "conventions" in self._data:
+            raise ValueError("The convention command may only appear once")
+        options = _required(_parse_options(args), ("axial",))
+        self._data["conventions"] = {"axial": options["axial"]}
+        validate_conventions(self._data)
+
     def _influence(self, args: list[str]) -> None:
         kind = args[0] if args else ""
         if kind not in ("section", "reaction") or len(args) < 2:
@@ -1021,7 +1036,9 @@ class CommandScript:
         line: dict[str, object] = {
             "type": kind,
             "beam" if kind == "section" else "node": args[1],
-            "component": _identifier(options["component"], "component"),
+            "component": _SHEAR_ALIASES.get(options["component"], options["component"])
+            if kind == "section"
+            else _identifier(options["component"], "component"),
             "direction": direction,
             "factor": _number(options.get("factor", default_factor), "factor"),
         }
@@ -1539,6 +1556,9 @@ def model_to_commands(data: object) -> str:
             if key in item
         )
         lines.append(_script_line(tokens, ""))
+    if "conventions" in data:
+        validate_conventions(data)
+        lines.append(f"convention axial={data['conventions']['axial']}")
     for item in validate_influence_lines(data):
         tokens = [
             "influence",

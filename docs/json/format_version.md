@@ -8,6 +8,7 @@ Last Changes:
 2026-12-21 23:59 CET: Claude Opus 5.6: Dates the buckling field as 0.3.2026-12-21
 2026-12-22 00:06 CET: Claude Opus 5.6: Dates imperfections, I_w, and height as 0.3.2026-12-22
 2026-12-22 00:38 CET: Claude Opus 5.6: Dates strains, bedding, and influence lines as 0.3.2026-12-22_00
+2026-12-22 00:55 CET: Claude Opus 5.6: Dates conventions as 0.3.2026-12-22_00-55
 )
 
 # `format_version`
@@ -15,7 +16,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-22_00"
+"format_version": "0.3.2026-12-22_00-55"
 ```
 
 | Type | Required | Default |
@@ -31,6 +32,8 @@ support springs, prescribed displacements, self-weight, and second-order
 analysis. Version `0.3.2026-12-21` adds `buckling_modes` to `analysis`.
 Version `0.3.2026-12-22` adds `imperfections`, `I_w` of sections, and `height` of
 beam loads. Version `0.3.2026-12-22_00` adds `alpha` of materials, `bedding` of
-beams, temperature and prestress loads, and `influence_lines`. Older 0.3
+beams, temperature and prestress loads, and `influence_lines`.
+Version `0.3.2026-12-22_00-55` adds `conventions` and names shear forces `Vy` and
+`Vz` in influence lines. Older 0.3
 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

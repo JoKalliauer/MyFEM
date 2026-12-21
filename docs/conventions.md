@@ -10,6 +10,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling factors and shapes
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented imperfections and load heights
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented internal forces, strains, bedding, and influence lines
+2026-12-22 00:55 CET: Claude Opus 5.6: Changed N, V, and Mz to right-handed signs; documented diagrams
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -72,16 +73,44 @@ comes, which is destabilizing.
 
 ## Internal forces and influence lines
 
-Results follow PyNite. `N` is positive in compression. `My` is positive when it
-stretches the reference fiber (+local z). `Fz` is positive where `My` decreases
-along the beam. Influence lines use the same signs; for a simply supported
-beam in the x-y view, a downward load therefore gives a negative `Mz`. A
-reaction acts on the structure, so a downward load gives a negative `FZ`
-reaction in the x-z view.
+All internal forces are right-handed. They act on the face that points towards
+the beam end, and they are positive along the positive local axes:
+
+| Result | Positive if |
+|---|---|
+| `N` | tension (or compression, see [`convention`](mfs/convention.md)) |
+| `Vy`, `Vz` | along local y, z |
+| `T` | right-hand rotation about local x |
+| `My` | right-hand rotation about local y; stretches the +z side |
+| `Mz` | right-hand rotation about local z; stretches the -y side |
+
+At the end of a cantilever, the internal forces therefore equal the forces
+applied there. A downward load on a simply supported beam gives a positive span
+moment in both views: `My` in the x-z view (z down) and `Mz` in the x-y view
+(y up). It follows that `Vz = dMy/dx` and `Vy = -dMz/dx`. PyNite itself uses the
+opposite signs, except for `My`. The result file lists the local axes of each
+beam.
+
+Influence lines use the same signs. A reaction acts on the structure, so a
+downward load gives a negative `FZ` reaction in the x-z view.
+
+## Diagrams
+
+In **Settings > Preferences**, choose between the 2D diagrams `N`, `V`, `M` of the
+displayed plane and the 3D diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`. In 2D, a
+message names internal forces that are not shown.
+
+* Moments are drawn on the tension side.
+* Shear forces are drawn along the local axis (TU Graz), so a positive `Vz` is
+  drawn towards +z. The alternative follows the forces from the beam start to
+  its end (TU Wien): an upward support force at the start is drawn upwards, and
+  every further force moves the line in its own direction.
+* `N` and `T` are drawn towards the reference fiber if positive.
+* If the local axis is normal to the canvas, the side has no meaning.
 
 ## Temperature, prestress, and bedding
 
 A positive temperature change lengthens the beam. A positive gradient means that
 the side in the direction of the local axis is warmer, so the beam bulges towards
-it. Prestress is a positive tension, unlike `N` in the results. Bedding pressure
+it. Prestress is a positive tension. Bedding pressure
 is positive where the beam moves along the positive global axis.

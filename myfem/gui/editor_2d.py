@@ -28,6 +28,7 @@
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Draws buckling shapes, except pure twist
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Draws influence lines, mechanism motions, and
 #   labels of temperature and prestress loads
+# 2026-12-22 00:55 CET: Claude Opus 5.6: Draws six internal forces on the side given by the local axes
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -106,7 +107,9 @@ class ModelCanvas2D(QGraphicsView):
         self._loads: list[dict[str, object]] = []
         self._support_reactions: dict[str, tuple[float, float]] = {}
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
-        self._result_diagram: Literal["N", "V", "M"] | None = None
+        self._result_diagram: str | None = None
+        self._beam_axes: dict[str, dict[str, tuple[float, float, float]]] = {}
+        self._shear_drawing: Literal["axes", "forces"] = "axes"
         self._buckling_shape: BucklingShape | None = None
         self._shape_is_influence_line = False
         self._buckling_caption = ""
@@ -353,12 +356,47 @@ class ModelCanvas2D(QGraphicsView):
     def set_beam_diagrams(
         self,
         diagrams: dict[str, dict[str, list[tuple[float, float]]]],
+        axes: dict[str, dict[str, tuple[float, float, float]]] | None = None,
     ) -> None:
-        """Set sampled beam N/V/M diagrams in kN or kNm."""
+        """Set sampled internal forces in kN or kNm and the local beam axes."""
         self._beam_diagrams = diagrams
+        self._beam_axes = axes or {}
         self._redraw_model()
 
-    def set_result_diagram(self, diagram: Literal["N", "V", "M"] | None) -> None:
+    @property
+    def view_plane(self) -> Literal["xz", "xy"]:
+        """The displayed plane of the current model."""
+        return self._view_plane
+
+    def set_shear_drawing(self, shear_drawing: Literal["axes", "forces"]) -> None:
+        """Draw positive shear along the local axis, or follow the forces."""
+        self._shear_drawing = shear_drawing
+        self._redraw_model()
+
+    def _diagram_side(self, beam_id: str, name: str) -> int:
+        """Return 1 to draw positive values towards the reference fiber, else -1.
+
+        Moments are drawn on the tension side: My stretches +z, and Mz -y.
+        """
+        if name in ("N", "T"):
+            return 1
+        axis, side = ("z", 1) if name in ("Vz", "My") else ("y", 1)
+        if name == "Mz" or (name in ("Vy", "Vz") and self._shear_drawing == "forces"):
+            side = -1
+        vector = self._beam_axes.get(beam_id, {}).get(axis)
+        ends = next(
+            (record[1:] for record in self._beam_endpoints if record[0] == beam_id),
+            None,
+        )
+        if vector is None or ends is None:
+            return side
+        start, end = (self._node_positions[node_id] for node_id in ends)
+        vertical = vector[2] if self._view_plane == "xz" else -vector[1]
+        along = -(end.y() - start.y()) * vector[0] + (end.x() - start.x()) * vertical
+        # An axis normal to the canvas has no visible side.
+        return side if along >= -1e-6 else -side
+
+    def set_result_diagram(self, diagram: str | None) -> None:
         """Select one of the N, V, or M diagrams."""
         self._result_diagram = diagram
         self._redraw_model()
@@ -437,7 +475,10 @@ class ModelCanvas2D(QGraphicsView):
             if self._result_diagram is not None:
                 samples = self._beam_diagrams.get(beam_id, {}).get(self._result_diagram)
                 if samples:
-                    self._draw_result_diagram(start, end, samples)
+                    side = self._diagram_side(beam_id, self._result_diagram)
+                    self._draw_result_diagram(
+                        start, end, [(position, side * v) for position, v in samples]
+                    )
 
         self._draw_strain_labels()
         for load in self._loads:

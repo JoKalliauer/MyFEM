@@ -17,13 +17,13 @@ influence reaction NODE component=FZ [direction=FZ] [factor=1] [path=B1,B2]
 
 | Option | Meaning | Default |
 |---|---|---|
-| `component` | `section`: `N`, `Fy`, `Fz`, `My`, `Mz` in local axes; `reaction`: `FX` ... `MZ` in global axes | required |
+| `component` | `section`: `N`, `Vy`, `Vz`, `T`, `My`, `Mz` in local axes; `reaction`: `FX` ... `MZ` in global axes | required |
 | `position` | distance from the beam start in m (`section` only) | required |
 | `direction` | global direction of the moving force | downward |
 | `factor` | size and sign of the moving force | `1`; `-1` for `FY` in the x-y view |
 | `path` | beams that carry the moving load | all beams perpendicular to it |
 
-For bending in the x-z view use `My` and `Fz`, in the x-y view `Mz` and `Fy`.
+For bending in the x-z view use `My` and `Vz`, in the x-y view `Mz` and `Vy`.
 In the GUI, use **File > Influence lines...** and choose the displayed line in
 the toolbar. Positive values are drawn in the direction of the load.
 

@@ -33,6 +33,7 @@
 #   section values keep 12 decimals
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Edits bedding, temperature, prestress, and influence
 #   lines; shows stiffness matrices and mechanism motions
+# 2026-12-22 00:55 CET: Claude Opus 5.6: Shows N, V, M or all six internal forces; sets sign preferences
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -155,6 +156,16 @@ from myfem.versioning import (
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_BUCKLING_MODES = 3
+_RESULT_BUTTONS = {
+    "N": "Axial force",
+    "V": "Shear force in the displayed plane",
+    "M": "Bending moment in the displayed plane",
+    "Vy": "Shear force along local y",
+    "Vz": "Shear force along local z",
+    "T": "Torsional moment",
+    "My": "Bending moment about local y",
+    "Mz": "Bending moment about local z",
+}
 _MOTION = "\0motion"  # Shape list key that no load combination can have.
 _AXES = ("DX", "DY", "DZ")
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
@@ -501,7 +512,7 @@ class MainWindow(QMainWindow):
         self._new_model = True
         self._beam_start_node: str | None = None
         self._calculated_script_signature: str | None = None
-        self._active_result_diagram: Literal["N", "V", "M"] | None = None
+        self._active_result_diagram: str | None = None
         self._has_influence_lines = False
         # Load combination and mode, or "" and the number of an influence line.
         self._buckling_choice: tuple[str, int] | None = None
@@ -565,22 +576,20 @@ class MainWindow(QMainWindow):
         command_row.addWidget(self.command_input)
         command_row.addWidget(self.add_button)
 
-        self.result_n_button = QPushButton("N")
-        self.result_n_button.setObjectName("result_N_button")
-        self.result_v_button = QPushButton("V")
-        self.result_v_button.setObjectName("result_V_button")
-        self.result_m_button = QPushButton("M")
-        self.result_m_button.setObjectName("result_M_button")
-        for button in (
-            self.result_n_button,
-            self.result_v_button,
-            self.result_m_button,
-        ):
+        self.result_buttons: dict[str, QPushButton] = {}
+        for name, text in _RESULT_BUTTONS.items():
+            button = QPushButton(name)
+            button.setObjectName(f"result_{name}_button")
+            button.setToolTip(text)
             button.setCheckable(True)
             button.setFixedSize(32, 32)
-        self.result_n_button.clicked.connect(lambda: self._set_result_diagram("N"))
-        self.result_v_button.clicked.connect(lambda: self._set_result_diagram("V"))
-        self.result_m_button.clicked.connect(lambda: self._set_result_diagram("M"))
+            button.clicked.connect(
+                lambda _checked=False, name=name: self._set_result_diagram(name)
+            )
+            self.result_buttons[name] = button
+        self.result_n_button = self.result_buttons["N"]
+        self.result_v_button = self.result_buttons["V"]
+        self.result_m_button = self.result_buttons["M"]
 
         self.buckling_box = QComboBox()
         self.buckling_box.setObjectName("buckling_box")
@@ -608,6 +617,8 @@ class MainWindow(QMainWindow):
         self._set_canvas_mode("select")
         self._create_menu()
         self._create_toolbar()
+        self.script_editor.setPlainText(self._initial_script())
+        self.script_editor.document().setModified(False)
         self._refresh_model_canvas()
         self.select_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self.select_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -654,13 +665,8 @@ class MainWindow(QMainWindow):
     def _refresh_model_canvas(self) -> None:
         self._calculated_script_signature = None
         self._active_result_diagram = None
-        for button in (
-            getattr(self, "result_n_button", None),
-            getattr(self, "result_v_button", None),
-            getattr(self, "result_m_button", None),
-        ):
-            if button is not None:
-                button.setChecked(False)
+        for button in getattr(self, "result_buttons", {}).values():
+            button.setChecked(False)
         try:
             model = compile_commands(self.script_editor.toPlainText())
         except (TypeError, ValueError) as error:
@@ -776,6 +782,7 @@ class MainWindow(QMainWindow):
             plane = model.get("view_plane", "xz")
             reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
+            axes = self._read_beam_axes(output_path)
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
         except OSError, ValueError:
@@ -784,14 +791,15 @@ class MainWindow(QMainWindow):
             )
             return
         self.canvas_2d.set_support_reactions(reactions)
-        self.canvas_2d.set_beam_diagrams(diagrams)
+        self.canvas_2d.set_beam_diagrams(diagrams, axes)
         self._calculated_script_signature = signature
         self._set_buckling_results(buckling, influence)
         warnings = [text for result in buckling for text in result.warnings]
         if warnings:
             self.statusBar().showMessage("Warning: " + " ".join(warnings))
         else:
-            self.statusBar().showMessage("Live calculation complete.", 3000)
+            note = self._hidden_forces_note(diagrams)
+            self.statusBar().showMessage(f"Live calculation complete. {note}", 5000)
 
     def _add_canvas_node(self, x: float, coordinate: float) -> None:
         try:
@@ -996,12 +1004,49 @@ class MainWindow(QMainWindow):
             3000,
         )
 
-    def _set_result_diagram(self, diagram: Literal["N", "V", "M"]) -> None:
-        buttons = {
-            "N": self.result_n_button,
-            "V": self.result_v_button,
-            "M": self.result_m_button,
-        }
+    def _diagram_component(self, diagram: str) -> str:
+        """Return the internal force behind a button; V and M act in the plane."""
+        in_xz = self.canvas_2d.view_plane == "xz"
+        return {"V": "Vz" if in_xz else "Vy", "M": "My" if in_xz else "Mz"}.get(
+            diagram, diagram
+        )
+
+    def _apply_result_preferences(self) -> None:
+        """Show the buttons and draw the shear forces as chosen in the settings."""
+        dimension = self._user_config.result_dimension
+        for name, action in self._result_actions.items():
+            action.setVisible(
+                name == "N" or (name in ("V", "M")) == (dimension == "2D")
+            )
+        active = self._active_result_diagram
+        if active is not None and not self._result_actions[active].isVisible():
+            self._set_result_diagram(active)
+        self.canvas_2d.set_shear_drawing(self._user_config.shear_drawing)
+
+    def _hidden_forces_note(
+        self, diagrams: dict[str, dict[str, list[tuple[float, float]]]]
+    ) -> str:
+        """Name internal forces that the 2D buttons do not show."""
+        if self._user_config.result_dimension == "3D":
+            return ""
+        shown = {self._diagram_component(name) for name in ("N", "V", "M")}
+        hidden = sorted(
+            {
+                name
+                for diagram in diagrams.values()
+                for name, samples in diagram.items()
+                if name not in shown and any(abs(value) > 0.005 for _, value in samples)
+            }
+        )
+        if not hidden:
+            return ""
+        return (
+            f"Not shown in 2D: {', '.join(hidden)}. Choose 3D results in "
+            "Settings > Preferences."
+        )
+
+    def _set_result_diagram(self, diagram: str) -> None:
+        buttons = self.result_buttons
         if self._active_result_diagram == diagram:
             for button in buttons.values():
                 button.setChecked(False)
@@ -1021,7 +1066,7 @@ class MainWindow(QMainWindow):
             button.setChecked(name == diagram)
         self._active_result_diagram = diagram
         self._show_buckling_mode(None)
-        self.canvas_2d.set_result_diagram(diagram)
+        self.canvas_2d.set_result_diagram(self._diagram_component(diagram))
 
     def _set_buckling_results(
         self,
@@ -1093,11 +1138,7 @@ class MainWindow(QMainWindow):
             self.canvas_2d.set_buckling_shape(None)
             return
         self.buckling_box.setCurrentIndex(index)
-        for button in (
-            self.result_n_button,
-            self.result_v_button,
-            self.result_m_button,
-        ):
+        for button in self.result_buttons.values():
             button.setChecked(False)
         self._active_result_diagram = None
         self.canvas_2d.set_result_diagram(None)
@@ -1379,9 +1420,11 @@ class MainWindow(QMainWindow):
         self.calculate_action.triggered.connect(self.calculate)
 
         self.file_toolbar.addSeparator()
-        self.file_toolbar.addWidget(self.result_n_button)
-        self.file_toolbar.addWidget(self.result_v_button)
-        self.file_toolbar.addWidget(self.result_m_button)
+        self._result_actions = {
+            name: self.file_toolbar.addWidget(button)
+            for name, button in self.result_buttons.items()
+        }
+        self._apply_result_preferences()
         self._buckling_box_action = self.file_toolbar.addWidget(self.buckling_box)
 
     def show_about(self) -> None:
@@ -1441,6 +1484,31 @@ class MainWindow(QMainWindow):
         form.addRow("Path:", directory)
         form.addRow("", browse)
 
+        dimension = QComboBox(dialog)
+        dimension.setObjectName("result_dimension")
+        dimension.addItem("2D: N, V, M in the displayed plane", "2D")
+        dimension.addItem("3D: N, Vy, Vz, T, My, Mz", "3D")
+        dimension.setCurrentIndex(
+            dimension.findData(self._user_config.result_dimension)
+        )
+        axial = QComboBox(dialog)
+        axial.setObjectName("axial_convention")
+        axial.addItem("Tension is positive (right-handed)", False)
+        axial.addItem("Compression is positive", True)
+        axial.setCurrentIndex(int(self._user_config.compression_positive))
+        axial.setToolTip(
+            "New models record this as a convention command. Edit the command to "
+            "change an existing model."
+        )
+        shear = QComboBox(dialog)
+        shear.setObjectName("shear_drawing")
+        shear.addItem("Along the local axis (TU Graz)", "axes")
+        shear.addItem("Following the forces from start to end (TU Wien)", "forces")
+        shear.setCurrentIndex(shear.findData(self._user_config.shear_drawing))
+        form.addRow("Result diagrams:", dimension)
+        form.addRow("N in new models:", axial)
+        form.addRow("Draw positive shear:", shear)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save
             | QDialogButtonBox.StandardButton.Cancel,
@@ -1455,6 +1523,13 @@ class MainWindow(QMainWindow):
 
         self._user_config.user_file_directory_mode = mode.currentData()
         self._user_config.user_file_directory = directory.text().strip()
+        self._user_config.result_dimension = dimension.currentData()
+        self._user_config.compression_positive = axial.currentData()
+        self._user_config.shear_drawing = shear.currentData()
+        self._apply_result_preferences()
+        if self._new_model and not self.script_editor.document().isModified():
+            self.script_editor.setPlainText(self._initial_script())
+            self.script_editor.document().setModified(False)
         if not save_user_config(self._config_path, self._user_config):
             QMessageBox.warning(
                 self,
@@ -2179,9 +2254,9 @@ class MainWindow(QMainWindow):
             component.clear()
             if of_beam:
                 component.addItems(
-                    ("My", "Fz", "N", "Mz", "Fy")
+                    ("My", "Vz", "N", "Mz", "Vy", "T")
                     if in_xz
-                    else ("Mz", "Fy", "N", "My", "Fz")
+                    else ("Mz", "Vy", "N", "My", "Vz", "T")
                 )
             else:
                 component.addItems(
@@ -3498,10 +3573,16 @@ class MainWindow(QMainWindow):
         """Retain the previous dialog entry point for callers and tests."""
         self.add_load()
 
+    def _initial_script(self) -> str:
+        """Return the first lines of a new model, following the preferences."""
+        if self._user_config.compression_positive:
+            return "convention axial=compression"
+        return ""
+
     def new_script(self) -> None:
         if not self._confirm_discard():
             return
-        self.script_editor.clear()
+        self.script_editor.setPlainText(self._initial_script())
         self.command_input.clear()
         self.script_editor.document().setModified(False)
         self.current_script = None
@@ -3770,6 +3851,7 @@ class MainWindow(QMainWindow):
             plane = model_data.get("view_plane", "xz")
             reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
+            axes = self._read_beam_axes(output_path)
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
         except (OSError, ValueError) as error:
@@ -3780,14 +3862,16 @@ class MainWindow(QMainWindow):
             )
             return False
         self.canvas_2d.set_support_reactions(reactions)
-        self.canvas_2d.set_beam_diagrams(diagrams)
+        self.canvas_2d.set_beam_diagrams(diagrams, axes)
         self._calculated_script_signature = self.script_editor.toPlainText()
         self._set_buckling_results(buckling, influence)
         warnings = [text for result in buckling for text in result.warnings]
         if warnings:
             QMessageBox.warning(self, "Buckling", "\n\n".join(warnings))
         self.statusBar().showMessage(
-            f"Calculation complete. Results saved to {output_path}", 5000
+            f"{self._hidden_forces_note(diagrams)} "
+            f"Calculation complete. Results saved to {output_path}".lstrip(),
+            8000,
         )
         return True
 
@@ -3881,9 +3965,7 @@ class MainWindow(QMainWindow):
                 current_beam = line[:-1]
                 diagrams.setdefault(current_beam, {})
                 continue
-            if current_beam is None or not line.startswith(
-                ("N diagram:", "V diagram:", "M diagram:")
-            ):
+            if current_beam is None or " diagram: " not in line:
                 continue
             label, value_text = line.split(":", 1)
             value_text = value_text.rsplit(" ", 1)[0].strip()
@@ -3898,6 +3980,24 @@ class MainWindow(QMainWindow):
                 (float(index), value) for index, value in enumerate(values)
             ]
         return diagrams
+
+    @staticmethod
+    def _read_beam_axes(
+        output_path: Path,
+    ) -> dict[str, dict[str, tuple[float, float, float]]]:
+        """Return the local axes of each beam as global vectors."""
+        axes: dict[str, dict[str, tuple[float, float, float]]] = {}
+        current_beam = ""
+        for line in output_path.read_text(encoding="utf-8").splitlines():
+            if line.endswith(":") and not line.startswith((" ", "-")):
+                current_beam = line[:-1]
+            elif line.startswith("  Local axes: "):
+                axes[current_beam] = {}
+                for part in line.removeprefix("  Local axes: ").split(", "):
+                    name, _, values = part.partition("=")
+                    x, y, z = (float(value) for value in values.split())
+                    axes[current_beam][name] = (x, y, z)
+        return axes
 
     def _confirm_discard(self) -> bool:
         if not self.script_editor.document().isModified():

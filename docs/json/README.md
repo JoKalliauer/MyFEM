@@ -7,6 +7,7 @@ Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Adds the optional analysis field and its buckling_modes
 2026-12-22 00:06 CET: Claude Opus 5.6: Adds the optional imperfections field
 2026-12-22 00:38 CET: Claude Opus 5.6: Adds the optional influence_lines field
+2026-12-22 00:55 CET: Claude Opus 5.6: Adds the optional conventions field
 )
 
 # MyFEM JSON Manual
@@ -32,5 +33,6 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `analysis` | object `{"order": 1, "buckling_modes": 3}` | no, default first order without buckling | [analysis](../mfs/analysis.md) |
 | `imperfections` | array | no | [imperfections](imperfections.md) |
 | `influence_lines` | array | no | [influence_lines](influence_lines.md) |
+| `conventions` | object `{"axial": "tension"}` or `"compression"` | no, default tension is positive | [convention](../mfs/convention.md) |
 
 Stable string IDs are used for nodes and beams. IDs must be unique within their collection. Values in JSON use metres, newtons, pascals, kilograms, seconds, and radians.
