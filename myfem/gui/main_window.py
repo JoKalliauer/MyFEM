@@ -28,6 +28,7 @@
 # 2026-12-16 10:30 CET: Claude: Offers to force the update over local changes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Edits beam releases, axial behavior, support
 #   springs, prescribed displacements, self-weight, and analysis order
+# 2026-12-21 23:39 CET: Claude Opus 5.6: Links to and updates from Codeberg
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -126,7 +127,7 @@ from myfem.versioning import (
 )
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
+_PROJECT_URL = "https://codeberg.org/JoKalliauer/MyFEM"
 _GUI_INSTRUCTIONS = (
     "Enter 3D nodes and beams through the selected x-z or x-y canvas plane. "
     "Canvas clicks snap to 0.5 m; all three node coordinates remain editable.\n\n"
@@ -165,7 +166,7 @@ def _distribution_version(distribution_name: str, fallback: str) -> str:
 def _update_instructions() -> str:
     return (
         f"MyFEM version {_application_version()}\n\n"
-        "Click 'Update now' to install the newest MyFEM from GitHub. A Git "
+        "Click 'Update now' to install the newest MyFEM from Codeberg. A Git "
         "checkout is updated with 'git pull --ff-only'. A copied folder is "
         "turned into a Git checkout if Git is installed; otherwise the files "
         "are downloaded. Files that would be overwritten are backed up first, "
@@ -176,7 +177,7 @@ def _update_instructions() -> str:
         "    git pull --ff-only\n"
         "    uv sync\n"
         "    uv run myfem\n\n"
-        "Check the MyFEM GitHub page for available releases and updates:\n"
+        "Check the MyFEM Codeberg page for available releases and updates:\n"
         f"{_PROJECT_URL}"
     )
 
@@ -185,7 +186,7 @@ def _about_html() -> str:
     return (
         f"<h3>MyFEM {_application_version()}</h3>"
         "<p>Maintainer and principal author: "
-        '<a href="https://github.com/JoKalliauer">Johannes Kalliauer</a>.</p>'
+        '<a href="https://codeberg.org/JoKalliauer">Johannes Kalliauer</a>.</p>'
         "<p>License: GNU GPLv3 "
         f'(<a href="{_PROJECT_URL}/blob/main/LICENSE">license</a>).</p>'
         "<h4>Solver</h4>"
@@ -1104,7 +1105,7 @@ class MainWindow(QMainWindow):
         self.about_action = self.help_menu.addAction("&About MyFEM")
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addSeparator()
-        self.project_action = self.help_menu.addAction("MyFEM on &GitHub")
+        self.project_action = self.help_menu.addAction("MyFEM on &Codeberg")
         self.project_action.triggered.connect(self.open_project_page)
 
     def _create_toolbar(self) -> None:
@@ -1317,7 +1318,7 @@ class MainWindow(QMainWindow):
             self.install_update()
 
     def install_update(self) -> None:
-        """Update this MyFEM folder from GitHub after asking for confirmation."""
+        """Update this MyFEM folder from Codeberg after asking for confirmation."""
         root = installation_root()
         git = find_git()
         try:
@@ -1349,7 +1350,7 @@ class MainWindow(QMainWindow):
                     "Force MyFEM update?",
                     f"{error}\n\nForce the update? Changed files are copied to "
                     f"'update_backup' and local commits are kept on a backup "
-                    "branch; then the folder is set to the GitHub version.",
+                    "branch; then the folder is set to the Codeberg version.",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 )
@@ -1386,7 +1387,7 @@ class MainWindow(QMainWindow):
         if not QDesktopServices.openUrl(QUrl(_PROJECT_URL)):
             QMessageBox.warning(
                 self,
-                "Could not open MyFEM on GitHub",
+                "Could not open MyFEM on Codeberg",
                 f"Open this URL in a browser:\n{_PROJECT_URL}",
             )
 

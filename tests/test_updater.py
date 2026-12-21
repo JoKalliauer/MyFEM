@@ -178,7 +178,7 @@ def test_forced_git_update_backs_up_changes_and_local_commits(
     message = str(error.value)
     assert "run.bat" in message
     assert "new.py" in message
-    assert "commits that are not on GitHub" in message
+    assert "commits that are not on Codeberg" in message
 
     result = run_update(clone, "git-pull", _GIT, "b1", force=True)
 

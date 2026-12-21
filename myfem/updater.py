@@ -9,15 +9,16 @@
 #   folder into a Git checkout, or by downloading the GitHub archive
 # 2026-12-16 10:30 CET: Claude: Can force a git update over local changes or
 #   local commits after backing them up
+# 2026-12-21 23:39 CET: Claude Opus 5.6: Updates from Codeberg instead of GitHub
 
-"""Update a MyFEM installation folder from GitHub.
+"""Update a MyFEM installation folder from Codeberg.
 
 Three methods are supported, chosen by :func:`choose_update_method`:
 
 * ``git-pull``: the folder is a Git checkout; fast-forward it. Local changes
   stop the update unless it is forced, which backs them up first.
 * ``git-convert``: the folder was copied without ``.git`` and Git is installed;
-  turn it into a checkout of the GitHub repository.
+  turn it into a checkout of the Codeberg repository.
 * ``download``: Git is not installed; download the branch archive and write the
   files that differ.
 
@@ -39,9 +40,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-REPOSITORY_URL = "https://github.com/JoKalliauer/MyFEM.git"
+REPOSITORY_URL = "https://codeberg.org/JoKalliauer/MyFEM.git"
 BRANCH = "main"
-ARCHIVE_URL = f"https://github.com/JoKalliauer/MyFEM/archive/refs/heads/{BRANCH}.zip"
+ARCHIVE_URL = f"https://codeberg.org/JoKalliauer/MyFEM/archive/{BRANCH}.zip"
 BACKUP_DIRECTORY = "update_backup"
 _TIMEOUT_SECONDS = 120
 
@@ -107,7 +108,7 @@ def describe_update_method(method: UpdateMethod, root: Path) -> str:
     """Return a user-facing description of what ``method`` will do."""
     if method == "git-pull":
         return (
-            f"{root} is a Git checkout. MyFEM will fetch {BRANCH} from GitHub "
+            f"{root} is a Git checkout. MyFEM will fetch {BRANCH} from Codeberg "
             "and fast-forward to it. If files or commits were changed locally, "
             "MyFEM asks before overwriting them."
         )
@@ -115,7 +116,7 @@ def describe_update_method(method: UpdateMethod, root: Path) -> str:
         return (
             f"{root} is not a Git checkout, but Git is installed. MyFEM will "
             f"turn the folder into a checkout of {REPOSITORY_URL} "
-            f"(branch {BRANCH}). Files that differ from GitHub are copied to "
+            f"(branch {BRANCH}). Files that differ from Codeberg are copied to "
             f"'{BACKUP_DIRECTORY}' before they are replaced."
         )
     return (
@@ -138,7 +139,7 @@ def run_update(
     """Update ``root`` with ``method``; ``backup_name`` names the backup folder.
 
     ``force`` only matters for ``git-pull``: local changes and commits are
-    backed up and then replaced by the GitHub state.
+    backed up and then replaced by the Codeberg state.
     """
     check_installation_root(root)
     backup_folder = root / BACKUP_DIRECTORY / backup_name
@@ -184,7 +185,7 @@ def pull_with_git(
                 + "\n".join(f"  {n}" for n in local_changes + clashes)
             )
         if diverged:
-            problems.append("The folder contains commits that are not on GitHub.")
+            problems.append("The folder contains commits that are not on Codeberg.")
         raise ForceableUpdateError("\n\n".join(problems))
 
     overwritten = [n for n in local_changes if (root / n).is_file()] + clashes
@@ -252,7 +253,7 @@ def download(url: str = ARCHIVE_URL) -> bytes:
 def update_from_archive(
     root: Path, backup_folder: Path, downloader: Downloader = download
 ) -> UpdateResult:
-    """Write every file of the GitHub archive that differs from ``root``."""
+    """Write every file of the Codeberg archive that differs from ``root``."""
     files = _archive_files(downloader(ARCHIVE_URL))
     changed: list[str] = []
     replaced: list[str] = []
