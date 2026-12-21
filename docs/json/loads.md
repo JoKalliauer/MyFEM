@@ -6,6 +6,7 @@ Last Changes:
 2026-12-05 19:45 CET: Copilot: Documents 3D force and moment directions
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
 2026-12-22 00:06 CET: Claude Opus 5.6: Documents the load height
+2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
 )
 
 # `loads`
@@ -37,3 +38,12 @@ A self-weight load acts on every beam and has no target:
 ```
 
 See [`load self_weight`](../mfs/load.md#load-self_weight).
+
+Temperature and prestress loads act on a whole beam; all fields are required:
+
+```json
+{"type":"beam_temperature","beam":"B1","uniform":30.0,"gradient_y":0.0,"gradient_z":50.0,"case":"default"}
+{"type":"beam_prestress","beam":"B1","value":100000.0,"case":"default"}
+```
+
+See [`load temperature`](../mfs/load.md#load-temperature).

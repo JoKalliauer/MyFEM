@@ -5,6 +5,7 @@ Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented first- and second-order analysis
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling
+2026-12-22 00:38 CET: Claude Opus 5.6: Documented the check for mechanisms
 )
 
 # `analysis`
@@ -86,3 +87,21 @@ its real size and sign are undetermined.
 * Plate buckling, yielding, and imperfections are not covered. The critical load
   is not a design resistance.
 * Every beam needs a defined cross section.
+
+## Mechanisms
+
+Before every calculation MyFEM checks whether the structure can move without
+resistance, for example because of missing supports or too many hinges. If so,
+the calculation stops, and the result file lists up to six independent motions:
+
+```text
+=== MECHANISM ===
+Motion 1: mainly DZ at node N3
+  shape B2: 0.0000 0.0000 0.0000 0.0000; 1.0000 0.0000 0.0000 1.0000
+CALCULATION FAILED: The structure is unstable: it can move freely in 1 way, ...
+```
+
+The GUI draws the first motion after **Calculate**; choose others in the
+toolbar. The check depends on the geometry only. Beams that act in tension or
+compression only count as acting in both directions, so a structure can still
+become unstable when they go slack.

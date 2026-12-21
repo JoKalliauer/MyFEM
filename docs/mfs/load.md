@@ -6,6 +6,7 @@ Last Changes:
 2026-12-05 19:45 CET: Copilot: Documents global 3D force and moment axes
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
 2026-12-22 00:06 CET: Claude Opus 5.6: Documents the load height
+2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
 )
 
 # `load node`
@@ -84,3 +85,43 @@ load self_weight [direction=DIRECTION] [factor=FACTOR] [case=CASE]
 The defaults act downward. `rho` is the weight per volume in N/m³ (steel:
 78500). All beams need a defined cross section; the assumed default section is
 rejected because its area is only a rigid placeholder.
+
+# `load temperature`
+
+Heats or cools a whole beam.
+
+```text
+load temperature BEAM [uniform=K] [gradient_y=K_PER_M] [gradient_z=K_PER_M] [case=CASE]
+```
+
+| Option | Unit | Default | Meaning |
+|---|---:|---:|---|
+| `uniform` | K | `0` | Temperature change at the centroid; positive heats |
+| `gradient_y` | K/m | `0` | Increase along the local y axis |
+| `gradient_z` | K/m | `0` | Increase along the local z axis (towards the reference fiber) |
+| `case` | text | `default` | Load case |
+
+At least one temperature option is required. For a temperature difference
+between two faces, divide it by their distance. The material needs
+[`alpha`](material.md). A free beam only deforms; internal forces arise where
+the structure restrains this.
+
+# `load prestress`
+
+Shortens a beam as if it were tensioned before installation.
+
+```text
+load prestress BEAM value=N [case=CASE]
+```
+
+`value` (N) is the tension that the beam would have between rigid ends. The
+remaining force is smaller if the structure gives way; the results show it.
+A negative value describes a beam that is too long. Tendons with an
+eccentricity or friction losses are not covered.
+
+# Limits of temperature and prestress
+
+* They require a first-order analysis (`order=1`). Buckling analysis is
+  possible; its load factor then multiplies these loads as well.
+* The beam needs a defined cross section and must not act in tension or
+  compression only.

@@ -22,6 +22,8 @@
 #   prescribed displacements, self-weight, and second-order (P-Delta) analysis
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Exports buckling loads and shapes
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Adds lateral-torsional buckling and initial imperfections
+# 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, mechanism detection,
+#   and influence lines
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -35,13 +37,18 @@ from pathlib import Path
 from string import Template
 
 from myfem.structural_options import (
+    STRAIN_LOADS,
     analysis_order,
     buckling_mode_count,
     validate_beam_options,
+    validate_beddings,
     validate_imperfections,
+    validate_influence_lines,
     validate_load_height,
     validate_self_weight,
+    validate_strain_loads,
     validate_support_options,
+    validate_thermal_expansion,
     validate_warping_constant,
 )
 from myfem.versioning import is_compatible_format_version
@@ -68,7 +75,7 @@ import numpy as np
 from Pynite import FEModel3D
 from scipy.linalg import eigh
 from scipy.sparse import csc_matrix, diags
-from scipy.sparse.linalg import LinearOperator, eigsh, splu
+from scipy.sparse.linalg import LinearOperator, eigsh, splu, spsolve
 
 MODEL_DATA = json.loads($model_data)
 OUTPUT_LOG = $output_log
@@ -78,10 +85,27 @@ BUCKLING_MODES = MODEL_DATA.get("analysis", {}).get("buckling_modes", 0)
 # (see _add_inner_nodes).
 BEAM_SEGMENTS = 8
 MAX_EIGENVALUES = 300
+MAX_MOTIONS = 6
 MAX_IMPERFECTION_STEPS = 30
 INNER_NODE_PREFIX = "__myfem_"
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
+
+
+def _segment_count(beam: dict, length: float) -> int:
+    """Return the number of elements; bedded beams need short ones.
+
+    Bedding acts through springs at the nodes. Twenty of them per characteristic
+    length (4 * E * I / k)^(1/4) represent the continuous support well.
+    """
+    if not beam.get("bedding"):
+        return BEAM_SEGMENTS
+    material = next(m for m in MODEL_DATA["materials"] if m["id"] == beam["material"])
+    section = next(s for s in MODEL_DATA["sections"] if s["id"] == beam["section"])
+    stiffness = material["E"] * min(section["I_yy"], section["I_zz"])
+    characteristic = (4 * stiffness / max(beam["bedding"].values())) ** 0.25
+    halves = int(np.ceil(10 * length / characteristic))
+    return 2 * min(max(halves, BEAM_SEGMENTS // 2), 100)
 
 
 def _add_inner_nodes(model: FEModel3D, beam_ids: set[str]) -> None:
@@ -109,8 +133,9 @@ def _add_inner_nodes(model: FEModel3D, beam_ids: set[str]) -> None:
         if beam["id"] not in beam_ids:
             continue
         start, end = axes[beam["id"]]
-        for index in range(1, BEAM_SEGMENTS):
-            point = start + (end - start) * index / BEAM_SEGMENTS
+        segments = _segment_count(beam, float(np.linalg.norm(end - start)))
+        for index in range(1, segments):
+            point = start + (end - start) * index / segments
             if any(np.linalg.norm(point - other) <= 1e-6 for other in position.values()):
                 continue
             if any(
@@ -129,6 +154,85 @@ def _one_sided(beam: dict) -> bool:
     return bool(beam.get("tension_only") or beam.get("compression_only"))
 
 
+def _imposed_forces(load: dict) -> tuple[float, float, float]:
+    """Return N, My and Mz that would cause the imposed strain of a free beam."""
+    beam = next(b for b in MODEL_DATA["beams"] if b["id"] == load["beam"])
+    if load["type"] == "beam_prestress":
+        return -load["value"], 0.0, 0.0
+    material = next(m for m in MODEL_DATA["materials"] if m["id"] == beam["material"])
+    section = next(s for s in MODEL_DATA["sections"] if s["id"] == beam["section"])
+    factor = material["E"] * material["alpha"]
+    return (
+        factor * section["A"] * load["uniform"],
+        factor * section["I_yy"] * load["gradient_z"],
+        -factor * section["I_zz"] * load["gradient_y"],
+    )
+
+
+def _imposed(beam_id: str, combination_id: str) -> np.ndarray:
+    """Return the imposed N, My and Mz of a beam in a load combination."""
+    cases = next(
+        c["cases"] for c in MODEL_DATA["load_combinations"] if c["id"] == combination_id
+    )
+    total = np.zeros(3)
+    for load in MODEL_DATA["loads"]:
+        if (
+            load["type"] in ("beam_temperature", "beam_prestress")
+            and load["beam"] == beam_id
+        ):
+            total += cases.get(load["case"], 0.0) * np.array(_imposed_forces(load))
+    return total
+
+
+def _axial(member, beam_id: str, position: float, combination_id: str) -> float:
+    """Return the axial force in PyNite's convention (compression is positive)."""
+    return float(
+        member.axial(position, combination_id) + _imposed(beam_id, combination_id)[0]
+    )
+
+
+def _moment(
+    member, beam_id: str, direction: str, position: float, combination_id: str
+) -> float:
+    """Return the bending moment in PyNite's convention."""
+    imposed = _imposed(beam_id, combination_id)
+    shift = -imposed[1] if direction == "My" else imposed[2]
+    return float(member.moment(direction, position, combination_id) + shift)
+
+
+def _node_springs(model: FEModel3D) -> dict[str, dict[str, float]]:
+    """Return support springs plus the bedding of the adjacent beam lengths."""
+    springs = {
+        support["node"]: dict(support.get("springs", {}))
+        for support in MODEL_DATA["supports"]
+    }
+    for name, bedding in _bedding_springs(model).items():
+        for direction, stiffness in bedding.items():
+            values = springs.setdefault(name, {})
+            values[direction] = values.get(direction, 0.0) + stiffness
+    return springs
+
+
+def _bedding_springs(model: FEModel3D) -> dict[str, dict[str, float]]:
+    springs: dict[str, dict[str, float]] = {}
+    for beam in MODEL_DATA["beams"]:
+        if not beam.get("bedding"):
+            continue
+        member = model.members[beam["id"]]
+        member.descritize()
+        nodes = _nodes_along(model, beam["id"])
+        for index, (_, node) in enumerate(nodes):
+            before = nodes[max(index - 1, 0)][0]
+            after = nodes[min(index + 1, len(nodes) - 1)][0]
+            share = member.L() * (after - before) / 2
+            for direction, stiffness in beam["bedding"].items():
+                if getattr(node, f"support_{direction}"):
+                    continue  # The rigid support carries this part.
+                values = springs.setdefault(node.name, {})
+                values[direction] = values.get(direction, 0.0) + stiffness * share
+    return springs
+
+
 def build_model(subdivided: set[str] | None = None) -> FEModel3D:
     """Build the model; beams named in ``subdivided`` get inner nodes.
 
@@ -136,7 +240,7 @@ def build_model(subdivided: set[str] | None = None) -> FEModel3D:
     unsupported. A subdivided beam therefore always acts in both directions.
     """
     if subdivided is None:
-        subdivided = set()
+        subdivided = {beam["id"] for beam in MODEL_DATA["beams"] if beam.get("bedding")}
         if SECOND_ORDER or MODEL_DATA.get("imperfections"):
             subdivided = {
                 beam["id"] for beam in MODEL_DATA["beams"] if not _one_sided(beam)
@@ -194,12 +298,13 @@ def build_model(subdivided: set[str] | None = None) -> FEModel3D:
             support["RY"],
             support["RZ"],
         )
-        for direction, stiffness in support.get("springs", {}).items():
-            model.def_support_spring(support["node"], direction, stiffness)
         for direction, value in support.get("displacements", {}).items():
             model.def_node_disp(support["node"], direction, value)
 
     _add_inner_nodes(model, subdivided)
+    for node_name, springs in _node_springs(model).items():
+        for direction, stiffness in springs.items():
+            model.def_support_spring(node_name, direction, stiffness)
 
     for load in MODEL_DATA["loads"]:
         if load["type"] == "node":
@@ -227,6 +332,25 @@ def build_model(subdivided: set[str] | None = None) -> FEModel3D:
                 load["position_end"],
                 case=load["case"],
             )
+        elif load["type"] in ("beam_temperature", "beam_prestress"):
+            # End loads that strain a free beam by the imposed amount. PyNite then
+            # returns forces of the total strain; _axial and _moment correct them.
+            normal, moment_y, moment_z = _imposed_forces(load)
+            length = model.members[load["beam"]].L()
+            for direction, value in (
+                ("Fx", normal),
+                ("My", moment_y),
+                ("Mz", moment_z),
+            ):
+                if value:
+                    for position, sign in ((0.0, -1), (length, 1)):
+                        model.add_member_pt_load(
+                            load["beam"],
+                            direction,
+                            sign * value,
+                            position,
+                            case=load["case"],
+                        )
         elif load["type"] == "self_weight":
             model.add_member_self_weight(
                 load["direction"], load["factor"], case=load["case"]
@@ -361,8 +485,38 @@ def _warping_constant(beam_id: str) -> float:
     return section.get("I_w", 0.0)
 
 
-def _element_matrices(part, warping: float, combination_id: str, scale: dict):
-    """Return elastic and geometric stiffness of one element in local axes.
+def _elastic_matrix(length: float, axial: float, bending: tuple, torsion: tuple):
+    """Return the elastic element stiffness from E*A, (E*Iy, E*Iz), (G*J, E*Iw)."""
+    stiffness = np.zeros((14, 14))
+    strain = np.zeros(14)
+    strain[[0, 6]] = -1 / length, 1 / length
+    stiffness += axial * length * np.outer(strain, strain)
+    points, weights = np.polynomial.legendre.leggauss(4)
+    for point, weight in zip((points + 1) * length / 2, weights * length / 2):
+        _, slope, curvature = _hermite(point, length)
+        for factor, shape, place in (
+            (bending[1], curvature, LATERAL_Y),
+            (bending[0], curvature, LATERAL_Z),
+            (torsion[0], slope, TWIST),
+            (torsion[1], curvature, TWIST),
+        ):
+            row = _place_functions(shape, *place)
+            stiffness += weight * factor * np.outer(row, row)
+    return stiffness
+
+
+def _element_elastic(part, beam: dict) -> np.ndarray:
+    section, modulus = part.section, part.material.E
+    return _elastic_matrix(
+        part.L(),
+        modulus * section.A,
+        (modulus * section.Iy, modulus * section.Iz),
+        (part.material.G * section.J, modulus * _warping_constant(beam["id"])),
+    )
+
+
+def _element_geometric(part, beam_id: str, combination_id: str, scale: dict):
+    """Return the geometric stiffness of one element in local axes.
 
     The geometric stiffness is the second-order work of the axial force and both
     bending moments of a doubly symmetric section, including the coupling of
@@ -370,17 +524,13 @@ def _element_matrices(part, warping: float, combination_id: str, scale: dict):
     make the end moments semitangential, as required at the corners of frames.
     """
     length, section = part.L(), part.section
-    modulus, shear = part.material.E, part.material.G
     polar = (section.Iy + section.Iz) / section.A
-    elastic, geometric = np.zeros((14, 14)), np.zeros((14, 14))
-    axial = np.zeros(14)
-    axial[[0, 6]] = -1 / length, 1 / length
-    elastic += modulus * section.A * length * np.outer(axial, axial)
+    geometric = np.zeros((14, 14))
 
     def moments(position: float) -> tuple[float, float]:
         values = (
-            part.moment("My", position, combination_id),
-            -part.moment("Mz", position, combination_id),
+            _moment(part, beam_id, "My", position, combination_id),
+            -_moment(part, beam_id, "Mz", position, combination_id),
         )
         return tuple(
             float(v) if abs(v) > 1e-9 * scale["moment"] else 0.0 for v in values
@@ -391,14 +541,8 @@ def _element_matrices(part, warping: float, combination_id: str, scale: dict):
         _, slope, curvature = _hermite(point, length)
         v1, v2 = (_place_functions(d, *LATERAL_Y) for d in (slope, curvature))
         w1, w2 = (_place_functions(d, *LATERAL_Z) for d in (slope, curvature))
-        t0, t1, t2 = (_place_functions(d, *TWIST) for d in _hermite(point, length))
-        elastic += weight * (
-            modulus * section.Iz * np.outer(v2, v2)
-            + modulus * section.Iy * np.outer(w2, w2)
-            + shear * section.J * np.outer(t1, t1)
-            + modulus * warping * np.outer(t2, t2)
-        )
-        normal = -float(part.axial(point, combination_id))
+        t0, t1 = (_place_functions(d, *TWIST) for d in _hermite(point, length)[:2])
+        normal = -_axial(part, beam_id, point, combination_id)
         if abs(normal) > 1e-9 * scale["force"]:
             geometric += (
                 weight
@@ -413,7 +557,7 @@ def _element_matrices(part, warping: float, combination_id: str, scale: dict):
         for index, value in ((5, moment_y), (4, -moment_z)):
             geometric[start + 3, start + index] += sign * value / 2
             geometric[start + index, start + 3] += sign * value / 2
-    return elastic, geometric
+    return geometric
 
 
 def _load_height_stiffness(part, beam: dict, offset: float, combination: dict):
@@ -470,23 +614,25 @@ def _force_scale(model: FEModel3D, combination_id: str) -> dict[str, float]:
     }
 
 
-def _stability_matrices(model: FEModel3D, combination: dict):
-    """Assemble elastic and geometric stiffness of the free unknowns.
+def _elements(model: FEModel3D, combination_id: str | None = None):
+    """Return all elements, the number of unknowns, and the free unknowns.
+
+    An element is (beam, element, distance from the beam start, transformation
+    from its unknowns to local axes, unknowns). Without a load combination, all
+    beams count as active.
 
     Besides the nodal unknowns there is one unknown per released beam end
     direction and one for the warping (twist per length) at every beam node.
     Beam ends warp freely, except where a beam continues straight into another
-    beam with the same section. The third result maps unknowns to nodes.
+    beam with the same section.
     """
-    combination_id = combination["id"]
-    scale = _force_scale(model, combination_id)
     nodal = len(model.nodes) * 6
     count = nodal
     warping_at: dict[str, list[tuple]] = {}
-    triplets = ([], [], [], [])  # row, column, elastic, geometric
+    elements = []
     for beam in MODEL_DATA["beams"]:
         member = model.members[beam["id"]]
-        if not member.active[combination_id]:
+        if combination_id is not None and not member.active[combination_id]:
             continue
         nodes = _nodes_along(model, beam["id"])
         released = {
@@ -529,10 +675,6 @@ def _stability_matrices(model: FEModel3D, combination: dict):
                 for position, node in nodes
                 if node is part.i_node or node is part.j_node
             )
-            elastic, geometric = _element_matrices(
-                part, _warping_constant(beam["id"]), combination_id, scale
-            )
-            geometric += _load_height_stiffness(part, beam, offset, combination)
             transformation = np.zeros((14, 14))
             transformation[:12, :12] = part.T()
             transformation[12, 12] = transformation[13, 13] = 1.0
@@ -554,28 +696,284 @@ def _stability_matrices(model: FEModel3D, combination: dict):
                 transformation = np.hstack([transformation, extra])
                 unknowns.append(count)
                 count += 1
-            size = len(unknowns)
-            triplets[0].extend(np.repeat(unknowns, size))
-            triplets[1].extend(np.tile(unknowns, size))
-            for index, matrix in ((2, elastic), (3, geometric)):
-                transformed = transformation.T @ matrix @ transformation
-                triplets[index].extend(transformed.ravel())
-
-    for support in MODEL_DATA["supports"]:
-        for dof, value in support.get("springs", {}).items():
-            unknown = model.nodes[support["node"]].ID * 6 + GLOBAL_DOFS.index(dof)
-            triplets[0].append(unknown)
-            triplets[1].append(unknown)
-            triplets[2].append(value)
-            triplets[3].append(0.0)
-
+            elements.append((beam, part, offset, transformation, unknowns))
     free = np.array([*_free_dofs(model), *range(nodal, count)], dtype=int)
-    shape = (count, count)
-    elastic, geometric = (
-        csc_matrix((values, (triplets[0], triplets[1])), shape=shape)[free][:, free]
-        for values in triplets[2:]
+    return elements, count, free
+
+
+def _assemble(elements: list, matrices: list, count: int, springs: dict) -> csc_matrix:
+    """Sum element matrices in local axes and springs {unknown: stiffness}."""
+    rows, columns, values = [*springs], [*springs], [*springs.values()]
+    for (*_, transformation, unknowns), matrix in zip(elements, matrices):
+        size = len(unknowns)
+        rows.extend(np.repeat(unknowns, size))
+        columns.extend(np.tile(unknowns, size))
+        values.extend((transformation.T @ matrix @ transformation).ravel())
+    return csc_matrix((values, (rows, columns)), shape=(count, count))
+
+
+def _spring_unknowns(model: FEModel3D) -> dict[int, float]:
+    return {
+        model.nodes[name].ID * 6 + GLOBAL_DOFS.index(dof): value
+        for name, springs in _node_springs(model).items()
+        for dof, value in springs.items()
+    }
+
+
+def _stability_matrices(model: FEModel3D, combination: dict):
+    """Return elastic and geometric stiffness of the free unknowns, and these."""
+    combination_id = combination["id"]
+    scale = _force_scale(model, combination_id)
+    elements, count, free = _elements(model, combination_id)
+    # Read the forces first: _spring_unknowns renews the elements of bedded beams.
+    geometric = [
+        _element_geometric(part, beam["id"], combination_id, scale)
+        + _load_height_stiffness(part, beam, offset, combination)
+        for beam, part, offset, *_ in elements
+    ]
+    elastic = [_element_elastic(part, beam) for beam, part, *_ in elements]
+    return (
+        _assemble(elements, elastic, count, _spring_unknowns(model))[free][:, free],
+        _assemble(elements, geometric, count, {})[free][:, free],
+        free,
     )
-    return elastic, geometric, free
+
+
+def _number_nodes(model: FEModel3D) -> None:
+    """Prepare a model that is not analyzed by PyNite."""
+    for index, node in enumerate(model.nodes.values()):
+        node.ID = index
+    for member in model.members.values():
+        member.descritize()
+
+
+def _describe_motion(names: list[str], shape: np.ndarray) -> str:
+    part = 0 if shape[:, :3].any() else 3
+    values = np.abs(shape[:, part : part + 3])
+    node, axis = np.unravel_index(
+        np.argmax(values > 0.999 * values.max()), values.shape
+    )
+    return f"{GLOBAL_DOFS[part + axis]} at node {names[node]}"
+
+
+def find_mechanisms() -> list[tuple[str, dict[str, list[tuple]]]]:
+    """Return description and beam shapes of motions without resistance.
+
+    Whether a structure is movable depends on its geometry only. All beams get
+    similar stiffness here, so that realistic values cannot blur the result.
+    One-sided beams count as acting in both directions.
+    """
+    model = build_model(set())
+    _number_nodes(model)
+    elements, count, free = _elements(model)
+    if not len(free):
+        return []
+    reference = float(np.mean([member.L() for member in model.members.values()] or [1]))
+    unit = [
+        _elastic_matrix(
+            part.L(), 1.0, (reference**2, reference**2), (reference**2, 0.0)
+        )
+        for _, part, *_ in elements
+    ]
+    springs = {
+        unknown: 1 / reference if unknown % 6 < 3 else reference
+        for unknown in _spring_unknowns(model)
+    }
+    stiffness = _assemble(elements, unit, count, springs)[free][:, free]
+    diagonal = stiffness.diagonal()
+    scale = diags(1 / np.sqrt(np.where(diagonal > 0, diagonal, 1.0)))
+    stiffness = (scale @ stiffness @ scale).tocsc()
+    stiffness = (stiffness + stiffness.T) / 2
+    size = len(free)
+    if size <= 800:
+        values, vectors = eigh(
+            stiffness.toarray(), subset_by_index=[0, min(size, MAX_MOTIONS) - 1]
+        )
+    else:
+        values, vectors = eigsh(
+            stiffness,
+            k=MAX_MOTIONS,
+            sigma=-1e-6,
+            which="LM",
+            v0=np.random.default_rng(0).standard_normal(size),
+        )
+    names = [node.name for node in model.nodes.values()]
+    motions = []
+    for value, vector in zip(values, vectors.T):
+        if value > 1e-11:
+            continue
+        unknowns = np.zeros(count)
+        unknowns[free] = scale @ vector
+        shape = unknowns[: len(names) * 6].reshape(-1, 6)
+        translation = np.abs(shape[:, :3]).max()
+        if translation > 1e-6 * reference * np.abs(shape[:, 3:]).max():
+            shape = shape / translation
+            shape[np.abs(shape) < 1e-9] = 0.0
+        else:
+            shape[:, :3] = 0.0
+        lines = {
+            beam["id"]: [
+                (position, *shape[node.ID, :3])
+                for position, node in _nodes_along(model, beam["id"])
+            ]
+            for beam in MODEL_DATA["beams"]
+        }
+        motions.append((_describe_motion(names, shape), lines))
+    return motions
+
+
+def _print_shapes(shapes: dict[str, list[tuple]]) -> None:
+    for beam_id, points in shapes.items():
+        text = "; ".join(
+            " ".join(f"{round(float(value), 4) + 0.0:.4f}" for value in point)
+            for point in points
+        )
+        print(f"  shape {beam_id}: {text}")
+
+
+def _reject_mechanisms(log_file) -> None:
+    motions = find_mechanisms()
+    if not motions:
+        return
+    with redirect_stdout(log_file):
+        print("=== MECHANISM ===")
+        for number, (place, shapes) in enumerate(motions, 1):
+            print(f"Motion {number}: mainly {place}")
+            _print_shapes(shapes)
+    count = f"{len(motions)}" if len(motions) < MAX_MOTIONS else f"at least {MAX_MOTIONS}"
+    raise RuntimeError(
+        f"The structure is unstable: it can move freely in {count} "
+        f"{'way' if count == '1' else 'ways'}, mainly "
+        + "; ".join(place for place, _ in motions)
+        + ". Add supports or remove hinges."
+    )
+
+
+# Quantity: unknown at the end and at the start of an element, sign at the end and
+# at the start. The signs give the same convention as the result diagrams.
+SECTION_FORCES = {
+    "N": (6, 0, -1, 1),
+    "Fy": (7, 1, -1, 1),
+    "Fz": (8, 2, -1, 1),
+    "My": (10, 4, 1, -1),
+    "Mz": (11, 5, -1, 1),
+}
+
+
+def _influence_line(line: dict) -> dict[str, list[tuple[float, float]]]:
+    """Return {beam: [(relative position, value)]} for a moving unit load.
+
+    By the Mueller-Breslau principle, the influence line equals the deflection
+    caused by a unit dislocation in the direction of the wanted quantity.
+    """
+    bedded = {beam["id"] for beam in MODEL_DATA["beams"] if beam.get("bedding")}
+    model = build_model(bedded)
+    _number_nodes(model)
+    if line["type"] == "section":
+        member = model.members[line["beam"]]
+        relative = line["position"] / member.L()
+        nodes = _nodes_along(model, line["beam"])
+        if all(abs(position - relative) > 1e-9 for position, _ in nodes):
+            start, end = nodes[0][1], nodes[-1][1]
+            model.add_node(
+                f"{INNER_NODE_PREFIX}{line['beam']}_section",
+                *(
+                    float(getattr(start, axis) * (1 - relative))
+                    + float(getattr(end, axis) * relative)
+                    for axis in "XYZ"
+                ),
+            )
+            _number_nodes(model)
+    springs = _spring_unknowns(model)
+    elements, count, free = _elements(model)
+    matrices = [_element_elastic(part, beam) for beam, part, *_ in elements]
+    stiffness = _assemble(elements, matrices, count, springs)
+    force, displacement = np.zeros(count), np.zeros(count)
+    dislocation: dict[int, np.ndarray] = {}
+    if line["type"] == "section":
+        length = model.members[line["beam"]].L()
+        at_end, at_start, end_sign, start_sign = SECTION_FORCES[line["component"]]
+        for index, (beam, part, offset, transformation, unknowns) in enumerate(elements):
+            if beam["id"] != line["beam"]:
+                continue
+            if abs(offset + part.L() - line["position"]) <= 1e-8 * length:
+                entry, sign = at_end, end_sign
+            elif abs(line["position"]) <= 1e-8 * length and offset == 0:
+                entry, sign = at_start, start_sign
+            else:
+                continue
+            jump = np.zeros(14)
+            jump[entry] = -sign
+            dislocation[index] = jump
+            np.add.at(force, unknowns, -transformation.T @ matrices[index] @ jump)
+            break
+    else:
+        unknown = model.nodes[line["node"]].ID * 6 + GLOBAL_DOFS.index(
+            "DR"["FM".index(line["component"][0])] + line["component"][1]
+        )
+        support = next(s for s in MODEL_DATA["supports"] if s["node"] == line["node"])
+        spring = support.get("springs", {}).get(GLOBAL_DOFS[unknown % 6])
+        if spring is not None:
+            force[unknown] = -spring
+        else:
+            displacement[unknown] = -1.0
+            force -= stiffness @ displacement
+    displacement[free] += spsolve(stiffness[free][:, free], force[free])
+
+    direction = np.eye(3)["XYZ".index(line["direction"][1])] * line["factor"]
+    values: dict[str, list[tuple[float, float]]] = {name: [] for name in line["path"]}
+    for index, (beam, part, offset, transformation, unknowns) in enumerate(elements):
+        if beam["id"] not in values:
+            continue
+        local = transformation @ displacement[unknowns] + dislocation.get(index, 0.0)
+        length, total = part.L(), model.members[beam["id"]].L()
+        axes = part.T()[:3, :3]
+        steps = max(2, int(np.ceil(20 * length / total)))
+        for share in np.linspace(0, 1, steps + 1):
+            shape = _hermite(share * length, length)[0]
+            moved = (
+                local[0] * (1 - share) + local[6] * share,
+                _place_functions(shape, *LATERAL_Y) @ local,
+                _place_functions(shape, *LATERAL_Z) @ local,
+            )
+            values[beam["id"]].append(
+                ((offset + share * length) / total, float(direction @ axes.T @ moved))
+            )
+    return values
+
+
+def print_influence_lines() -> None:
+    """Print all requested influence lines in SI units."""
+    if not MODEL_DATA.get("influence_lines"):
+        return
+    print("=== INFLUENCE LINES ===")
+    for number, line in enumerate(MODEL_DATA["influence_lines"], 1):
+        values = _influence_line(line)
+        largest = max(abs(v) for points in values.values() for _, v in points)
+        place = (
+            f"beam {line['beam']} at {line['position']:g} m"
+            if line["type"] == "section"
+            else f"node {line['node']}"
+        )
+        load = f"{'-' if line['factor'] < 0 else ''}{line['direction']}"
+        size = f"{abs(line['factor']):g}"
+        print(
+            f"Influence line {number}: {line['component']} of {place}, "
+            f"moving load {load} = {size}"
+        )
+        entries = []
+        for beam_id, points in values.items():
+            points = [(p, v if abs(v) > 1e-9 * largest else 0.0) for p, v in points]
+            text = "; ".join(f"{position:.6g} {value:.6g}" for position, value in points)
+            print(f"  line {beam_id}: {text}")
+            length = next(b["length"] for b in MODEL_DATA["beams"] if b["id"] == beam_id)
+            entries += [(value, beam_id, position * length) for position, value in points]
+        for name, (value, beam_id, position) in (
+            ("max", max(entries, key=lambda entry: entry[0])),
+            ("min", min(entries, key=lambda entry: entry[0])),
+        ):
+            print(f"  {name}: {value:.6g} with the load on {beam_id} at {position:.6g} m")
+    print()
 
 
 def _compression(model: FEModel3D, combination_id: str) -> dict[str, float]:
@@ -588,7 +986,7 @@ def _compression(model: FEModel3D, combination_id: str) -> dict[str, float]:
             continue
         largest = max(
             max(
-                float(part.axial(position, combination_id))
+                _axial(part, beam["id"], position, combination_id)
                 for position in (0.0, part.L())
             )
             for part in member.sub_members.values()
@@ -743,14 +1141,15 @@ def print_buckling(result_model: FEModel3D) -> None:
                 f"Mode {number}: critical load factor {factor:.5g}, "
                 f"mainly {_describe_mode(model, shape)}"
             )
-            for beam in MODEL_DATA["beams"]:
-                points = []
-                for position, node in _nodes_along(model, beam["id"]):
-                    values = (position, *shape[node.ID, :3])
-                    points.append(
-                        " ".join(f"{round(value, 4) + 0.0:.4f}" for value in values)
-                    )
-                print(f"  shape {beam['id']}: " + "; ".join(points))
+            _print_shapes(
+                {
+                    beam["id"]: [
+                        (position, *shape[node.ID, :3])
+                        for position, node in _nodes_along(model, beam["id"])
+                    ]
+                    for beam in MODEL_DATA["beams"]
+                }
+            )
         if modes and modes[0][0] <= 1.0:
             print(
                 f"WARNING: The loads of {combination_id} exceed the critical "
@@ -816,12 +1215,11 @@ def _imperfection_loads(
 ) -> dict[str, np.ndarray]:
     """Return nodal loads that act like the axial forces in the initial shape."""
     loads = {name: np.zeros(3) for name in model.nodes}
-    for member in model.members.values():
+    for beam_id, member in model.members.items():
         if not member.active[combination_id]:
             continue
         for part in member.sub_members.values():
-            forces = part.f(combination_id)[:, 0]
-            tension = float(forces[6] - forces[0]) / 2
+            tension = -_axial(part, beam_id, part.L() / 2, combination_id)
             offset = initial[part.j_node.name] - initial[part.i_node.name]
             axis = part.T()[0, :3]
             offset = offset - axis * np.dot(axis, offset)
@@ -907,10 +1305,11 @@ def _result_scales(model: FEModel3D) -> dict[str, float]:
 
         for beam_data in MODEL_DATA["beams"]:
             pynite_beam = model.members[beam_data["id"]]
+            normal, moment_y, moment_z = _imposed(beam_data["id"], combination_id)
             force_values.extend(
                 (
-                    pynite_beam.max_axial(combination_id),
-                    pynite_beam.min_axial(combination_id),
+                    pynite_beam.max_axial(combination_id) + normal,
+                    pynite_beam.min_axial(combination_id) + normal,
                 )
             )
             for direction in ("Fy", "Fz"):
@@ -920,11 +1319,11 @@ def _result_scales(model: FEModel3D) -> dict[str, float]:
                         pynite_beam.min_shear(direction, combination_id),
                     )
                 )
-            for direction in ("My", "Mz"):
+            for direction, shift in (("My", -moment_y), ("Mz", moment_z)):
                 moment_values.extend(
                     (
-                        pynite_beam.max_moment(direction, combination_id),
-                        pynite_beam.min_moment(direction, combination_id),
+                        pynite_beam.max_moment(direction, combination_id) + shift,
+                        pynite_beam.min_moment(direction, combination_id) + shift,
                     )
                 )
             for direction in ("dx", "dy", "dz"):
@@ -1004,6 +1403,7 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
         for section in MODEL_DATA["sections"]
         if section.get("auto_generated", False)
     }
+    bedding = _bedding_springs(build_model())
     for combination in MODEL_DATA["load_combinations"]:
         combination_id = combination["id"]
         print(f"=== RESULTS: {combination_id} ===")
@@ -1011,6 +1411,12 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
         for support in MODEL_DATA["supports"]:
             node_id = support["node"]
             node = model.nodes[node_id]
+            for direction, stiffness in bedding.get(node_id, {}).items():
+                # PyNite adds the bedding next to the support to its spring.
+                reactions = getattr(node, f"RxnF{direction[1]}")
+                reactions[combination_id] += (
+                    stiffness * getattr(node, direction)[combination_id]
+                )
             print(
                 f"{node_id}: FX={_format_result(node.RxnFX[combination_id], scales['force'])} kN, "
                 f"FZ={_format_result(node.RxnFZ[combination_id], scales['force'])} kN, "
@@ -1026,10 +1432,11 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
             pynite_beam = model.members[beam_id]
             print(f"{beam_id}:")
             length = pynite_beam.L()
+            imposed_moment = _imposed(beam_id, combination_id)[1]
             positions = [length * index / 10 for index in range(11)]
             n_values = [
                 _format_result(
-                    pynite_beam.axial(position, combination_id),
+                    _axial(pynite_beam, beam_id, position, combination_id),
                     scales["force"],
                 )
                 for position in positions
@@ -1043,7 +1450,7 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
             ]
             m_values = [
                 _format_result(
-                    pynite_beam.moment("My", position, combination_id),
+                    _moment(pynite_beam, beam_id, "My", position, combination_id),
                     scales["moment"],
                 )
                 for position in positions
@@ -1052,8 +1459,8 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
             print("  V diagram: " + ", ".join(v_values) + " kN")
             print("  M diagram: " + ", ".join(m_values) + " kNm")
             print(
-                f"  My max/min: {_format_result(pynite_beam.max_moment('My', combination_id), scales['moment'])} / "
-                f"{_format_result(pynite_beam.min_moment('My', combination_id), scales['moment'])} kNm"
+                f"  My max/min: {_format_result(pynite_beam.max_moment('My', combination_id) - imposed_moment, scales['moment'])} / "
+                f"{_format_result(pynite_beam.min_moment('My', combination_id) - imposed_moment, scales['moment'])} kNm"
             )
             print(
                 f"  Fz max/min: {_format_result(pynite_beam.max_shear('Fz', combination_id), scales['force'])} / "
@@ -1071,6 +1478,15 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                 print(
                     f"  dz max: {_format_result(pynite_beam.max_deflection('dz', combination_id), scales['length'], 0.001)} mm"
                 )
+            for direction, stiffness in beam_data.get("bedding", {}).items():
+                pressures = [
+                    stiffness * getattr(node, direction)[combination_id]
+                    for _, node in _nodes_along(model, beam_id)
+                ]
+                print(
+                    f"  Bedding pressure {direction} max/min: "
+                    f"{max(pressures) / 1000:.2f} / {min(pressures) / 1000:.2f} kN/m"
+                )
         print()
 
 
@@ -1079,6 +1495,7 @@ def main() -> None:
         analysis_output = StringIO()
         analysis_succeeded = False
         try:
+            _reject_mechanisms(log_file)
             with redirect_stdout(analysis_output):
                 model = _solve({})
             if MODEL_DATA.get("imperfections"):
@@ -1110,6 +1527,14 @@ def main() -> None:
                 log_file.write(f"CALCULATION FAILED: Buckling analysis: {error}\\n")
                 raise
             log_file.write(buckling_output.getvalue())
+        influence_output = StringIO()
+        try:
+            with redirect_stdout(influence_output):
+                print_influence_lines()
+        except Exception as error:
+            log_file.write(f"CALCULATION FAILED: Influence lines: {error}\\n")
+            raise
+        log_file.write(influence_output.getvalue())
 
 
 if __name__ == "__main__":
@@ -1222,12 +1647,19 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
                 )
         elif load_type == "self_weight":
             validate_self_weight(load, beams, data.get("sections", []))
+        elif load_type in STRAIN_LOADS:
+            pass  # validate_strain_loads checks these with their materials.
         else:
             raise ValueError(f"Unsupported load type: {load_type!r}")
 
     for section in data.get("sections", []):
         validate_warping_constant(section)
+    for material in data.get("materials", []):
+        validate_thermal_expansion(material)
     validate_imperfections(data)
+    validate_beddings(data)
+    validate_strain_loads(data)
+    validate_influence_lines(data)
 
     normalized = dict(data)
     defaults = {

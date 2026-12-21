@@ -25,6 +25,7 @@
 #   beams, support springs, prescribed displacements, self-weight, and analysis order
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Adds buckling=<modes> to the analysis command
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Adds imperfections, warping constants, and load heights
+# 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, and influence lines
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -39,13 +40,18 @@ from myfem.structural_options import (
     AXIAL_FLAGS,
     GLOBAL_DOFS,
     LOCAL_DOFS,
+    STRAIN_LOADS,
     analysis_order,
     buckling_mode_count,
     validate_beam_options,
+    validate_beddings,
     validate_imperfections,
+    validate_influence_lines,
     validate_load_height,
     validate_self_weight,
+    validate_strain_loads,
     validate_support_options,
+    validate_thermal_expansion,
     validate_warping_constant,
 )
 from myfem.versioning import FORMAT_VERSION, is_compatible_format_version
@@ -69,6 +75,11 @@ _RELEASE_OPTIONS = {
     "release_start": "releases_start",
     "release_end": "releases_end",
 }
+_BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in GLOBAL_DOFS[:3])
+_LOAD_SYNTAX = (
+    "load syntax: load node NODE, load point BEAM, load distributed BEAM, "
+    "load temperature BEAM, load prestress BEAM, or load self_weight"
+)
 _SUPPORT_VALUE_OPTIONS = {"k_": "springs", "u_": "displacements"}
 
 
@@ -270,6 +281,100 @@ def _split_beam_ids(beam_id: str, existing_ids: set[str]) -> tuple[str, str]:
                 return left, right
             pair += 2
     raise ValueError(f"Could not find unused beam IDs for splitting {beam_id!r}")
+
+
+def _split_influence_line(
+    tokens: list[str], splits: dict[str, tuple[str, str, float, float]]
+) -> list[str]:
+    """Move an influence line command from split beams to their parts."""
+    result = tokens.copy()
+    measured = splits.get(tokens[2]) if tokens[1] == "section" else None
+    if measured is not None:
+        result[2] = measured[0]
+    for index, token in enumerate(tokens[3:], 3):
+        key, _, value = token.partition("=")
+        if key == "path":
+            parts = [
+                part
+                for beam_id in value.split(",")
+                for part in (splits[beam_id][:2] if beam_id in splits else [beam_id])
+            ]
+            result[index] = f"path={','.join(parts)}"
+        elif key == "position" and measured is not None:
+            _, right_id, split_position, _ = measured
+            position = float(value)
+            if position > split_position:
+                result[2] = right_id
+                result[index] = f"position={format(position - split_position, '.15g')}"
+    return result
+
+
+def _influence_line_without(
+    tokens: list[str], node_id: str | None, beam_ids: set[str]
+) -> list[str] | None:
+    """Return an influence line command without deleted parts, or None."""
+    if (tokens[1] == "section" and tokens[2] in beam_ids) or (
+        tokens[1] == "reaction" and tokens[2] == node_id
+    ):
+        return None
+    result = tokens.copy()
+    for index, token in enumerate(tokens[3:], 3):
+        if token.startswith("path="):
+            path = token.removeprefix("path=").split(",")
+            remaining = [beam_id for beam_id in path if beam_id not in beam_ids]
+            if not remaining:
+                return None
+            result[index] = f"path={','.join(remaining)}"
+    return result
+
+
+def delete_beam_from_script(text: str, beam_id: str) -> str:
+    """Remove a beam and its loads, imperfections, and influence lines."""
+    result = "\n".join(_lines_without(text, None, {beam_id}))
+    compile_commands(result)
+    return result
+
+
+def _lines_without(text: str, node_id: str | None, beam_ids: set[str]) -> list[str]:
+    """Return the script lines that do not refer to a deleted node or beam."""
+    try:
+        paths = [
+            set(item["path"]) for item in compile_commands(text)["influence_lines"]
+        ]
+    except KeyError, TypeError, ValueError:
+        paths = []  # An invalid script can still be repaired by deleting.
+    influence_count = 0
+    remaining: list[str] = []
+    for line in text.split("\n"):
+        source, comment = _split_command_comment(line)
+        tokens = shlex.split(source)
+        if len(tokens) >= 3 and tokens[0] == "influence":
+            changed = _influence_line_without(tokens, node_id, beam_ids)
+            # Without path=, all beams that carried the load may be gone.
+            unloaded = influence_count < len(paths) and (
+                paths[influence_count] <= beam_ids
+            )
+            influence_count += 1
+            if changed is None or unloaded:
+                continue
+            if changed != tokens:
+                line = _script_line(changed, "", comment)
+        elif len(tokens) >= 2 and tokens[0] in ("node", "support"):
+            if tokens[1] == node_id:
+                continue
+        elif len(tokens) >= 2 and tokens[0] == "beam":
+            if tokens[1] in beam_ids:
+                continue
+        elif len(tokens) >= 3 and (
+            (tokens[0] == "load" and tokens[1] not in ("node", "self_weight"))
+            or tokens[:2] == ["imperfection", "bow"]
+        ):
+            if tokens[2] in beam_ids:
+                continue
+        elif tokens[:3] == ["load", "node", node_id]:
+            continue
+        remaining.append(line)
+    return remaining
 
 
 def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> str:
@@ -525,6 +630,23 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
                 )
             continue
 
+        if (
+            len(tokens) >= 4
+            and tokens[0] == "load"
+            and f"beam_{tokens[1]}" in STRAIN_LOADS
+            and tokens[2] in splits
+        ):
+            for part_id, note in zip(splits[tokens[2]][:2], (comment, "")):
+                part_tokens = [*tokens[:2], part_id, *tokens[3:]]
+                transformed_lines.append(_script_line(part_tokens, indentation, note))
+            continue
+
+        if len(tokens) >= 3 and tokens[0] == "influence":
+            changed = _split_influence_line(tokens, splits)
+            if changed != tokens:
+                transformed_lines.append(_script_line(changed, indentation, comment))
+                continue
+
         transformed_lines.append(line)
 
     if found_beams != set(beam_ids):
@@ -551,6 +673,8 @@ def delete_support_from_script(text: str, node_id: str) -> str:
         tokens = shlex.split(source)
         if len(tokens) >= 2 and tokens[0] == "support" and tokens[1] == node_id:
             continue
+        if tokens[:3] == ["influence", "reaction", node_id]:
+            continue
         remaining_lines.append(line)
     result = "\n".join(remaining_lines)
     compile_commands(result)
@@ -574,32 +698,7 @@ def delete_node_from_script(text: str, node_id: str) -> str:
         and isinstance(beam.get("id"), str)
         and node_id in (beam.get("node_start"), beam.get("node_end"))
     }
-    remaining_lines: list[str] = []
-    for line in text.split("\n"):
-        source, _ = _split_command_comment(line)
-        tokens = shlex.split(source)
-        if len(tokens) >= 2 and tokens[0] == "node" and tokens[1] == node_id:
-            continue
-        if len(tokens) >= 2 and tokens[0] == "support" and tokens[1] == node_id:
-            continue
-        if len(tokens) >= 4 and tokens[0] == "beam" and tokens[1] in deleted_beam_ids:
-            continue
-        if tokens[:2] == ["imperfection", "bow"] and tokens[2] in deleted_beam_ids:
-            continue
-        if (
-            len(tokens) >= 3
-            and tokens[0] == "load"
-            and (
-                (
-                    tokens[1] in ("distributed", "point")
-                    and tokens[2] in deleted_beam_ids
-                )
-                or (tokens[1] == "node" and tokens[2] == node_id)
-            )
-        ):
-            continue
-        remaining_lines.append(line)
-    result = "\n".join(remaining_lines)
+    result = "\n".join(_lines_without(text, node_id, deleted_beam_ids))
     compile_commands(result)
     return result
 
@@ -635,6 +734,7 @@ class CommandScript:
         self._model_declared = False
         self._analysis: dict[str, object] | None = None
         self._imperfections: list[dict[str, object]] = []
+        self._influence_lines: list[dict[str, object]] = []
 
     def execute(self, line: str) -> None:
         """Execute one command line."""
@@ -663,6 +763,8 @@ class CommandScript:
             self._set_precision(args)
         elif command == "imperfection":
             self._imperfection(args)
+        elif command == "influence":
+            self._influence(args)
         elif command == "analysis":
             self._set_analysis(args)
         else:
@@ -694,11 +796,16 @@ class CommandScript:
     def _material(self, args: list[str]) -> None:
         if not args:
             raise ValueError("material requires an identifier")
-        options = _required(_parse_options(args[1:]), ("E", "G", "nu", "rho"))
+        options = _required(
+            _parse_options(args[1:]), ("E", "G", "nu", "rho"), ("alpha",)
+        )
         material: dict[str, object] = {"id": args[0]}
         material.update(
             {key: _number(options[key], key) for key in ("E", "G", "nu", "rho")}
         )
+        if "alpha" in options:
+            material["alpha"] = _number(options["alpha"], "alpha")
+        validate_thermal_expansion(material)
         _record(self._materials, material)
 
     def _section(self, args: list[str]) -> None:
@@ -743,7 +850,13 @@ class CommandScript:
         options = _required(
             _parse_options(args[3:]),
             (),
-            ("material", "section", *_RELEASE_OPTIONS, *AXIAL_FLAGS),
+            (
+                "material",
+                "section",
+                *_RELEASE_OPTIONS,
+                *AXIAL_FLAGS,
+                *_BEDDING_OPTIONS,
+            ),
         )
         node_start = self._find(self._nodes, args[1], "node")
         node_end = self._find(self._nodes, args[2], "node")
@@ -792,6 +905,13 @@ class CommandScript:
                 raise TypeError(f"Option {flag!r} must be true or false")
             if value:
                 beam[flag] = True
+        bedding = {
+            key.removeprefix("bedding_"): _number(options[key], key)
+            for key in _BEDDING_OPTIONS
+            if key in options
+        }
+        if bedding:
+            beam["bedding"] = bedding
         validate_beam_options(beam)
         existing = next(
             (item for item in self._beams if item.get("id") == args[0]), None
@@ -867,16 +987,81 @@ class CommandScript:
             }
         )
 
+    def _strain_load(self, kind: str, beam_id: str, args: list[str]) -> None:
+        keys = STRAIN_LOADS[f"beam_{kind}"]
+        options = _required(
+            _parse_options(args),
+            ("value",) if kind == "prestress" else (),
+            ("case",) if kind == "prestress" else (*keys, "case"),
+        )
+        if not set(keys) & set(options):
+            raise ValueError(
+                "A temperature load needs uniform=, gradient_y=, or gradient_z="
+            )
+        self._find(self._beams, beam_id, "beam")
+        load: dict[str, object] = {"type": f"beam_{kind}", "beam": beam_id}
+        load.update({key: _number(options.get(key, 0.0), key) for key in keys})
+        load["case"] = _identifier(options.get("case", "default"), "case")
+        self._loads.append(load)
+
+    def _influence(self, args: list[str]) -> None:
+        kind = args[0] if args else ""
+        if kind not in ("section", "reaction") or len(args) < 2:
+            raise ValueError(
+                "influence syntax: influence section BEAM component=My position=... "
+                "or influence reaction NODE component=FZ"
+            )
+        required = ("component", "position") if kind == "section" else ("component",)
+        options = _required(
+            _parse_options(args[2:]), required, ("direction", "factor", "path")
+        )
+        downward = ("FZ", 1.0) if self._view_plane == "xz" else ("FY", -1.0)
+        direction = _identifier(options.get("direction", downward[0]), "direction")
+        default_factor = downward[1] if direction == downward[0] else 1.0
+        line: dict[str, object] = {
+            "type": kind,
+            "beam" if kind == "section" else "node": args[1],
+            "component": _identifier(options["component"], "component"),
+            "direction": direction,
+            "factor": _number(options.get("factor", default_factor), "factor"),
+        }
+        if kind == "section":
+            line["position"] = _number(options["position"], "position")
+        if "path" in options:
+            # Beam names may look like numbers, so use the text and not the value.
+            text = next(token for token in args[2:] if token.startswith("path="))
+            line["path"] = text.removeprefix("path=").split(",")
+        self._influence_lines.append(line)
+
+    def _influence_path(self, direction: object) -> list[str]:
+        """Return all beams perpendicular to the moving load."""
+        axis = {"FX": "x", "FY": "y", "FZ": "z"}.get(str(direction))
+        if axis is None:
+            raise ValueError("The moving load direction must be FX, FY, or FZ")
+        nodes = {node["id"]: node for node in self._nodes}
+        path = [
+            str(beam["id"])
+            for beam in self._beams
+            if abs(nodes[beam["node_end"]][axis] - nodes[beam["node_start"]][axis])
+            <= 1e-6 * beam["length"]
+        ]
+        if not path:
+            raise ValueError(
+                "No beam is perpendicular to the moving load; name the loaded beams "
+                "with path=BEAM,BEAM"
+            )
+        return path
+
     def _load(self, args: list[str]) -> None:
         if args and args[0] == "self_weight":
             self._self_weight(args[1:])
             return
         if len(args) < 2:
-            raise ValueError(
-                "load syntax: load node NODE, load point BEAM, "
-                "load distributed BEAM, or load self_weight"
-            )
+            raise ValueError(_LOAD_SYNTAX)
         load_type = args[0]
+        if f"beam_{load_type}" in STRAIN_LOADS:
+            self._strain_load(load_type, args[1], args[2:])
+            return
         if load_type == "node":
             options = _required(
                 _parse_options(args[2:]), ("direction", "value", "case")
@@ -926,10 +1111,7 @@ class CommandScript:
             return
 
         if load_type != "distributed":
-            raise ValueError(
-                "load syntax: load node NODE, load point BEAM, "
-                "load distributed BEAM, or load self_weight"
-            )
+            raise ValueError(_LOAD_SYNTAX)
         options = _required(
             _parse_options(args[2:]),
             ("value_start", "value_end"),
@@ -1113,6 +1295,16 @@ class CommandScript:
         if self._imperfections:
             model["imperfections"] = self._imperfections
         validate_imperfections(model)
+        validate_beddings(model)
+        validate_strain_loads(model)
+        if self._influence_lines:
+            model["influence_lines"] = [
+                line
+                if "path" in line
+                else {**line, "path": self._influence_path(line["direction"])}
+                for line in self._influence_lines
+            ]
+        validate_influence_lines(model)
         return model
 
 
@@ -1196,6 +1388,8 @@ def model_to_commands(data: object) -> str:
         kind = f"Material {material.get('id', '')!r}"
         tokens = ["material", identifier(material, "id", kind)]
         tokens.extend(option(material, key, kind) for key in ("E", "G", "nu", "rho"))
+        if "alpha" in material:
+            tokens.append(option(material, "alpha", kind))
         lines.append(_script_line(tokens, ""))
     for section in records("sections"):
         if section.get("auto_generated"):
@@ -1235,6 +1429,9 @@ def model_to_commands(data: object) -> str:
             if beam.get(field):
                 tokens.append(f"{option_name}={','.join(beam[field])}")
         tokens.extend(f"{flag}=true" for flag in AXIAL_FLAGS if beam.get(flag))
+        tokens.extend(
+            f"bedding_{dof}={value}" for dof, value in beam.get("bedding", {}).items()
+        )
         lines.append(_script_line(tokens, ""))
     for support in records("supports"):
         kind = f"Support at node {support.get('node', '')!r}"
@@ -1285,6 +1482,14 @@ def model_to_commands(data: object) -> str:
                 option(load, "position_end", kind),
                 f"case={identifier(load, 'case', kind)}",
             ]
+        elif load_type in STRAIN_LOADS:
+            tokens = [
+                "load",
+                str(load_type).removeprefix("beam_"),
+                identifier(load, "beam", kind),
+                *(option(load, key, kind) for key in STRAIN_LOADS[load_type]),
+                f"case={identifier(load, 'case', kind)}",
+            ]
         elif load_type == "self_weight":
             tokens = [
                 "load",
@@ -1333,6 +1538,19 @@ def model_to_commands(data: object) -> str:
             for key in ("direction", "number", "value", "combination")
             if key in item
         )
+        lines.append(_script_line(tokens, ""))
+    for item in validate_influence_lines(data):
+        tokens = [
+            "influence",
+            str(item["type"]),
+            str(item.get("beam", item.get("node"))),
+        ]
+        tokens.extend(
+            f"{key}={item[key]}"
+            for key in ("component", "position", "direction", "factor")
+            if key in item
+        )
+        tokens.append(f"path={','.join(item['path'])}")
         lines.append(_script_line(tokens, ""))
     order, modes = analysis_order(data), buckling_mode_count(data)
     if order == 2 or modes:

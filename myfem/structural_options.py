@@ -9,6 +9,8 @@
 #   prescribed displacements, axial behavior, self-weight, and analysis order
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Validates the number of buckling modes
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Validates warping constants, load heights, and imperfections
+# 2026-12-22 00:35 CET: Claude Opus 5.6: Validates thermal expansion, imposed strains,
+#   bedding, and influence lines
 
 """Shared validation of optional structural model fields.
 
@@ -22,6 +24,12 @@ GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
 AXIAL_FLAGS = ("tension_only", "compression_only")
 MAX_BUCKLING_MODES = 20
+STRAIN_LOADS = {
+    "beam_temperature": ("uniform", "gradient_y", "gradient_z"),
+    "beam_prestress": ("value",),
+}
+SECTION_COMPONENTS = ("N", "Fy", "Fz", "My", "Mz")
+REACTION_COMPONENTS = ("FX", "FY", "FZ", "MX", "MY", "MZ")
 _IMPERFECTION_FIELDS = {
     "sway": ("direction",),
     "bow": ("beam", "direction"),
@@ -64,6 +72,19 @@ def validate_beam_options(beam: dict[str, object]) -> None:
             raise TypeError(f"{kind} {flag} must be true or false")
     if all(beam.get(flag, False) for flag in AXIAL_FLAGS):
         raise ValueError(f"{kind} cannot be both tension_only and compression_only")
+
+    bedding = beam.get("bedding", {})
+    if not isinstance(bedding, dict):
+        raise TypeError(f"{kind} bedding must be an object")
+    for dof, value in bedding.items():
+        if dof not in GLOBAL_DOFS[:3]:
+            raise ValueError(f"{kind} bedding accepts DX, DY, and DZ, not {dof!r}")
+        if not _is_finite_number(value) or value <= 0:
+            raise ValueError(f"{kind} bedding {dof} must be a positive number")
+    if bedding and any(beam.get(flag, False) for flag in AXIAL_FLAGS):
+        raise ValueError(
+            f"{kind} acts in tension or compression only and cannot have a bedding"
+        )
 
 
 def validate_support_options(support: dict[str, object]) -> None:
@@ -147,6 +168,145 @@ def validate_warping_constant(section: dict[str, object]) -> None:
         raise ValueError(
             f"Section {section.get('id')!r}: I_w must be a number of at least 0"
         )
+
+
+def validate_thermal_expansion(material: dict[str, object]) -> None:
+    """Check the optional thermal expansion coefficient alpha of one material."""
+    value = material.get("alpha", 0.0)
+    if not _is_finite_number(value) or value < 0:
+        raise ValueError(
+            f"Material {material.get('id')!r}: alpha must be a number of at least 0"
+        )
+
+
+def validate_beddings(data: dict[str, object]) -> None:
+    """Check that bedded beams have a real cross section."""
+    bedded = [beam for beam in data.get("beams", []) if beam.get("bedding")]
+    _require_explicit_sections(bedded, data.get("sections", []), "Bedding")
+
+
+def validate_strain_loads(data: dict[str, object]) -> None:
+    """Check temperature and prestress loads together with their beams."""
+    beams = {beam.get("id"): beam for beam in data.get("beams", [])}
+    materials = {item.get("id"): item for item in data.get("materials", [])}
+    for load in data.get("loads", []):
+        kind = load.get("type")
+        if kind not in STRAIN_LOADS:
+            continue
+        name = "Temperature" if kind == "beam_temperature" else "Prestress"
+        beam = beams.get(load.get("beam"))
+        if beam is None:
+            raise ValueError(f"{name} load on unknown beam {load.get('beam')!r}")
+        if any(not _is_finite_number(load.get(key)) for key in STRAIN_LOADS[kind]):
+            raise TypeError(
+                f"{name} load needs finite numbers for {', '.join(STRAIN_LOADS[kind])}"
+            )
+        if not isinstance(load.get("case"), str):
+            raise TypeError(f"{name} load must specify a string load case")
+        if any(beam.get(flag, False) for flag in AXIAL_FLAGS):
+            raise ValueError(
+                f"Beam {load['beam']!r} acts in tension or compression only and "
+                f"cannot have a {name.lower()} load"
+            )
+        if kind == "beam_temperature" and "alpha" not in materials.get(
+            beam.get("material"), {}
+        ):
+            raise ValueError(
+                f"The temperature load on beam {load['beam']!r} needs alpha= in "
+                f"material {beam['material']!r}"
+            )
+        _require_explicit_sections([beam], data.get("sections", []), f"{name} load")
+        if analysis_order(data) == 2:
+            raise ValueError(
+                f"{name} loads need a first-order analysis (order=1): PyNite's "
+                "P-Delta analysis would use a wrong axial force"
+            )
+
+
+def validate_influence_lines(data: dict[str, object]) -> list[dict[str, object]]:
+    """Return the checked influence lines of a model."""
+    lines = data.get("influence_lines", [])
+    if not isinstance(lines, list):
+        raise TypeError("Model influence_lines must be a list")
+    if not lines:
+        return lines
+    beams = {beam.get("id"): beam for beam in data.get("beams", [])}
+    supports = {item.get("node"): item for item in data.get("supports", [])}
+    for line in lines:
+        if not isinstance(line, dict):
+            raise TypeError("Each influence line must be an object")
+        kind = line.get("type")
+        if kind not in ("section", "reaction"):
+            raise ValueError("Influence line type must be section or reaction")
+        fields = {"type", "component", "direction", "factor", "path"} | (
+            {"beam", "position"} if kind == "section" else {"node"}
+        )
+        if set(line) != fields:
+            raise ValueError(
+                f"A {kind} influence line needs exactly the fields "
+                f"{', '.join(sorted(fields))}"
+            )
+        if line["direction"] not in REACTION_COMPONENTS[:3]:
+            raise ValueError("The moving load direction must be FX, FY, or FZ")
+        if not _is_finite_number(line["factor"]) or line["factor"] == 0:
+            raise ValueError("The moving load factor must be a number other than 0")
+        path = line["path"]
+        if not isinstance(path, list) or not path:
+            raise ValueError("An influence line needs a path of at least one beam")
+        for beam_id in path:
+            if beam_id not in beams:
+                raise ValueError(f"Unknown beam {beam_id!r} in influence line path")
+        if len(set(path)) != len(path):
+            raise ValueError("An influence line path lists a beam more than once")
+        if kind == "section":
+            _check_influence_section(line, beams)
+        else:
+            _check_influence_reaction(line, supports)
+    if any(beam.get(flag) for beam in beams.values() for flag in AXIAL_FLAGS):
+        raise ValueError(
+            "Influence lines need a linear structure, without beams that act in "
+            "tension or compression only"
+        )
+    if analysis_order(data) == 2:
+        raise ValueError("Influence lines need a first-order analysis (order=1)")
+    _require_explicit_sections(
+        list(beams.values()), data.get("sections", []), "An influence line"
+    )
+    return lines
+
+
+def _check_influence_section(
+    line: dict[str, object], beams: dict[object, dict[str, object]]
+) -> None:
+    if line["component"] not in SECTION_COMPONENTS:
+        raise ValueError(
+            f"The component must be one of {', '.join(SECTION_COMPONENTS)}"
+        )
+    beam = beams.get(line["beam"])
+    if beam is None:
+        raise ValueError(f"Unknown beam {line['beam']!r} in influence line")
+    position = line["position"]
+    if not _is_finite_number(beam.get("length")):
+        raise TypeError(f"Beam {line['beam']!r} must have a numeric length")
+    if not _is_finite_number(position) or not 0 <= position <= beam["length"]:
+        raise ValueError(
+            f"The influence line position on beam {line['beam']!r} must be between "
+            f"0 and {beam['length']} m"
+        )
+
+
+def _check_influence_reaction(
+    line: dict[str, object], supports: dict[object, dict[str, object]]
+) -> None:
+    component = line["component"]
+    if component not in REACTION_COMPONENTS:
+        raise ValueError(
+            f"The component must be one of {', '.join(REACTION_COMPONENTS)}"
+        )
+    dof = GLOBAL_DOFS[REACTION_COMPONENTS.index(component)]
+    support = supports.get(line["node"])
+    if support is None or not (support.get(dof) or dof in support.get("springs", {})):
+        raise ValueError(f"Node {line['node']!r} has no support reaction {component}")
 
 
 def validate_load_height(load: dict[str, object]) -> None:

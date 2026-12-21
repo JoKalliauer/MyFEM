@@ -345,6 +345,7 @@ def test_without_combinations_ase_ends_normally() -> None:
     (
         ("beams", {"releases_end": ["Ry"]}, "releases_end on beam"),
         ("beams", {"tension_only": True}, "tension_only on beam"),
+        ("beams", {"bedding": {"DZ": 1e7}}, "bedding on beam"),
         ("supports", {"springs": {"RY": 1000.0}}, "springs at node"),
     ),
 )
@@ -379,3 +380,12 @@ def test_imperfections_and_load_heights_are_not_exported() -> None:
     model["loads"][0]["height"] = 0.1
     with pytest.raises(ValueError, match="load height"):
         convert_model(model)
+
+
+def test_strains_bedding_and_influence_lines_are_not_exported() -> None:
+    for kind in ("temperature", "prestress"):
+        load = {"type": f"beam_{kind}", "beam": "B1", "case": "default"}
+        with pytest.raises(ValueError, match=f"{kind} load on beam 'B1'"):
+            convert_model({**_model(), "loads": [load]})
+    with pytest.raises(ValueError, match="influence lines"):
+        convert_model({**_model(), "influence_lines": [{"type": "reaction"}]})

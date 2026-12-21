@@ -26,6 +26,8 @@
 # 2026-12-05 19:45 CET: Copilot: Projects 3D models onto x-z or x-y planes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Draws beam hinges and support springs
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Draws buckling shapes, except pure twist
+# 2026-12-22 00:38 CET: Claude Opus 5.6: Draws influence lines, mechanism motions, and
+#   labels of temperature and prestress loads
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -47,6 +49,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
 from myfem.buckling_results import BucklingShape
+from myfem.structural_options import STRAIN_LOADS
 
 _PIXELS_PER_METER = 30.0
 _GRID_STEP = 0.5
@@ -105,6 +108,7 @@ class ModelCanvas2D(QGraphicsView):
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
         self._result_diagram: Literal["N", "V", "M"] | None = None
         self._buckling_shape: BucklingShape | None = None
+        self._shape_is_influence_line = False
         self._buckling_caption = ""
         self._selected_object: tuple[str, str] | None = None
         self._pending_node_id: str | None = None
@@ -308,6 +312,9 @@ class ModelCanvas2D(QGraphicsView):
                         "Each distributed load must define a valid beam, "
                         "force-axis values, and positions"
                     )
+            elif load_type in STRAIN_LOADS:
+                if record.get("beam") not in beam_ids:
+                    raise TypeError("Each beam load must reference a valid beam")
             elif load_type != "self_weight":
                 raise TypeError(f"Unsupported 3D load type: {load_type!r}")
             self._loads.append(record)
@@ -357,10 +364,18 @@ class ModelCanvas2D(QGraphicsView):
         self._redraw_model()
 
     def set_buckling_shape(
-        self, shape: BucklingShape | None, caption: str = ""
+        self,
+        shape: BucklingShape | None,
+        caption: str = "",
+        influence_line: bool = False,
     ) -> None:
-        """Draw a buckling shape over the undeformed beams, or hide it."""
+        """Draw a shape with values up to 1 over the undeformed beams, or hide it.
+
+        An influence line may jump, so it is not smoothed, and it is closed
+        with the beam axis.
+        """
         self._buckling_shape = shape
+        self._shape_is_influence_line = influence_line
         self._buckling_caption = caption
         self._redraw_model()
 
@@ -424,10 +439,11 @@ class ModelCanvas2D(QGraphicsView):
                 if samples:
                     self._draw_result_diagram(start, end, samples)
 
+        self._draw_strain_labels()
         for load in self._loads:
             load_type = load["type"]
-            if load_type == "self_weight":
-                continue  # Acts on every beam; it is listed in the script only.
+            if load_type == "self_weight" or load_type in STRAIN_LOADS:
+                continue  # Self-weight acts everywhere; strains are only labeled.
             if load_type == "node":
                 self._draw_nodal_load(
                     self._node_positions[str(load["node"])],
@@ -576,6 +592,33 @@ class ModelCanvas2D(QGraphicsView):
                 brush,
             )
 
+    def _draw_strain_labels(self) -> None:
+        """Write temperature and prestress loads next to their beams."""
+        for beam_id, start_id, end_id in self._beam_endpoints:
+            texts = []
+            for load in self._loads:
+                if load.get("beam") != beam_id:
+                    continue
+                if load["type"] == "beam_prestress":
+                    texts.append(f"P = {float(load['value']) / 1000:g} kN")
+                elif load["type"] == "beam_temperature":
+                    gradient = (
+                        "gradient_z" if self._view_plane == "xz" else "gradient_y"
+                    )
+                    if load["uniform"]:
+                        texts.append(f"ΔT = {float(load['uniform']):g} K")
+                    if load[gradient]:
+                        texts.append(f"gradient {float(load[gradient]):g} K/m")
+            if texts:
+                label = self._scene.addSimpleText(", ".join(texts))
+                label.setData(0, "strain_label")
+                label.setBrush(QColor(_LOAD_COLOR))
+                middle = (
+                    self._node_positions[start_id] + self._node_positions[end_id]
+                ) / 2
+                width = label.boundingRect().width()
+                label.setPos(middle + QPointF(-width / 2, 10))
+
     def _draw_buckling_shape(self) -> None:
         if self._buckling_shape is None:
             return
@@ -596,6 +639,12 @@ class ModelCanvas2D(QGraphicsView):
                 )
             if len(points) < 2:
                 continue
+            if self._shape_is_influence_line:
+                path = QPainterPath(start)
+                for point in (*points, end, start):
+                    path.lineTo(point)
+                self._scene.addPath(path, pen).setData(0, "influence")
+                continue
             path = QPainterPath(points[0])
             for index, (tail, tip) in enumerate(itertools.pairwise(points)):
                 before = points[max(index - 1, 0)]
@@ -610,7 +659,12 @@ class ModelCanvas2D(QGraphicsView):
             for point in points
             for value in point[1:]
         )
-        if not any(translations):
+        if self._shape_is_influence_line:
+            if not any(translations):
+                caption += "\nThis influence line is zero everywhere."
+            elif largest < 0.1:
+                caption += "\nThe moving load acts out of the displayed plane."
+        elif not any(translations):
             caption += "\nThis mode only twists beams; the drawing cannot show it."
         elif largest < 0.1:
             plane = "x-z" if self._view_plane == "xz" else "x-y"
@@ -1171,7 +1225,7 @@ class ModelCanvas2D(QGraphicsView):
         load: dict[str, object],
     ) -> float | None:
         load_type = load["type"]
-        if load_type == "self_weight":
+        if load_type == "self_weight" or load_type in STRAIN_LOADS:
             return None
         if load_type == "node":
             anchor = self._node_positions[str(load["node"])]

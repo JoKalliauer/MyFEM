@@ -46,6 +46,8 @@
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Tests hinge, spring, self-weight, and P-Delta input
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Tests the buckling menu, shapes, and warnings
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Tests imperfections, I_w, and load heights
+# 2026-12-22 00:38 CET: Claude Opus 5.6: Tests strains, bedding, influence lines, mechanisms,
+#   and stiffness matrices
 
 import json
 import os
@@ -78,6 +80,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QTableView,
     QTextBrowser,
 )
 
@@ -2562,4 +2565,139 @@ def test_dialogs_keep_section_precision_and_load_height(
     after = compile_commands(window.script_editor.toPlainText())
     assert after["sections"] == before["sections"]
     assert after["loads"] == before["loads"]
+    _close(window)
+
+
+def _shape_items(window: MainWindow) -> list[str]:
+    names = ("buckling", "influence", "strain_label")
+    items = window.canvas_2d.scene().items()
+    return sorted(item.data(0) for item in items if item.data(0) in names)
+
+
+def test_influence_line_dialog_and_drawing(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1000)
+    assert not window._buckling_box_action.isVisible()
+
+    def use(dialog: QDialog) -> QDialog.DialogCode:
+        kind = dialog.findChild(QComboBox, "influence_type")
+        add = dialog.findChild(QPushButton, "add_influence_button")
+        kind.setCurrentIndex(kind.findData("reaction"))
+        add.click()
+        kind.setCurrentIndex(kind.findData("section"))
+        dialog.findChild(QLineEdit, "influence_path").setText("B1")
+        add.click()
+        assert dialog.findChild(QListWidget, "influence_list").count() == 2
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", use)
+    window.influence_action.trigger()
+    assert window.script_editor.toPlainText().splitlines()[-2:] == [
+        "influence reaction N1 component=FZ",
+        "influence section B1 component=My position=3 path=B1",
+    ]
+    assert window._buckling_box_action.isVisible()
+    assert window.calculate()
+    # The line added last is shown.
+    assert window.buckling_box.currentText() == "Influence My of beam B1 at 3 m"
+    assert _shape_items(window) == ["influence"]
+    window.result_m_button.click()
+    assert _shape_items(window) == []
+    window.delete_beam("B1")
+    assert "influence" not in window.script_editor.toPlainText()
+    _close(window)
+
+
+def test_calculation_of_a_mechanism_draws_the_motion(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1000)
+    stable = window.script_editor.toPlainText()
+    support = "support N2 DX=false DZ=true RY=false"
+    window.script_editor.setPlainText(stable.replace(support, ""))
+    messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda _parent, _title, text: messages.append(text)
+    )
+    assert not window.calculate()
+    assert "can move freely in 1 way, mainly DZ at node N2" in messages[0]
+    assert window.buckling_box.currentText() == "Motion 1: DZ at node N2"
+    assert _shape_items(window) == ["buckling"]
+    window.script_editor.setPlainText(stable)
+    assert _shape_items(window) == []
+    assert not window._buckling_box_action.isVisible()
+    _close(window)
+
+
+def test_strain_load_dialog_and_labels(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1000)
+
+    def set_expansion(dialog: QDialog) -> QDialog.DialogCode:
+        dialog.findChild(QDoubleSpinBox, "material_alpha").setValue(1.2e-5)
+        buttons = dialog.findChildren(QPushButton)
+        next(button for button in buttons if button.text() == "Save").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", set_expansion)
+    window.manage_materials()
+    material = compile_commands(window.script_editor.toPlainText())["materials"][0]
+    assert material["alpha"] == pytest.approx(1.2e-5)
+
+    for kind in ("temperature", "prestress"):
+
+        def add(dialog: QDialog, kind: str = kind) -> QDialog.DialogCode:
+            load_type = dialog.findChild(QComboBox, "load_type")
+            load_type.setCurrentIndex(load_type.findData(kind))
+            if kind == "temperature":
+                dialog.findChild(QDoubleSpinBox, "load_value_end").setValue(50)
+            return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(QDialog, "exec", add)
+        window.add_load()
+    assert window.script_editor.toPlainText().splitlines()[-2:] == [
+        "load temperature B1 uniform=30 gradient_z=50",
+        "load prestress B1 value=10000",
+    ]
+    assert _shape_items(window) == ["strain_label"]
+    _close(window)
+
+
+def test_beam_dialog_edits_and_keeps_the_bedding(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1000)
+
+    def set_bedding(dialog: QDialog) -> QDialog.DialogCode:
+        dialog.findChild(QDoubleSpinBox, "edit_beam_bedding_dz").setValue(1e7)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", set_bedding)
+    window.edit_beam("B1")
+    monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
+    window.edit_beam("B1")
+    beam = compile_commands(window.script_editor.toPlainText())["beams"][0]
+    assert beam["bedding"] == {"DZ": 1e7}
+    _close(window)
+
+
+def test_stiffness_dialog_shows_the_matrix(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1000)
+    shown = []
+
+    def read(dialog: QDialog) -> QDialog.DialogCode:
+        items = dialog.findChild(QTableView, "stiffness_table").model()
+        dialog.findChild(QComboBox, "stiffness_axes").setCurrentIndex(1)
+        shown.append(items.headerData(2, Qt.Orientation.Horizontal))
+        shown.append(items.index(0, 0).data())
+        shown.append(items.index(0, 1).data())
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", read)
+    window.stiffness_action.trigger()
+    assert shown == ["DZ start", "3.5e+08", "0"]
     _close(window)

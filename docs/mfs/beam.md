@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the beam command and duplicate beam handling
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents end releases and one-sided axial behavior
+2026-12-22 00:38 CET: Claude Opus 5.6: Documents elastic bedding
 )
 
 # `beam`
@@ -11,7 +12,7 @@ Last Changes:
 Adds a beam between existing nodes.
 
 ```text
-beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true]
+beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DX=K] [bedding_DY=K] [bedding_DZ=K]
 ```
 
 | Argument | Required | Default |
@@ -23,6 +24,7 @@ beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release
 | `section` | no | `default` |
 | `release_start`, `release_end` | no | rigid connection |
 | `tension_only`, `compression_only` | no | `false` |
+| `bedding_DX`, `bedding_DY`, `bedding_DZ` | no | no bedding |
 
 The endpoints must exist and must be different. With `default`, MyFEM uses an explicitly named `default` record if present. Otherwise, it uses the first declared named material or section; if none exists, it generates the fallback property.
 
@@ -51,3 +53,24 @@ split at an inner node. In a second-order analysis they are not subdivided, so
 buckling of the beam itself between its nodes is not captured accurately. The
 separate [buckling analysis](analysis.md#buckling-loads-and-shapes) does
 capture it.
+
+## Elastic bedding
+
+`bedding_DX`, `bedding_DY`, and `bedding_DZ` support the beam continuously
+along **global** axes (Winkler foundation). The unit is N/m² (force per length
+and displacement): multiply the subgrade modulus in N/m³ by the beam width.
+
+```text
+beam B1 N1 N2 section=footing bedding_DZ=2E7
+```
+
+* MyFEM divides the beam into short elements with springs at their nodes. For a
+  long beam under a point load, the largest moment is within about 0.1 % of the
+  exact solution.
+* The results list the largest and smallest bedding pressure in kN/m.
+* **The bedding also pulls.** If the pressure changes its sign, soil would lift
+  off there, and the results are not valid for it.
+* Support reactions do not contain the bedding. A rigid support carries the
+  bedding next to it.
+* The beam needs a defined cross section and cannot act in tension or
+  compression only.

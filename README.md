@@ -16,6 +16,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
 2026-12-22 00:10 CET: Claude Opus 5.6: Moved the project back from Codeberg to GitHub, because Codeberg does not accept mostly AI-written projects
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling and imperfections
+2026-12-22 00:38 CET: Claude Opus 5.6: Documented influence lines, strains, bedding, mechanisms, and stiffness matrices
 -->
 
 # MyFEM
@@ -166,6 +167,12 @@ between first- and second-order theory. **File > Buckling analysis** calculates
 critical load factors and buckling shapes, including lateral-torsional
 buckling; choose the displayed shape in the toolbar. **File > Imperfections**
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
+
+Loads can also be [temperature changes and prestress](./docs/mfs/load.md#load-temperature),
+and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding).
+**File > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
+and **File > Stiffness matrix** shows the stiffness matrix of a beam. If the
+structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
 
 ## Model-entry defaults
 

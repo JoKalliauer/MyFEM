@@ -31,15 +31,19 @@
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Requests buckling modes and shows their shapes
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Edits imperfections, warping constants, and load heights;
 #   section values keep 12 decimals
+# 2026-12-22 00:38 CET: Claude Opus 5.6: Edits bedding, temperature, prestress, and influence
+#   lines; shows stiffness matrices and mechanism motions
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
+import contextlib
 import json
 import math
 import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -64,6 +68,8 @@ from PySide6.QtGui import (
     QKeySequence,
     QMouseEvent,
     QShortcut,
+    QStandardItem,
+    QStandardItemModel,
     QTextCursor,
 )
 from PySide6.QtWidgets import (
@@ -87,6 +93,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStyle,
+    QTableView,
     QTextBrowser,
     QToolBar,
     QVBoxLayout,
@@ -94,7 +101,14 @@ from PySide6.QtWidgets import (
 )
 from sofistik_converter import write_dat
 
-from myfem.buckling_results import BucklingResult, read_buckling_results
+from myfem.buckling_results import (
+    BucklingResult,
+    InfluenceLine,
+    Motion,
+    read_buckling_results,
+    read_influence_lines,
+    read_motions,
+)
 from myfem.config import (
     load_user_config,
     save_user_config,
@@ -108,12 +122,14 @@ from myfem.pynite_export import (
 from myfem.script import (
     beams_at_point,
     compile_commands,
+    delete_beam_from_script,
     delete_node_from_script,
     delete_support_from_script,
     model_to_commands,
     split_beams_at_node,
     write_model,
 )
+from myfem.stiffness import beam_stiffness, stiffness_labels
 from myfem.structural_options import (
     AXIAL_FLAGS,
     GLOBAL_DOFS,
@@ -139,6 +155,7 @@ from myfem.versioning import (
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_BUCKLING_MODES = 3
+_MOTION = "\0motion"  # Shape list key that no load combination can have.
 _AXES = ("DX", "DY", "DZ")
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
 _GUI_INSTRUCTIONS = (
@@ -156,7 +173,9 @@ _GUI_INSTRUCTIONS = (
     "act in tension or compression only. File > Second-order analysis switches "
     "to P-Delta theory. File > Buckling analysis calculates critical load factors; "
     "choose the displayed buckling shape in the toolbar. File > Imperfections adds "
-    "sway, bow, or buckling-shape imperfections. Changes "
+    "sway, bow, or buckling-shape imperfections. File > Influence lines shows the "
+    "effect of a moving load. File > Stiffness matrix shows the matrix of a beam. "
+    "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script. Press Esc to return to Select mode."
 )
 _ICON_DIRECTORY = (
@@ -387,6 +406,19 @@ class _BeamOptionFields:
         current = next((flag for flag in AXIAL_FLAGS if beam.get(flag)), "")
         self._axial.setCurrentIndex(self._axial.findData(current))
         form.addRow("Axial behavior", self._axial)
+        self._bedding: dict[str, QDoubleSpinBox] = {}
+        row = QHBoxLayout()
+        for dof in GLOBAL_DOFS[:3]:
+            field = _number_field(float(beam.get("bedding", {}).get(dof, 0)), minimum=0)
+            field.setObjectName(f"{prefix}_bedding_{dof.lower()}")
+            field.setPrefix(f"{dof}: ")
+            field.setToolTip(
+                "Elastic bedding along a global axis; 0 means none. For soil, "
+                "multiply the subgrade modulus (N/m³) by the beam width."
+            )
+            row.addWidget(field)
+            self._bedding[dof] = field
+        form.addRow("Bedding (N/m²)", row)
 
     def command_options(self) -> str:
         """Return the options to append to a ``beam`` command."""
@@ -397,6 +429,9 @@ class _BeamOptionFields:
                 options += f" release_{end}={','.join(released)}"
         if self._axial.currentData():
             options += f" {self._axial.currentData()}=true"
+        for dof, field in self._bedding.items():
+            if field.value():
+                options += f" bedding_{dof}={_format_number(field.value())}"
         return options
 
 
@@ -467,6 +502,8 @@ class MainWindow(QMainWindow):
         self._beam_start_node: str | None = None
         self._calculated_script_signature: str | None = None
         self._active_result_diagram: Literal["N", "V", "M"] | None = None
+        self._has_influence_lines = False
+        # Load combination and mode, or "" and the number of an influence line.
         self._buckling_choice: tuple[str, int] | None = None
         self._live_calculation_timer = QTimer(self)
         self._live_calculation_timer.setSingleShot(True)
@@ -548,7 +585,7 @@ class MainWindow(QMainWindow):
         self.buckling_box = QComboBox()
         self.buckling_box.setObjectName("buckling_box")
         self.buckling_box.setToolTip(
-            "Buckling shape and critical load factor of a load combination"
+            "Buckling shapes, influence lines, and motions of a mechanism"
         )
         self.buckling_box.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToContents
@@ -642,6 +679,7 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_model(model)
         self.second_order_action.setChecked(analysis_order(model) == 2)
         self.buckling_action.setChecked(buckling_mode_count(model) > 0)
+        self._has_influence_lines = bool(model.get("influence_lines"))
         self._set_buckling_results([])
         if self.isVisible():
             self._live_signature_pending = self.script_editor.toPlainText()
@@ -712,7 +750,22 @@ class MainWindow(QMainWindow):
         if process is not self._live_process:
             return
         if exit_code != 0:
-            self.statusBar().showMessage("Live calculation failed.", 5000)
+            text = "Live calculation failed."
+            with contextlib.suppress(OSError, ValueError):
+                motions = read_motions(Path(str(process.property("output_path"))))
+                if (
+                    motions
+                    and process.property("signature")
+                    == self.script_editor.toPlainText()
+                ):
+                    # Unfinished models often move; draw this only on request.
+                    self._set_buckling_results([], motions=motions)
+                    text = (
+                        "The structure can move freely: "
+                        + "; ".join(motion.place for motion in motions)
+                        + ". Calculate or the shape list shows the motion."
+                    )
+            self.statusBar().showMessage(text, 5000)
             return
         signature = process.property("signature")
         if signature != self.script_editor.toPlainText():
@@ -724,6 +777,7 @@ class MainWindow(QMainWindow):
             reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
             buckling = read_buckling_results(output_path)
+            influence = read_influence_lines(output_path)
         except OSError, ValueError:
             self.statusBar().showMessage(
                 "Live calculation output was incomplete.", 5000
@@ -732,7 +786,7 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_support_reactions(reactions)
         self.canvas_2d.set_beam_diagrams(diagrams)
         self._calculated_script_signature = signature
-        self._set_buckling_results(buckling)
+        self._set_buckling_results(buckling, influence)
         warnings = [text for result in buckling for text in result.warnings]
         if warnings:
             self.statusBar().showMessage("Warning: " + " ".join(warnings))
@@ -917,29 +971,10 @@ class MainWindow(QMainWindow):
         super().keyPressEvent(event)
 
     def delete_beam(self, beam_id: str) -> None:
-        lines = self.script_editor.toPlainText().split("\n")
-        remaining_lines: list[str] = []
-        for line in lines:
-            try:
-                tokens = shlex.split(line)
-            except ValueError:
-                remaining_lines.append(line)
-                continue
-            if len(tokens) >= 2 and tokens[0] == "beam" and tokens[1] == beam_id:
-                continue
-            if (
-                len(tokens) >= 3
-                and tokens[0] == "load"
-                and tokens[1] in ("distributed", "point")
-                and tokens[2] == beam_id
-            ):
-                continue
-            if tokens[:3] == ["imperfection", "bow", beam_id]:
-                continue
-            remaining_lines.append(line)
-        candidate = "\n".join(remaining_lines)
         try:
-            compile_commands(candidate)
+            candidate = delete_beam_from_script(
+                self.script_editor.toPlainText(), beam_id
+            )
         except (TypeError, ValueError) as error:
             QMessageBox.warning(self, "Could not delete beam", str(error))
             return
@@ -988,36 +1023,70 @@ class MainWindow(QMainWindow):
         self._show_buckling_mode(None)
         self.canvas_2d.set_result_diagram(diagram)
 
-    def _set_buckling_results(self, results: list[BucklingResult]) -> None:
-        """List the calculated modes and show the previously chosen one again."""
-        self.buckling_box.clear()
-        self._buckling_box_action.setVisible(self.buckling_action.isChecked())
-        if not results:
-            self.buckling_box.addItem("Buckling: not calculated")
+    def _set_buckling_results(
+        self,
+        results: list[BucklingResult],
+        influence_lines: list[InfluenceLine] | None = None,
+        motions: list[Motion] | None = None,
+    ) -> None:
+        """List all calculated shapes and show the previously chosen one again.
+
+        Each entry holds its key and the arguments for drawing it.
+        """
+        box = self.buckling_box
+        box.clear()
+        self._buckling_box_action.setVisible(
+            self.buckling_action.isChecked()
+            or self._has_influence_lines
+            or bool(motions)
+        )
+        if not (results or influence_lines or motions):
+            box.addItem("Shapes: not calculated")
             self.canvas_2d.set_buckling_shape(None)
             return
-        self.buckling_box.addItem("Buckling: hidden")
+        box.addItem("Shapes: hidden")
         for result in results:
             if not result.modes:
-                self.buckling_box.addItem(f"{result.combination}: no buckling mode")
+                box.addItem(f"{result.combination}: no buckling mode")
             for mode in result.modes:
-                self.buckling_box.addItem(
+                caption = (
+                    f"{result.combination}, buckling mode {mode.number}: "
+                    f"critical load factor {mode.factor:.4g}, mainly {mode.place}"
+                )
+                box.addItem(
                     f"{result.combination} mode {mode.number}: "
                     f"factor {mode.factor:.4g}",
-                    (result.combination, mode),
+                    ((result.combination, mode.number), mode.shape, caption, False),
                 )
+        for number, line in enumerate(influence_lines or [], 1):
+            caption = (
+                f"Influence line, {line.title}: "
+                f"max {line.maximum:.4g}, min {line.minimum:.4g} per unit load"
+            )
+            box.addItem(
+                f"Influence {line.title}", (("", number), line.shape(), caption, True)
+            )
+        for motion in motions or []:
+            caption = (
+                f"The structure is not stable. Motion {motion.number}: "
+                f"mainly {motion.place}"
+            )
+            box.addItem(
+                f"Motion {motion.number}: {motion.place}",
+                ((_MOTION, motion.number), motion.shape, caption, False),
+            )
         self._show_buckling_mode(self._buckling_choice)
 
     def _choose_buckling_mode(self, index: int) -> None:
         data = self.buckling_box.itemData(index)
-        self._show_buckling_mode((data[0], data[1].number) if data else None)
+        self._show_buckling_mode(data[0] if data else None)
 
     def _show_buckling_mode(self, choice: tuple[str, int] | None) -> None:
-        """Draw the mode ``(combination, number)``, or hide the buckling shape."""
+        """Draw the shape with this key, or hide the shape."""
         self._buckling_choice = choice
         for index in range(self.buckling_box.count()):
             data = self.buckling_box.itemData(index)
-            if data and (data[0], data[1].number) == choice:
+            if data and data[0] == choice:
                 break
         else:
             self.buckling_box.setCurrentIndex(0)
@@ -1032,12 +1101,7 @@ class MainWindow(QMainWindow):
             button.setChecked(False)
         self._active_result_diagram = None
         self.canvas_2d.set_result_diagram(None)
-        combination, mode = data
-        self.canvas_2d.set_buckling_shape(
-            mode.shape,
-            f"{combination}, buckling mode {mode.number}: "
-            f"critical load factor {mode.factor:.4g}, mainly {mode.place}",
-        )
+        self.canvas_2d.set_buckling_shape(*data[1:])
 
     def _edit_canvas_object(self, kind: str, identifier: str) -> None:
         if kind == "node":
@@ -1187,6 +1251,10 @@ class MainWindow(QMainWindow):
         self.buckling_action.triggered.connect(self._set_buckling)
         self.imperfections_action = file_menu.addAction("Imperfections...")
         self.imperfections_action.triggered.connect(self.manage_imperfections)
+        self.influence_action = file_menu.addAction("Influence lines...")
+        self.influence_action.triggered.connect(self.manage_influence_lines)
+        self.stiffness_action = file_menu.addAction("Stiffness matrix...")
+        self.stiffness_action.triggered.connect(self.show_stiffness_matrix)
         export_teddy_action = file_menu.addAction(
             "Export model as SOFiSTiK TEDDY .dat..."
         )
@@ -1982,22 +2050,6 @@ class MainWindow(QMainWindow):
             label.setText("Angle (rad)" if chosen == "sway" else "Amplitude (m)")
             value.setValue(0.005 if chosen == "sway" else 0.01)
 
-        def imperfection_lines() -> list[int]:
-            return [
-                index
-                for index, line in enumerate(
-                    self.script_editor.toPlainText().split("\n")
-                )
-                if _split_script_comment(line)[0].split()[:1] == ["imperfection"]
-            ]
-
-        def refresh_list() -> None:
-            lines = self.script_editor.toPlainText().split("\n")
-            list_widget.clear()
-            for index in imperfection_lines():
-                source = _split_script_comment(lines[index])[0].split()
-                list_widget.addItem(" ".join(source[1:]))
-
         def add_imperfection() -> None:
             chosen = kind.currentData()
             command = f"imperfection {chosen}"
@@ -2011,34 +2063,223 @@ class MainWindow(QMainWindow):
             if combination.currentData() is not None:
                 command += f" combination={_script_token(combination.currentData())}"
             self._append_model_command(command, "Could not add imperfection")
+
+        kind.currentIndexChanged.connect(update_fields)
+        update_fields()
+        self._run_command_list(dialog, list_widget, "imperfection", add_imperfection)
+
+    def _run_command_list(
+        self,
+        dialog: QDialog,
+        list_widget: QListWidget,
+        keyword: str,
+        add_command: Callable[[], None],
+    ) -> None:
+        """Show a dialog that lists, adds, and deletes commands of one kind."""
+
+        def command_lines() -> list[int]:
+            lines = self.script_editor.toPlainText().split("\n")
+            return [
+                index
+                for index, line in enumerate(lines)
+                if _split_script_comment(line)[0].split()[:1] == [keyword]
+            ]
+
+        def refresh_list() -> None:
+            lines = self.script_editor.toPlainText().split("\n")
+            list_widget.clear()
+            for index in command_lines():
+                source = _split_script_comment(lines[index])[0].split()
+                list_widget.addItem(" ".join(source[1:]))
+
+        def add() -> None:
+            add_command()
             refresh_list()
 
-        def delete_imperfection() -> None:
+        def delete() -> None:
             row = list_widget.currentRow()
             if row < 0:
                 return
             lines = self.script_editor.toPlainText().split("\n")
-            del lines[imperfection_lines()[row]]
+            del lines[command_lines()[row]]
             self._replace_script_text("\n".join(lines))
             refresh_list()
 
         buttons = QDialogButtonBox(dialog)
         add_button = buttons.addButton("Add", QDialogButtonBox.ButtonRole.ActionRole)
-        add_button.setObjectName("add_imperfection_button")
+        add_button.setObjectName(f"add_{keyword}_button")
         delete_button = buttons.addButton(
             "Delete", QDialogButtonBox.ButtonRole.DestructiveRole
         )
-        delete_button.setObjectName("delete_imperfection_button")
+        delete_button.setObjectName(f"delete_{keyword}_button")
         close_button = buttons.addButton(
             "Close", QDialogButtonBox.ButtonRole.RejectRole
         )
-        kind.currentIndexChanged.connect(update_fields)
-        add_button.clicked.connect(add_imperfection)
-        delete_button.clicked.connect(delete_imperfection)
+        add_button.clicked.connect(add)
+        delete_button.clicked.connect(delete)
         close_button.clicked.connect(dialog.reject)
-        layout.addWidget(buttons)
-        update_fields()
+        dialog.layout().addWidget(buttons)
         refresh_list()
+        dialog.exec()
+
+    def manage_influence_lines(self) -> None:
+        """List, add, and delete influence lines."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        beam_ids = _record_ids(model, "beams")
+        if not beam_ids:
+            QMessageBox.information(self, "Influence lines", "Create a beam first.")
+            return
+        in_xz = model.get("view_plane") == "xz"
+        lengths = {beam["id"]: float(beam["length"]) for beam in model["beams"]}
+        dialog = QDialog(self)
+        dialog.setObjectName("influence_dialog")
+        dialog.setWindowTitle("Influence lines")
+        layout = QVBoxLayout(dialog)
+        list_widget = QListWidget(dialog)
+        list_widget.setObjectName("influence_list")
+        layout.addWidget(list_widget)
+
+        kind = QComboBox()
+        kind.setObjectName("influence_type")
+        kind.addItem("Internal force of a beam", "section")
+        support_ids = [str(support["node"]) for support in model["supports"]]
+        if support_ids:
+            kind.addItem("Support reaction", "reaction")
+        target = QComboBox()
+        target.setObjectName("influence_target")
+        component = QComboBox()
+        component.setObjectName("influence_component")
+        position = _number_field(0, minimum=0)
+        position.setObjectName("influence_position")
+        direction = QComboBox()
+        direction.setObjectName("influence_direction")
+        direction.addItem("Downward", "")
+        for axis in ("FX", "FY", "FZ"):
+            direction.addItem(f"+{axis}", axis)
+        path = QLineEdit()
+        path.setObjectName("influence_path")
+        path.setPlaceholderText("All beams perpendicular to the load")
+        path.setToolTip("Beams that carry the moving load, such as B1,B2")
+        form = QFormLayout()
+        form.addRow("Quantity", kind)
+        form.addRow("Beam or node", target)
+        form.addRow("Component", component)
+        form.addRow("Position (m)", position)
+        form.addRow("Moving unit load", direction)
+        form.addRow("Loaded beams", path)
+        layout.addLayout(form)
+
+        def update_fields() -> None:
+            of_beam = kind.currentData() == "section"
+            form.setRowVisible(position, of_beam)
+            target.clear()
+            target.addItems(beam_ids if of_beam else support_ids)
+            component.clear()
+            if of_beam:
+                component.addItems(
+                    ("My", "Fz", "N", "Mz", "Fy")
+                    if in_xz
+                    else ("Mz", "Fy", "N", "My", "Fz")
+                )
+            else:
+                component.addItems(
+                    ("FZ", "FX", "MY", "FY", "MX", "MZ")
+                    if in_xz
+                    else ("FY", "FX", "MZ", "FZ", "MX", "MY")
+                )
+
+        def update_length() -> None:
+            length = lengths.get(target.currentText())
+            if kind.currentData() == "section" and length is not None:
+                position.setMaximum(length)
+                position.setValue(length / 2)
+
+        def add_influence() -> None:
+            of_beam = kind.currentData() == "section"
+            command = (
+                f"influence {kind.currentData()} {_script_token(target.currentText())} "
+                f"component={component.currentText()}"
+            )
+            if of_beam:
+                command += f" position={_format_number(position.value())}"
+            if direction.currentData():
+                command += f" direction={direction.currentData()}"
+            beams = [name.strip() for name in path.text().split(",") if name.strip()]
+            if beams:
+                command += " " + _script_token(f"path={','.join(beams)}")
+            if self._append_model_command(command, "Could not add influence line"):
+                count = len(self._model_for_dialog()["influence_lines"])
+                self._buckling_choice = ("", count)
+
+        kind.currentIndexChanged.connect(update_fields)
+        target.currentTextChanged.connect(update_length)
+        update_fields()
+        self._run_command_list(dialog, list_widget, "influence", add_influence)
+
+    def show_stiffness_matrix(self) -> None:
+        """Show the 12x12 stiffness matrix of a beam."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        beam_ids = _record_ids(model, "beams")
+        if not beam_ids:
+            QMessageBox.information(self, "Stiffness matrix", "Create a beam first.")
+            return
+        dialog = QDialog(self)
+        dialog.setObjectName("stiffness_dialog")
+        dialog.setWindowTitle("Stiffness matrix of a beam")
+        beam = QComboBox()
+        beam.setObjectName("stiffness_beam")
+        beam.addItems(beam_ids)
+        axes = QComboBox()
+        axes.setObjectName("stiffness_axes")
+        axes.addItem("Local axes", "local")
+        axes.addItem("Global axes", "global")
+        table = QTableView()
+        table.setObjectName("stiffness_table")
+        table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        items = QStandardItemModel(12, 12, dialog)
+        table.setModel(items)
+        note = QLabel(
+            "Units: N/m, N, and N·m (per rad). Released directions are condensed "
+            "and therefore zero. Bedding and second-order effects are not included."
+        )
+        note.setWordWrap(True)
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        form.addRow("Beam", beam)
+        form.addRow("Axes", axes)
+        layout.addLayout(form)
+        layout.addWidget(table)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        def fill_table() -> None:
+            chosen = axes.currentData()
+            matrix = beam_stiffness(model, beam.currentText(), chosen)
+            labels = stiffness_labels(chosen)
+            items.setHorizontalHeaderLabels(labels)
+            items.setVerticalHeaderLabels(labels)
+            # Rounding noise of the rotation to global axes is not a stiffness.
+            noise = 1e-12 * abs(matrix).max()
+            for row in range(12):
+                for column in range(12):
+                    value = float(matrix[row, column])
+                    item = QStandardItem("0" if abs(value) <= noise else f"{value:.4g}")
+                    item.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                    items.setItem(row, column, item)
+            table.resizeColumnsToContents()
+
+        beam.currentIndexChanged.connect(fill_table)
+        axes.currentIndexChanged.connect(fill_table)
+        fill_table()
+        dialog.resize(1050, 560)
         dialog.exec()
 
     def edit_beam(self, beam_id: str) -> None:
@@ -2411,7 +2652,11 @@ class MainWindow(QMainWindow):
         form.addRow("E (Pa)", elastic_modulus)
         form.addRow("G (Pa)", shear_modulus)
         form.addRow("Poisson ratio", poisson_ratio)
-        form.addRow("Density (kg/m³)", density)
+        form.addRow("Weight density (N/m³)", density)
+        expansion = _number_field(0, minimum=0, decimals=12)
+        expansion.setObjectName("material_alpha")
+        expansion.setToolTip("Needed for temperature loads; 0 means not defined")
+        form.addRow("Thermal expansion (1/K)", expansion)
         layout.addLayout(form)
 
         def load_selected() -> None:
@@ -2433,6 +2678,7 @@ class MainWindow(QMainWindow):
             shear_modulus.setValue(float(record["G"]))
             poisson_ratio.setValue(float(record["nu"]))
             density.setValue(float(record["rho"]))
+            expansion.setValue(float(record.get("alpha", 0)))
 
         list_widget.currentItemChanged.connect(
             lambda _current, _previous: load_selected()
@@ -2458,6 +2704,8 @@ class MainWindow(QMainWindow):
                 f"nu={_format_number(poisson_ratio.value())} "
                 f"rho={_format_number(density.value())}"
             )
+            if expansion.value():
+                command += f" alpha={_format_number(expansion.value())}"
             lines = self.script_editor.toPlainText().splitlines()
             if old_id is not None:
                 lines = [
@@ -2535,6 +2783,7 @@ class MainWindow(QMainWindow):
             shear_modulus.setValue(80_770_000_000)
             poisson_ratio.setValue(0.3)
             density.setValue(78_500)
+            expansion.setValue(0)
 
         new_button.clicked.connect(create_new_material)
         save_button.clicked.connect(save_material)
@@ -3061,6 +3310,8 @@ class MainWindow(QMainWindow):
             load_type.addItem("Point load", "point")
             load_type.addItem("Distributed load", "distributed")
             load_type.addItem("Self-weight of all beams", "self_weight")
+            load_type.addItem("Temperature", "temperature")
+            load_type.addItem("Prestress", "prestress")
         load_type.setCurrentIndex(
             load_type.findData("distributed" if beam_ids else "node")
         )
@@ -3095,7 +3346,8 @@ class MainWindow(QMainWindow):
         form.addRow("Load type", load_type)
         target_label = QLabel("Beam")
         form.addRow(target_label, target)
-        form.addRow("Direction", direction)
+        direction_label = QLabel("Direction")
+        form.addRow(direction_label, direction)
         form.addRow(value_start_label, value_start)
         form.addRow(value_end_label, value_end)
         form.addRow(position_start_label, position_start)
@@ -3110,9 +3362,11 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
 
+        gradient_axis = "z" if model.get("view_plane") == "xz" else "y"
+
         def update_target_length() -> None:
             if (
-                load_type.currentData() in ("node", "self_weight")
+                load_type.currentData() not in ("point", "distributed")
                 or not target.currentText()
             ):
                 position_start.setMaximum(1e12)
@@ -3128,6 +3382,9 @@ class MainWindow(QMainWindow):
             is_node = kind == "node"
             is_distributed = kind == "distributed"
             is_self_weight = kind == "self_weight"
+            is_strain = kind in ("temperature", "prestress")
+            direction.setVisible(not is_strain)
+            direction_label.setVisible(not is_strain)
             target.setVisible(not is_self_weight)
             target_label.setVisible(not is_self_weight)
             target_label.setText("Node" if is_node else "Beam")
@@ -3143,9 +3400,13 @@ class MainWindow(QMainWindow):
                 in_xy = model.get("view_plane") == "xy"
                 direction.setCurrentText("FY" if in_xy else "FZ")
                 value_start.setValue(-1 if in_xy else 1)
-            value_end.setVisible(is_distributed)
-            value_end_label.setVisible(is_distributed)
-            has_position = not (is_node or is_self_weight)
+            if is_strain:
+                value_start.setValue(30 if kind == "temperature" else 10_000)
+                value_end.setValue(0)
+            has_second_value = is_distributed or kind == "temperature"
+            value_end.setVisible(has_second_value)
+            value_end_label.setVisible(has_second_value)
+            has_position = not (is_node or is_self_weight or is_strain)
             position_start.setVisible(has_position)
             position_start_label.setVisible(has_position)
             position_end.setVisible(is_distributed)
@@ -3165,6 +3426,13 @@ class MainWindow(QMainWindow):
             height_label.setVisible(has_height)
             if kind == "self_weight":
                 value_start_label.setText("Factor on weight (sign = direction)")
+                return
+            if kind == "prestress":
+                value_start_label.setText("Initial tension (N)")
+                return
+            if kind == "temperature":
+                value_start_label.setText("Temperature change (K)")
+                value_end_label.setText(f"Gradient along local {gradient_axis} (K/m)")
                 return
             unit = "N·m" if moment else ("N/m" if kind == "distributed" else "N")
             value_start_label.setText(
@@ -3192,6 +3460,20 @@ class MainWindow(QMainWindow):
                 f"value={_format_number(value_start.value())} "
                 f"position={_format_number(position_start.value())}"
             )
+        elif load_kind == "prestress":
+            command = (
+                f"load prestress {command_target} "
+                f"value={_format_number(value_start.value())}"
+            )
+        elif load_kind == "temperature":
+            command = (
+                f"load temperature {command_target} "
+                f"uniform={_format_number(value_start.value())}"
+            )
+            if value_end.value():
+                command += (
+                    f" gradient_{gradient_axis}={_format_number(value_end.value())}"
+                )
         elif load_kind == "self_weight":
             command = (
                 f"load self_weight direction={direction.currentText()} "
@@ -3467,11 +3749,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Calculating with PyNite...")
         try:
             generate_and_run(model_path, python_path, output_path)
+        except CalculationError as error:
+            motions = read_motions(output_path)
+            if motions:
+                self._set_buckling_results([], motions=motions)
+                self._show_buckling_mode((_MOTION, 1))
+            self.statusBar().showMessage("Calculation failed.", 5000)
+            QMessageBox.critical(self, "Calculation failed", str(error))
+            return False
         except (
             OSError,
             TypeError,
             ValueError,
-            CalculationError,
             subprocess.CalledProcessError,
         ) as error:
             QMessageBox.critical(self, "Calculation failed", str(error))
@@ -3482,6 +3771,7 @@ class MainWindow(QMainWindow):
             reactions = self._read_support_reactions(output_path, plane)
             diagrams = self._read_beam_diagrams(output_path)
             buckling = read_buckling_results(output_path)
+            influence = read_influence_lines(output_path)
         except (OSError, ValueError) as error:
             QMessageBox.critical(
                 self,
@@ -3492,7 +3782,7 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_support_reactions(reactions)
         self.canvas_2d.set_beam_diagrams(diagrams)
         self._calculated_script_signature = self.script_editor.toPlainText()
-        self._set_buckling_results(buckling)
+        self._set_buckling_results(buckling, influence)
         warnings = [text for result in buckling for text in result.warnings]
         if warnings:
             QMessageBox.warning(self, "Buckling", "\n\n".join(warnings))

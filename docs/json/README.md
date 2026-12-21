@@ -6,6 +6,7 @@ Last Changes:
 2026-12-05 19:45 CET: Copilot: Documents view_plane for 3D models
 2026-12-21 23:27 CET: Claude Opus 5.6: Adds the optional analysis field and its buckling_modes
 2026-12-22 00:06 CET: Claude Opus 5.6: Adds the optional imperfections field
+2026-12-22 00:38 CET: Claude Opus 5.6: Adds the optional influence_lines field
 )
 
 # MyFEM JSON Manual
@@ -30,5 +31,6 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `precision` | object | no | [precision](precision.md) |
 | `analysis` | object `{"order": 1, "buckling_modes": 3}` | no, default first order without buckling | [analysis](../mfs/analysis.md) |
 | `imperfections` | array | no | [imperfections](imperfections.md) |
+| `influence_lines` | array | no | [influence_lines](influence_lines.md) |
 
 Stable string IDs are used for nodes and beams. IDs must be unique within their collection. Values in JSON use metres, newtons, pascals, kilograms, seconds, and radians.

@@ -17,6 +17,8 @@
 #   instead of dropping them silently
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Rejects buckling analysis, load heights, and
 #   imperfections
+# 2026-12-22 00:38 CET: Claude Opus 5.6: Rejects temperature, prestress, bedding, and
+#   influence lines
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -242,6 +244,7 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
             "releases_end",
             "tension_only",
             "compression_only",
+            "bedding",
         ):
             if beam.get(key):
                 found.append(f"{key} on beam {beam.get('id')!r}")
@@ -252,10 +255,15 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
     if any(load.get("type") == "self_weight" for load in _records(data, "loads")):
         found.append("self-weight load")
     for load in _records(data, "loads"):
+        if load.get("type") in ("beam_temperature", "beam_prestress"):
+            kind = str(load["type"]).removeprefix("beam_")
+            found.append(f"{kind} load on beam {load.get('beam')!r}")
         if load.get("height"):
             found.append(f"load height on beam {load.get('beam')!r}")
     if data.get("imperfections"):
         found.append("imperfections")
+    if data.get("influence_lines"):
+        found.append("influence lines")
     analysis = data.get("analysis")
     if isinstance(analysis, dict):
         if analysis.get("order", 1) != 1:

@@ -17,7 +17,7 @@ import re
 from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
-FORMAT_VERSION = "0.3.2026-12-22"
+FORMAT_VERSION = "0.3.2026-12-22_00"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"

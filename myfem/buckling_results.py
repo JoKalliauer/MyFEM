@@ -6,8 +6,9 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Reads buckling modes from solver output
+# 2026-12-22 00:38 CET: Claude Opus 5.6: Reads mechanism motions and influence lines
 
-"""Read critical load factors and buckling shapes from a ``.out`` file."""
+"""Read buckling shapes, mechanism motions, and influence lines from ``.out``."""
 
 import re
 from dataclasses import dataclass, field
@@ -25,6 +26,13 @@ _TORSION = re.compile(
     r"Torsional buckling .*critical load factor (?P<factor>\S+) at beam (?P<beam>.+)"
 )
 _WARNING = "WARNING: "
+_MOTION = re.compile(r"Motion (?P<number>\d+): mainly (?P<place>.+)")
+_INFLUENCE = re.compile(
+    r"Influence line \d+: (?P<title>.+), moving load (?P<sign>-?)(?P<direction>F[XYZ])"
+    r" = \S+"
+)
+_LINE = re.compile(r"  line (?P<beam>.+?): (?P<points>.+)")
+_EXTREME = re.compile(r"  (?P<key>max|min): (?P<value>\S+) with the load on (?P<at>.+)")
 
 
 @dataclass
@@ -47,6 +55,75 @@ class BucklingResult:
     warnings: list[str] = field(default_factory=list)
 
 
+@dataclass
+class Motion:
+    """One motion of a mechanism; its largest displacement is 1."""
+
+    number: int
+    place: str
+    shape: BucklingShape = field(default_factory=dict)
+
+
+@dataclass
+class InfluenceLine:
+    """Effect of a moving unit load in SI units, by beam and relative position."""
+
+    title: str
+    direction: str
+    sign: int
+    values: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
+    maximum: float = 0.0
+    minimum: float = 0.0
+
+    def shape(self) -> BucklingShape:
+        """Return ordinates in the direction of the load, scaled to at most 1."""
+        largest = max(abs(self.maximum), abs(self.minimum)) or 1.0
+        axis = "XYZ".index(self.direction[1])
+        result: BucklingShape = {}
+        for beam_id, points in self.values.items():
+            result[beam_id] = []
+            for position, value in points:
+                ordinates = [0.0, 0.0, 0.0]
+                ordinates[axis] = self.sign * value / largest
+                result[beam_id].append((position, *ordinates))
+        return result
+
+
+def _points(line: str, text: str, size: int) -> list[tuple[float, ...]]:
+    points = [tuple(float(value) for value in p.split()) for p in text.split(";")]
+    if any(len(point) != size for point in points):
+        raise ValueError(f"Could not parse result line: {line}")
+    return points
+
+
+def read_motions(output_path: Path) -> list[Motion]:
+    """Return the motions of a mechanism; empty if the structure is stable."""
+    motions: list[Motion] = []
+    for line in output_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("=== RESULTS"):
+            break
+        if match := _MOTION.fullmatch(line):
+            motions.append(Motion(int(match["number"]), match["place"]))
+        elif motions and (match := _SHAPE.fullmatch(line)):
+            motions[-1].shape[match["beam"]] = _points(line, match["points"], 4)
+    return motions
+
+
+def read_influence_lines(output_path: Path) -> list[InfluenceLine]:
+    """Return all influence lines of a result file."""
+    lines: list[InfluenceLine] = []
+    for line in output_path.read_text(encoding="utf-8").splitlines():
+        if match := _INFLUENCE.fullmatch(line):
+            sign = -1 if match["sign"] else 1
+            lines.append(InfluenceLine(match["title"], match["direction"], sign))
+        elif lines and (match := _LINE.fullmatch(line)):
+            lines[-1].values[match["beam"]] = _points(line, match["points"], 2)
+        elif lines and (match := _EXTREME.fullmatch(line)):
+            name = "maximum" if match["key"] == "max" else "minimum"
+            setattr(lines[-1], name, float(match["value"]))
+    return lines
+
+
 def read_buckling_results(output_path: Path) -> list[BucklingResult]:
     """Return the buckling results of all combinations; empty if none exist."""
     results: list[BucklingResult] = []
@@ -65,11 +142,8 @@ def read_buckling_results(output_path: Path) -> list[BucklingResult]:
                 )
             )
         elif match := _SHAPE.fullmatch(line):
-            points = [
-                tuple(float(value) for value in point.split())
-                for point in match["points"].split(";")
-            ]
-            if not results[-1].modes or any(len(point) != 4 for point in points):
+            points = _points(line, match["points"], 4)
+            if not results[-1].modes:
                 raise ValueError(f"Could not parse buckling shape line: {line}")
             results[-1].modes[-1].shape[match["beam"]] = points
         elif match := _TORSION.fullmatch(line):
