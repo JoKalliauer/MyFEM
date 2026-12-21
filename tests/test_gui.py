@@ -1929,7 +1929,7 @@ def test_help_menu_shows_attributions_version_and_manual_update(
         "&Update instructions...",
         "&About MyFEM",
         "",
-        "MyFEM on &Codeberg",
+        "MyFEM on &GitHub",
     ]
     central_layout = window.centralWidget().layout()
     assert central_layout is not None

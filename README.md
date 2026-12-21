@@ -13,8 +13,8 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-15 12:00 CET: Claude: Documented Help > Update instructions > Update now, including forced updates
 2026-12-19 12:00 CET: Claude: Marked the IQ100 solver as planned
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented hinges, springs, settlements, self-weight, and P-Delta
-2026-12-21 23:39 CET: Claude Opus 5.6: Moved the project links and updates from GitHub to Codeberg
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
+2026-12-22 00:10 CET: Claude Opus 5.6: Moved the project back from Codeberg to GitHub, because Codeberg does not accept mostly AI-written projects
 -->
 
 # MyFEM
@@ -22,7 +22,7 @@ Open-source 3D beam mechanics with a simple GUI for Linux, Windows, and WSL,
 making structural analysis freely accessible, transparent, and reproducible.
 
 ## Aim and Scope
-There exists a [German Scratchpad](https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/Developer_Scratchpad/Shedule_german.md) for Developers
+There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/main/Developer_Scratchpad/Shedule_german.md) for Developers
 
 ## Structure
 ```
@@ -79,7 +79,7 @@ Open a new terminal afterwards so that `uv` is found.
 ### 2. Get MyFEM and its dependencies
 
 ```shell
-git clone https://codeberg.org/JoKalliauer/MyFEM.git
+git clone https://github.com/JoKalliauer/MyFEM.git
 cd MyFEM
 uv sync
 ```
@@ -88,12 +88,12 @@ The same commands work on Linux, Windows, and WSL. Update an existing clone
 with `git pull` followed by `uv sync`.
 
 Alternatively, use **Help > Update instructions... > Update now** in the GUI. In
-a Git clone it fast-forwards to Codeberg (clones of the archived GitHub
-repository are switched to Codeberg first); if files or commits were changed
+a Git clone it fast-forwards to GitHub (clones of the
+former Codeberg repository are switched to GitHub first); if files or commits were changed
 locally, it asks whether to force the update (changed files are backed up,
 local commits are kept on a `myfem-backup-...` branch). A copied folder without `.git` is
 turned into a Git clone if Git is installed; otherwise the files are downloaded
-from Codeberg. Files that would be overwritten are copied to `update_backup/`
+from GitHub. Files that would be overwritten are copied to `update_backup/`
 first; model files and other local files are left untouched. Restart MyFEM
 afterwards; `uv run` installs new dependencies on start.
 
@@ -111,7 +111,7 @@ can be copied freely.
 ## Already implemented
  [x] first testfile
  [x] decission which GUI-Structure: PySide6
- [x] PyNite-Test-file: https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/tests/reference
+ [x] PyNite-Test-file: https://github.com/JoKalliauer/MyFEM/tree/main/tests/reference
  [x] JSON-Test-file:
  [x] plain-text-GUI-Protokoll for test-file
  [x] command-oriented GUI prototype
@@ -328,7 +328,7 @@ SOFTWARE.
 
 # LICENSE
 Unless stated otherwise, everything in this repository is published under GPLv3:
-https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/LICENSE
+https://github.com/JoKalliauer/MyFEM/blob/main/LICENSE
 
 Upon reasonable request, separate licensing arrangements may be possible. Such
 arrangements are not available for third-party source or assets, and are not
@@ -336,16 +336,16 @@ granted merely by the repository's private-maintenance status.
 
 ## Exceptions from GPLv3:
 Some are compatible with GPLv3, however I try to keep the original license wherever easily accessable
-* everything in https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/not_GPLv3
+* everything in https://github.com/JoKalliauer/MyFEM/tree/main/not_GPLv3
   * [Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)](https://creativecommons.org/licenses/by-sa/3.0)
-    * [Screenshot_von_RFEM.png](https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.wiki).
+    * [Screenshot_von_RFEM.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.wiki).
   * [Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/)
-    * [RFEM-6-Scaled-Sums-Envelope.png](https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://codeberg.org/JoKalliauer/MyFEM/src/branch/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.wiki).
+    * [RFEM-6-Scaled-Sums-Envelope.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.wiki).
     * The GUI toolbar icons in [not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope](not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope) are adapted from the image above.
 
 ## Acknowledgements
 
-MyFEM is maintained and principally authored by [Johannes Kalliauer](https://codeberg.org/JoKalliauer).
+MyFEM is maintained and principally authored by [Johannes Kalliauer](https://github.com/JoKalliauer).
 
 The solver is [PyNiteFEA](https://github.com/JWock82/Pynite), authored by
 D. Craig Brinck, PE, SE, and maintained upstream by Craig ([`@JWock82`](https://github.com/JWock82)).

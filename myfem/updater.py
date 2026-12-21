@@ -9,19 +9,18 @@
 #   folder into a Git checkout, or by downloading the GitHub archive
 # 2026-12-16 10:30 CET: Claude: Can force a git update over local changes or
 #   local commits after backing them up
-# 2026-12-21 23:39 CET: Claude Opus 5.6: Updates from Codeberg instead of GitHub
-# 2026-12-21 23:55 CET: Claude Opus 5.6: Switches clones of the archived GitHub
-#   repository to Codeberg before fetching
+# 2026-12-22 00:10 CET: Claude Opus 5.6: Switches clones of the former Codeberg repository
+#   to GitHub before fetching
 
-"""Update a MyFEM installation folder from Codeberg.
+"""Update a MyFEM installation folder from GitHub.
 
 Three methods are supported, chosen by :func:`choose_update_method`:
 
 * ``git-pull``: the folder is a Git checkout; fast-forward it. Local changes
   stop the update unless it is forced, which backs them up first. A clone of the
-  archived GitHub repository is switched to Codeberg.
+  former Codeberg repository is switched to GitHub.
 * ``git-convert``: the folder was copied without ``.git`` and Git is installed;
-  turn it into a checkout of the Codeberg repository.
+  turn it into a checkout of the GitHub repository.
 * ``download``: Git is not installed; download the branch archive and write the
   files that differ.
 
@@ -44,13 +43,13 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-REPOSITORY_URL = "https://codeberg.org/JoKalliauer/MyFEM.git"
+REPOSITORY_URL = "https://github.com/JoKalliauer/MyFEM.git"
 BRANCH = "main"
-ARCHIVE_URL = f"https://codeberg.org/JoKalliauer/MyFEM/archive/{BRANCH}.zip"
+ARCHIVE_URL = f"https://github.com/JoKalliauer/MyFEM/archive/refs/heads/{BRANCH}.zip"
 BACKUP_DIRECTORY = "update_backup"
 _TIMEOUT_SECONDS = 120
-_ARCHIVED_REPOSITORY = re.compile(
-    r"(?:^|[/@])(?:www\.)?github\.com[:/]JoKalliauer/MyFEM(?:\.git)?/?$", re.IGNORECASE
+_FORMER_REPOSITORY = re.compile(
+    r"(?:^|[/@])codeberg\.org[:/]JoKalliauer/MyFEM(?:\.git)?/?$", re.IGNORECASE
 )
 
 UpdateMethod = Literal["git-pull", "git-convert", "download"]
@@ -115,7 +114,7 @@ def describe_update_method(method: UpdateMethod, root: Path) -> str:
     """Return a user-facing description of what ``method`` will do."""
     if method == "git-pull":
         return (
-            f"{root} is a Git checkout. MyFEM will fetch {BRANCH} from Codeberg "
+            f"{root} is a Git checkout. MyFEM will fetch {BRANCH} from GitHub "
             "and fast-forward to it. If files or commits were changed locally, "
             "MyFEM asks before overwriting them."
         )
@@ -123,7 +122,7 @@ def describe_update_method(method: UpdateMethod, root: Path) -> str:
         return (
             f"{root} is not a Git checkout, but Git is installed. MyFEM will "
             f"turn the folder into a checkout of {REPOSITORY_URL} "
-            f"(branch {BRANCH}). Files that differ from Codeberg are copied to "
+            f"(branch {BRANCH}). Files that differ from GitHub are copied to "
             f"'{BACKUP_DIRECTORY}' before they are replaced."
         )
     return (
@@ -146,7 +145,7 @@ def run_update(
     """Update ``root`` with ``method``; ``backup_name`` names the backup folder.
 
     ``force`` only matters for ``git-pull``: local changes and commits are
-    backed up and then replaced by the Codeberg state.
+    backed up and then replaced by the GitHub state.
     """
     check_installation_root(root)
     backup_folder = root / BACKUP_DIRECTORY / backup_name
@@ -179,10 +178,10 @@ def pull_with_git(
     ``backup_folder``, local commits are kept on ``backup_branch``, and the
     checkout is reset to the upstream branch. Untracked files are kept unless
     the update brings a file of the same name; such files are backed up too.
-    A remote that is the archived GitHub repository is changed to
+    A remote that is the former Codeberg repository is changed to
     ``repository_url``; other remotes, such as forks, are kept.
     """
-    switched_remote = _leave_archived_repository(root, git, repository_url)
+    switched_remote = _leave_former_repository(root, git, repository_url)
     local_changes = _names(_git(git, root, "diff", "--name-only", "-z", "HEAD"))
     _git(git, root, "fetch", "--quiet")
     upstream = _git(git, root, "rev-parse", "@{upstream}").strip()
@@ -201,7 +200,7 @@ def pull_with_git(
                 + "\n".join(f"  {n}" for n in local_changes + clashes)
             )
         if diverged:
-            problems.append("The folder contains commits that are not on Codeberg.")
+            problems.append("The folder contains commits that are not on GitHub.")
         raise ForceableUpdateError("\n\n".join(problems))
 
     overwritten = [n for n in local_changes if (root / n).is_file()] + clashes
@@ -226,14 +225,14 @@ def pull_with_git(
     )
 
 
-def _leave_archived_repository(root: Path, git: str, repository_url: str) -> str | None:
-    """Point the current branch's remote away from GitHub; return its name."""
+def _leave_former_repository(root: Path, git: str, repository_url: str) -> str | None:
+    """Point the current branch's remote away from Codeberg; return its name."""
     branch = _run_git(git, root, "symbolic-ref", "--short", "HEAD").stdout.strip()
     remote = _run_git(
         git, root, "config", "--get", f"branch.{branch}.remote"
     ).stdout.strip()
     url = _run_git(git, root, "config", "--get", f"remote.{remote}.url").stdout.strip()
-    if not _ARCHIVED_REPOSITORY.search(url):
+    if not _FORMER_REPOSITORY.search(url):
         return None
     _git(git, root, "remote", "set-url", remote, repository_url)
     return remote
@@ -284,7 +283,7 @@ def download(url: str = ARCHIVE_URL) -> bytes:
 def update_from_archive(
     root: Path, backup_folder: Path, downloader: Downloader = download
 ) -> UpdateResult:
-    """Write every file of the Codeberg archive that differs from ``root``."""
+    """Write every file of the GitHub archive that differs from ``root``."""
     files = _archive_files(downloader(ARCHIVE_URL))
     changed: list[str] = []
     replaced: list[str] = []
