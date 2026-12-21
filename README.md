@@ -15,7 +15,29 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented hinges, springs, settlements, self-weight, and P-Delta
 2026-12-21 23:39 CET: Claude Opus 5.6: Moved the project links and updates from GitHub to Codeberg
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
+2026-12-21 23:43 CET: Claude Opus 5.6: Marked the GitHub repository as archived
 -->
+
+# ➡️ MyFEM has moved to Codeberg
+
+# **<https://codeberg.org/JoKalliauer/MyFEM>**
+
+> [!IMPORTANT]
+> **This GitHub repository is an archive and no longer updated.**
+> Get the current version, updates, and support on
+> [Codeberg](https://codeberg.org/JoKalliauer/MyFEM).
+
+Do you already have a Git clone from GitHub? Switch it once in the MyFEM folder:
+
+```shell
+git remote set-url origin https://codeberg.org/JoKalliauer/MyFEM.git
+git pull
+```
+
+**Help > Update instructions... > Update now** in MyFEM does the same. In versions
+from before the move, run it twice and restart MyFEM in between.
+
+---
 
 # MyFEM
 Open-source 3D beam mechanics with a simple GUI for Linux, Windows, and WSL,
