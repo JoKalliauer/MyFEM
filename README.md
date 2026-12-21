@@ -15,6 +15,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented hinges, springs, settlements, self-weight, and P-Delta
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
 2026-12-22 00:10 CET: Claude Opus 5.6: Moved the project back from Codeberg to GitHub, because Codeberg does not accept mostly AI-written projects
+2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling and imperfections
 -->
 
 # MyFEM
@@ -162,8 +163,9 @@ behavior. Support dialogs offer a spring stiffness for each free direction and a
 prescribed displacement for each restrained one. **Load** can add the
 self-weight of all beams. **File > Second-order analysis (P-Delta)** switches
 between first- and second-order theory. **File > Buckling analysis** calculates
-critical load factors and buckling shapes; choose the displayed shape in the
-toolbar. See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
+critical load factors and buckling shapes, including lateral-torsional
+buckling; choose the displayed shape in the toolbar. **File > Imperfections**
+adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
 
 ## Model-entry defaults
 

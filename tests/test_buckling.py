@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Checks buckling loads and shapes against theory
+# 2026-12-22 00:06 CET: Claude Opus 5.6: Moves models that buckle laterally to test_lateral_buckling.py
 
 """Linear buckling analysis against closed-form solutions of Euler columns."""
 
@@ -135,15 +136,18 @@ def test_combinations_scale_the_factor_and_warn(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "load",
     (
-        f"load node N2 direction=FX value={FORCE} case=default\n",
-        "load node N2 direction=MY value=1000000 case=default\n",
+        (
+            f"load node N2 direction=FX value={0.8 * FORCE} case=default\n"
+            f"load node N2 direction=FZ value={0.6 * FORCE} case=default\n"
+        ),
+        "",
     ),
 )
 def test_no_buckling_without_compression(tmp_path: Path, load: str) -> None:
     # The inclined beam produces rounding errors in the axial force.
     (result,) = _run(
         tmp_path,
-        "node N1 x=0 z=0\nnode N2 x=5 z=3\nbeam B1 N1 N2\n"
+        "node N1 x=0 z=0\nnode N2 x=4 z=3\nbeam B1 N1 N2\n"
         "support N1 DX=true DZ=true RY=true\n"
         f"{load}analysis buckling=2\n",
     )
@@ -165,7 +169,10 @@ def test_compression_only_strut_buckles_like_a_regular_one(tmp_path: Path) -> No
     (one_sided,) = _run(tmp_path, _propped_cantilever(" compression_only=true", FORCE))
     assert _factors(one_sided) == pytest.approx(_factors(regular))
     (slack,) = _run(tmp_path, _propped_cantilever(" compression_only=true", -FORCE))
-    assert slack.modes == []
+    # Without its strut, the cantilever carries the whole load and tips over.
+    tie = _run(tmp_path, _propped_cantilever("", -FORCE))[0]
+    assert "with twist" in slack.modes[0].place
+    assert slack.modes[0].factor < 0.5 * tie.modes[0].factor
 
 
 def test_large_and_small_models_use_equivalent_solvers(tmp_path: Path) -> None:

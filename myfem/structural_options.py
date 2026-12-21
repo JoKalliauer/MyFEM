@@ -8,6 +8,7 @@
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Validates optional releases, springs,
 #   prescribed displacements, axial behavior, self-weight, and analysis order
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Validates the number of buckling modes
+# 2026-12-22 00:06 CET: Claude Opus 5.6: Validates warping constants, load heights, and imperfections
 
 """Shared validation of optional structural model fields.
 
@@ -21,6 +22,11 @@ GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
 AXIAL_FLAGS = ("tension_only", "compression_only")
 MAX_BUCKLING_MODES = 20
+_IMPERFECTION_FIELDS = {
+    "sway": ("direction",),
+    "bow": ("beam", "direction"),
+    "mode": ("number",),
+}
 RELEASE_KEYS = ("releases_start", "releases_end")
 
 
@@ -132,6 +138,108 @@ def buckling_mode_count(data: dict[str, object]) -> int:
             data.get("beams", []), data.get("sections", []), "Buckling analysis"
         )
     return count
+
+
+def validate_warping_constant(section: dict[str, object]) -> None:
+    """Check the optional warping constant I_w of one section."""
+    value = section.get("I_w", 0.0)
+    if not _is_finite_number(value) or value < 0:
+        raise ValueError(
+            f"Section {section.get('id')!r}: I_w must be a number of at least 0"
+        )
+
+
+def validate_load_height(load: dict[str, object]) -> None:
+    """Check the optional height of a load above the shear centre."""
+    if "height" not in load:
+        return
+    if load.get("type") not in ("beam_point", "beam_distributed") or load.get(
+        "direction"
+    ) not in ("FX", "FY", "FZ"):
+        raise ValueError("Only point and distributed forces on beams accept a height")
+    if not _is_finite_number(load["height"]):
+        raise ValueError("The load height must be a finite number")
+
+
+def validate_imperfections(data: dict[str, object]) -> list[dict[str, object]]:
+    """Return the checked initial imperfections of a model."""
+    imperfections = data.get("imperfections", [])
+    if not isinstance(imperfections, list):
+        raise TypeError("Model imperfections must be a list")
+    beams = {beam.get("id"): beam for beam in data.get("beams", [])}
+    combinations = {item.get("id") for item in data.get("load_combinations", [])}
+    vertical = "DZ" if data.get("view_plane") == "xz" else "DY"
+    for item in imperfections:
+        if not isinstance(item, dict):
+            raise TypeError("Each model imperfection must be an object")
+        kind = item.get("type")
+        if kind not in _IMPERFECTION_FIELDS:
+            raise ValueError("Imperfection type must be sway, bow, or mode")
+        required = {"type", "value", *_IMPERFECTION_FIELDS[kind]}
+        if not required <= set(item) <= required | {"combination"}:
+            raise ValueError(
+                f"A {kind} imperfection needs exactly the fields "
+                f"{', '.join(sorted(required))} and optionally combination"
+            )
+        if not _is_finite_number(item["value"]) or item["value"] == 0:
+            raise ValueError("The imperfection value must be a number other than 0")
+        if "combination" in item and item["combination"] not in combinations:
+            raise ValueError(
+                f"Unknown load combination {item['combination']!r} in imperfection"
+            )
+        if kind == "mode":
+            number = item["number"]
+            if (
+                isinstance(number, bool)
+                or not isinstance(number, int)
+                or not 1 <= number <= MAX_BUCKLING_MODES
+            ):
+                raise ValueError(
+                    f"The buckling mode number must be 1 to {MAX_BUCKLING_MODES}"
+                )
+            continue
+        if item["direction"] not in GLOBAL_DOFS[:3]:
+            raise ValueError("Imperfection direction must be DX, DY, or DZ")
+        if kind == "sway":
+            if abs(item["value"]) > 0.1:
+                raise ValueError("The sway angle must not exceed 0.1 rad")
+            if item["direction"] == vertical:
+                raise ValueError(
+                    f"A sway imperfection needs a horizontal direction, not {vertical}"
+                )
+            continue
+        beam = beams.get(item["beam"])
+        if beam is None:
+            raise ValueError(f"Unknown beam {item['beam']!r} in imperfection")
+        if any(beam.get(flag) for flag in AXIAL_FLAGS):
+            raise ValueError(
+                f"Beam {item['beam']!r} acts in tension or compression only and "
+                "cannot have a bow imperfection"
+            )
+        _require_transverse_bow(data, beam, item)
+    if imperfections:
+        _require_explicit_sections(
+            data.get("beams", []), data.get("sections", []), "An imperfection"
+        )
+    return imperfections
+
+
+def _require_transverse_bow(
+    data: dict[str, object], beam: dict[str, object], item: dict[str, object]
+) -> None:
+    nodes = {node.get("id"): node for node in data.get("nodes", [])}
+    start, end = nodes[beam["node_start"]], nodes[beam["node_end"]]
+    axis = [float(end[key]) - float(start[key]) for key in ("x", "y", "z")]
+    length = math.hypot(*axis)
+    if abs(axis[GLOBAL_DOFS.index(item["direction"])]) > 1e-6 * length:
+        raise ValueError(
+            f"The bow direction {item['direction']} must be perpendicular to beam "
+            f"{item['beam']!r}"
+        )
+    if abs(item["value"]) > length / 10:
+        raise ValueError(
+            f"The bow of beam {item['beam']!r} must not exceed a tenth of its length"
+        )
 
 
 def _analysis_options(data: dict[str, object]) -> dict[str, object]:

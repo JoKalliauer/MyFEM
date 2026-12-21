@@ -29,6 +29,8 @@
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Edits beam releases, axial behavior, support
 #   springs, prescribed displacements, self-weight, and analysis order
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Requests buckling modes and shows their shapes
+# 2026-12-22 00:06 CET: Claude Opus 5.6: Edits imperfections, warping constants, and load heights;
+#   section values keep 12 decimals
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -82,6 +84,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QStyle,
     QTextBrowser,
@@ -115,6 +118,7 @@ from myfem.structural_options import (
     AXIAL_FLAGS,
     GLOBAL_DOFS,
     LOCAL_DOFS,
+    MAX_BUCKLING_MODES,
     analysis_order,
     buckling_mode_count,
 )
@@ -135,6 +139,7 @@ from myfem.versioning import (
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_BUCKLING_MODES = 3
+_AXES = ("DX", "DY", "DZ")
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
 _GUI_INSTRUCTIONS = (
     "Enter 3D nodes and beams through the selected x-z or x-y canvas plane. "
@@ -150,7 +155,8 @@ _GUI_INSTRUCTIONS = (
     "directions. Beams accept end releases (hinges) in local directions and can "
     "act in tension or compression only. File > Second-order analysis switches "
     "to P-Delta theory. File > Buckling analysis calculates critical load factors; "
-    "choose the displayed buckling shape in the toolbar. Changes "
+    "choose the displayed buckling shape in the toolbar. File > Imperfections adds "
+    "sway, bow, or buckling-shape imperfections. Changes "
     "are recorded in the .mfs script. Press Esc to return to Select mode."
 )
 _ICON_DIRECTORY = (
@@ -242,11 +248,23 @@ def _number_field(
     value: float = 0.0,
     minimum: float = -1_000_000_000_000,
     maximum: float = 1_000_000_000_000,
+    decimals: int = 6,
 ) -> QDoubleSpinBox:
     field = QDoubleSpinBox()
-    field.setDecimals(6)
+    field.setDecimals(decimals)
     field.setRange(minimum, maximum)
     field.setValue(value)
+    return field
+
+
+def _load_height_field(value: float) -> QDoubleSpinBox:
+    field = _number_field(float(value))
+    field.setObjectName("load_height")
+    field.setToolTip(
+        "Positive: the load presses from outside, such as on the top flange "
+        "(destabilizing). Negative: it hangs below the shear centre. "
+        "Only used by the buckling analysis."
+    )
     return field
 
 
@@ -535,6 +553,7 @@ class MainWindow(QMainWindow):
         self.buckling_box.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToContents
         )
+        self.buckling_box.setMinimumContentsLength(28)
         self.buckling_box.activated.connect(self._choose_buckling_mode)
 
         layout = QVBoxLayout()
@@ -915,6 +934,8 @@ class MainWindow(QMainWindow):
                 and tokens[2] == beam_id
             ):
                 continue
+            if tokens[:3] == ["imperfection", "bow", beam_id]:
+                continue
             remaining_lines.append(line)
         candidate = "\n".join(remaining_lines)
         try:
@@ -1164,6 +1185,8 @@ class MainWindow(QMainWindow):
         self.buckling_action = file_menu.addAction("Buckling analysis")
         self.buckling_action.setCheckable(True)
         self.buckling_action.triggered.connect(self._set_buckling)
+        self.imperfections_action = file_menu.addAction("Imperfections...")
+        self.imperfections_action.triggered.connect(self.manage_imperfections)
         export_teddy_action = file_menu.addAction(
             "Export model as SOFiSTiK TEDDY .dat..."
         )
@@ -1900,6 +1923,124 @@ class MainWindow(QMainWindow):
         self._replace_script_text(candidate)
         return True
 
+    def manage_imperfections(self) -> None:
+        """List, add, and delete initial imperfections."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        dialog = QDialog(self)
+        dialog.setObjectName("imperfections_dialog")
+        dialog.setWindowTitle("Imperfections")
+        layout = QVBoxLayout(dialog)
+        list_widget = QListWidget(dialog)
+        list_widget.setObjectName("imperfections_list")
+        layout.addWidget(list_widget)
+
+        kind = QComboBox()
+        kind.setObjectName("imperfection_type")
+        kind.addItem("Sway of the whole structure", "sway")
+        beam_ids = _record_ids(model, "beams")
+        if beam_ids:
+            kind.addItem("Bow of a beam", "bow")
+            kind.addItem("Shape of a buckling mode", "mode")
+        beam = QComboBox()
+        beam.setObjectName("imperfection_beam")
+        beam.addItems(beam_ids)
+        direction = QComboBox()
+        direction.setObjectName("imperfection_direction")
+        number = QSpinBox()
+        number.setObjectName("imperfection_number")
+        number.setRange(1, MAX_BUCKLING_MODES)
+        value = _number_field(0.005)
+        value.setObjectName("imperfection_value")
+        combination = QComboBox()
+        combination.setObjectName("imperfection_combination")
+        combination.addItem("All", None)
+        for identifier in _record_ids(model, "load_combinations"):
+            combination.addItem(identifier, identifier)
+        form = QFormLayout()
+        form.addRow("Type", kind)
+        form.addRow("Beam", beam)
+        form.addRow("Direction", direction)
+        form.addRow("Buckling mode", number)
+        form.addRow("Value", value)
+        form.addRow("Load combination", combination)
+        layout.addLayout(form)
+
+        def update_fields() -> None:
+            chosen = kind.currentData()
+            form.setRowVisible(beam, chosen == "bow")
+            form.setRowVisible(direction, chosen != "mode")
+            form.setRowVisible(number, chosen == "mode")
+            vertical = "DZ" if model.get("view_plane") == "xz" else "DY"
+            direction.clear()
+            if chosen == "bow":
+                direction.addItems((vertical, *(d for d in _AXES if d != vertical)))
+            else:
+                direction.addItems([d for d in _AXES if d != vertical])
+            label = form.labelForField(value)
+            label.setText("Angle (rad)" if chosen == "sway" else "Amplitude (m)")
+            value.setValue(0.005 if chosen == "sway" else 0.01)
+
+        def imperfection_lines() -> list[int]:
+            return [
+                index
+                for index, line in enumerate(
+                    self.script_editor.toPlainText().split("\n")
+                )
+                if _split_script_comment(line)[0].split()[:1] == ["imperfection"]
+            ]
+
+        def refresh_list() -> None:
+            lines = self.script_editor.toPlainText().split("\n")
+            list_widget.clear()
+            for index in imperfection_lines():
+                source = _split_script_comment(lines[index])[0].split()
+                list_widget.addItem(" ".join(source[1:]))
+
+        def add_imperfection() -> None:
+            chosen = kind.currentData()
+            command = f"imperfection {chosen}"
+            if chosen == "bow":
+                command += f" {_script_token(beam.currentText())}"
+            if chosen == "mode":
+                command += f" number={number.value()}"
+            else:
+                command += f" direction={direction.currentText()}"
+            command += f" value={_format_number(value.value())}"
+            if combination.currentData() is not None:
+                command += f" combination={_script_token(combination.currentData())}"
+            self._append_model_command(command, "Could not add imperfection")
+            refresh_list()
+
+        def delete_imperfection() -> None:
+            row = list_widget.currentRow()
+            if row < 0:
+                return
+            lines = self.script_editor.toPlainText().split("\n")
+            del lines[imperfection_lines()[row]]
+            self._replace_script_text("\n".join(lines))
+            refresh_list()
+
+        buttons = QDialogButtonBox(dialog)
+        add_button = buttons.addButton("Add", QDialogButtonBox.ButtonRole.ActionRole)
+        add_button.setObjectName("add_imperfection_button")
+        delete_button = buttons.addButton(
+            "Delete", QDialogButtonBox.ButtonRole.DestructiveRole
+        )
+        delete_button.setObjectName("delete_imperfection_button")
+        close_button = buttons.addButton(
+            "Close", QDialogButtonBox.ButtonRole.RejectRole
+        )
+        kind.currentIndexChanged.connect(update_fields)
+        add_button.clicked.connect(add_imperfection)
+        delete_button.clicked.connect(delete_imperfection)
+        close_button.clicked.connect(dialog.reject)
+        layout.addWidget(buttons)
+        update_fields()
+        refresh_list()
+        dialog.exec()
+
     def edit_beam(self, beam_id: str) -> None:
         model = self._model_for_dialog()
         if model is None:
@@ -2424,19 +2565,23 @@ class MainWindow(QMainWindow):
         form = QFormLayout()
         identifier = QLineEdit(dialog)
         identifier.setObjectName("section_id")
-        area = _number_field(0.01491, minimum=0)
+        area = _number_field(0.01491, minimum=0, decimals=12)
         area.setObjectName("section_A")
-        i_yy = _number_field(0.0002517, minimum=0)
+        i_yy = _number_field(0.0002517, minimum=0, decimals=12)
         i_yy.setObjectName("section_I_yy")
-        i_zz = _number_field(0.00008563, minimum=0)
+        i_zz = _number_field(0.00008563, minimum=0, decimals=12)
         i_zz.setObjectName("section_I_zz")
-        i_t = _number_field(0.00000185, minimum=0)
+        i_t = _number_field(0.00000185, minimum=0, decimals=12)
         i_t.setObjectName("section_I_T")
+        i_w = _number_field(0, minimum=0, decimals=12)
+        i_w.setObjectName("section_I_w")
+        i_w.setToolTip("Only used for buckling; 0 ignores the warping stiffness")
         form.addRow("Identifier", identifier)
         form.addRow("A (m²)", area)
         form.addRow("I_yy (m⁴)", i_yy)
         form.addRow("I_zz (m⁴)", i_zz)
         form.addRow("I_T (m⁴)", i_t)
+        form.addRow("Warping constant I_w (m⁶)", i_w)
         layout.addLayout(form)
 
         def load_selected() -> None:
@@ -2458,6 +2603,7 @@ class MainWindow(QMainWindow):
             i_yy.setValue(float(record["I_yy"]))
             i_zz.setValue(float(record["I_zz"]))
             i_t.setValue(float(record["I_T"]))
+            i_w.setValue(float(record.get("I_w", 0.0)))
 
         list_widget.currentItemChanged.connect(
             lambda _current, _previous: load_selected()
@@ -2505,6 +2651,8 @@ class MainWindow(QMainWindow):
                 f"I_zz={_format_number(i_zz.value())} "
                 f"I_T={_format_number(i_t.value())}"
             )
+            if i_w.value():
+                command += f" I_w={_format_number(i_w.value())}"
             lines.append(command)
             candidate = "\n".join(lines)
             try:
@@ -2560,6 +2708,7 @@ class MainWindow(QMainWindow):
             i_yy.setValue(0.0002517)
             i_zz.setValue(0.00008563)
             i_t.setValue(0.00000185)
+            i_w.setValue(0)
 
         new_button.clicked.connect(create_new_section)
         save_button.clicked.connect(save_section)
@@ -2608,6 +2757,8 @@ class MainWindow(QMainWindow):
         position_end = _number_field(float(load["position_end"]), minimum=0)
         position_end.setObjectName("edit_load_position_end")
 
+        height = _load_height_field(load.get("height", 0.0))
+
         dialog = QDialog(self)
         dialog.setObjectName("edit_distributed_load_dialog")
         dialog.setWindowTitle("Edit distributed load")
@@ -2618,6 +2769,7 @@ class MainWindow(QMainWindow):
         form.addRow("End value (N/m)", value_end)
         form.addRow("Start position (m)", position_start)
         form.addRow("End position (m)", position_end)
+        form.addRow("Height above shear centre (m)", height)
         form.addRow(QLabel("Load case: default"))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -2647,6 +2799,8 @@ class MainWindow(QMainWindow):
                 load_index, "direction", "FZ"
             ),
         )
+        if height.value():
+            command += f" height={_format_number(height.value())}"
         self._replace_load_command(load_index, command)
 
     def edit_load(self, load_index: int) -> None:
@@ -2782,6 +2936,8 @@ class MainWindow(QMainWindow):
         )
         position.setObjectName("edit_point_load_position")
 
+        height = _load_height_field(load.get("height", 0.0))
+
         dialog = QDialog(self)
         dialog.setObjectName("edit_point_load_dialog")
         dialog.setWindowTitle("Edit point load")
@@ -2790,6 +2946,7 @@ class MainWindow(QMainWindow):
         form.addRow("Direction", load_direction)
         form.addRow("Value (N or N·m)", value)
         form.addRow("Position (m)", position)
+        form.addRow("Height above shear centre (m)", height)
         form.addRow(QLabel("Load case: default"))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -2809,6 +2966,8 @@ class MainWindow(QMainWindow):
         )
         if self._load_has_explicit_option(load_index, "case", "default"):
             command += " case=default"
+        if height.value() and load_direction.currentText().startswith("F"):
+            command += f" height={_format_number(height.value())}"
         self._replace_load_command(load_index, command)
 
     def delete_distributed_load(self, load_index: int) -> None:
@@ -2926,6 +3085,9 @@ class MainWindow(QMainWindow):
         )
         position_end.setObjectName("load_position_end")
 
+        height_label = QLabel("Height above shear centre (m)")
+        height = _load_height_field(0.0)
+
         dialog = QDialog(self)
         dialog.setObjectName("add_load_dialog")
         dialog.setWindowTitle("Add load")
@@ -2938,6 +3100,7 @@ class MainWindow(QMainWindow):
         form.addRow(value_end_label, value_end)
         form.addRow(position_start_label, position_start)
         form.addRow(position_end_label, position_end)
+        form.addRow(height_label, height)
         form.addRow(QLabel("Load case: default"))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -2997,6 +3160,9 @@ class MainWindow(QMainWindow):
         def update_value_units() -> None:
             moment = direction.currentText().startswith("M")
             kind = load_type.currentData()
+            has_height = kind in ("point", "distributed") and not moment
+            height.setVisible(has_height)
+            height_label.setVisible(has_height)
             if kind == "self_weight":
                 value_start_label.setText("Factor on weight (sign = direction)")
                 return
@@ -3041,6 +3207,9 @@ class MainWindow(QMainWindow):
                 position_end.value(),
                 beam_length(target.currentText()),
             )
+        moment = direction.currentText().startswith("M")
+        if height.value() and load_kind in ("point", "distributed") and not moment:
+            command += f" height={_format_number(height.value())}"
         self._append_model_command(command, "Could not add load")
 
     def add_distributed_load(self) -> None:

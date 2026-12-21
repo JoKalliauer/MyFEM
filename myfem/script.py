@@ -24,6 +24,7 @@
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Adds beam releases, tension/compression-only
 #   beams, support springs, prescribed displacements, self-weight, and analysis order
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Adds buckling=<modes> to the analysis command
+# 2026-12-22 00:06 CET: Claude Opus 5.6: Adds imperfections, warping constants, and load heights
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -41,8 +42,11 @@ from myfem.structural_options import (
     analysis_order,
     buckling_mode_count,
     validate_beam_options,
+    validate_imperfections,
+    validate_load_height,
     validate_self_weight,
     validate_support_options,
+    validate_warping_constant,
 )
 from myfem.versioning import FORMAT_VERSION, is_compatible_format_version
 
@@ -301,6 +305,13 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
                 "be split: its inner node would be unsupported once it goes slack"
             )
 
+    for item in validate_imperfections(model):
+        if item.get("beam") in beam_ids:
+            raise ValueError(
+                f"Beam {item['beam']!r} has a bow imperfection and cannot be split; "
+                "remove the imperfection first"
+            )
+
     beam_ids_in_use = set(beam_records)
     splits: dict[str, tuple[str, str, float, float]] = {}
     for beam_id in beam_ids:
@@ -360,6 +371,7 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
             options = _required(
                 _parse_options(tokens[3:]),
                 ("direction", "value", "position", "case"),
+                ("height",),
             )
             position = _number(options["position"], "position")
             if position < -_BEAM_SPLIT_TOLERANCE or position > (
@@ -403,6 +415,7 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
                     "position_end",
                     "case",
                 ),
+                ("height",),
             )
             value_start = _number(options["value_start"], "value_start")
             value_end = _number(options["value_end"], "value_end")
@@ -571,6 +584,8 @@ def delete_node_from_script(text: str, node_id: str) -> str:
             continue
         if len(tokens) >= 4 and tokens[0] == "beam" and tokens[1] in deleted_beam_ids:
             continue
+        if tokens[:2] == ["imperfection", "bow"] and tokens[2] in deleted_beam_ids:
+            continue
         if (
             len(tokens) >= 3
             and tokens[0] == "load"
@@ -619,6 +634,7 @@ class CommandScript:
         self._precision_options: set[str] = set()
         self._model_declared = False
         self._analysis: dict[str, object] | None = None
+        self._imperfections: list[dict[str, object]] = []
 
     def execute(self, line: str) -> None:
         """Execute one command line."""
@@ -645,6 +661,8 @@ class CommandScript:
             self._combination(args)
         elif command == "precision":
             self._set_precision(args)
+        elif command == "imperfection":
+            self._imperfection(args)
         elif command == "analysis":
             self._set_analysis(args)
         else:
@@ -686,11 +704,16 @@ class CommandScript:
     def _section(self, args: list[str]) -> None:
         if not args:
             raise ValueError("section requires an identifier")
-        options = _required(_parse_options(args[1:]), ("A", "I_yy", "I_zz", "I_T"))
+        options = _required(
+            _parse_options(args[1:]), ("A", "I_yy", "I_zz", "I_T"), ("I_w",)
+        )
         section: dict[str, object] = {"id": args[0]}
         section.update(
             {key: _number(options[key], key) for key in ("A", "I_yy", "I_zz", "I_T")}
         )
+        if "I_w" in options:
+            section["I_w"] = _number(options["I_w"], "I_w")
+        validate_warping_constant(section)
         _record(self._sections, section)
 
     def _node(self, args: list[str]) -> None:
@@ -876,7 +899,7 @@ class CommandScript:
             options = _required(
                 _parse_options(args[2:]),
                 ("direction", "value", "position"),
-                ("case",),
+                ("case", "height"),
             )
             beam = self._find(self._beams, args[1], "beam")
             direction = _identifier(options["direction"], "direction")
@@ -888,16 +911,18 @@ class CommandScript:
                     f"Point load position on beam {args[1]!r} must be between "
                     f"0 and {beam['length']} m"
                 )
-            self._loads.append(
-                {
-                    "type": "beam_point",
-                    "beam": args[1],
-                    "direction": direction,
-                    "value": _number(options["value"], "value"),
-                    "position": position,
-                    "case": _identifier(options.get("case", "default"), "case"),
-                }
-            )
+            load = {
+                "type": "beam_point",
+                "beam": args[1],
+                "direction": direction,
+                "value": _number(options["value"], "value"),
+                "position": position,
+                "case": _identifier(options.get("case", "default"), "case"),
+            }
+            if "height" in options:
+                load["height"] = _number(options["height"], "height")
+            validate_load_height(load)
+            self._loads.append(load)
             return
 
         if load_type != "distributed":
@@ -908,7 +933,7 @@ class CommandScript:
         options = _required(
             _parse_options(args[2:]),
             ("value_start", "value_end"),
-            ("direction", "position_start", "position_end", "case"),
+            ("direction", "position_start", "position_end", "case", "height"),
         )
         beam = self._find(self._beams, args[1], "beam")
         direction = _identifier(options.get("direction", "FZ"), "direction")
@@ -929,7 +954,38 @@ class CommandScript:
             options.get("position_end", float(beam["length"])), "position_end"
         )
         load["case"] = case
+        if "height" in options:
+            load["height"] = _number(options["height"], "height")
+        validate_load_height(load)
         self._loads.append(load)
+
+    def _imperfection(self, args: list[str]) -> None:
+        kinds = {"sway": ("direction",), "bow": ("direction",), "mode": ("number",)}
+        kind = args[0] if args else ""
+        if kind not in kinds or (kind == "bow" and len(args) < 2):
+            raise ValueError(
+                "imperfection syntax: imperfection sway, imperfection bow BEAM, "
+                "or imperfection mode"
+            )
+        options = _required(
+            _parse_options(args[2 if kind == "bow" else 1 :]),
+            ("value", *kinds[kind]),
+            ("combination",),
+        )
+        item: dict[str, object] = {"type": kind}
+        if kind == "bow":
+            item["beam"] = args[1]
+        if kind == "mode":
+            number = _number(options["number"], "number")
+            if not number.is_integer():
+                raise ValueError("The buckling mode number must be an integer")
+            item["number"] = int(number)
+        else:
+            item["direction"] = _identifier(options["direction"], "direction")
+        item["value"] = _number(options["value"], "value")
+        if "combination" in options:
+            item["combination"] = _identifier(options["combination"], "combination")
+        self._imperfections.append(item)
 
     def _combination(self, args: list[str]) -> None:
         if not args:
@@ -1054,6 +1110,9 @@ class CommandScript:
             model["analysis"] = self._analysis
         analysis_order(model)
         buckling_mode_count(model)
+        if self._imperfections:
+            model["imperfections"] = self._imperfections
+        validate_imperfections(model)
         return model
 
 
@@ -1144,7 +1203,9 @@ def model_to_commands(data: object) -> str:
         kind = f"Section {section.get('id', '')!r}"
         tokens = ["section", identifier(section, "id", kind)]
         tokens.extend(
-            option(section, key, kind) for key in ("A", "I_yy", "I_zz", "I_T")
+            option(section, key, kind)
+            for key in ("A", "I_yy", "I_zz", "I_T", "I_w")
+            if key != "I_w" or key in section
         )
         lines.append(_script_line(tokens, ""))
     for node in records("nodes"):
@@ -1234,6 +1295,9 @@ def model_to_commands(data: object) -> str:
             ]
         else:
             raise ValueError(f"{kind} has an unsupported load type")
+        validate_load_height(load)
+        if "height" in load:
+            tokens.append(option(load, "height", kind))
         lines.append(_script_line(tokens, ""))
     for combination in records("load_combinations"):
         kind = f"Load combination {combination.get('id', '')!r}"
@@ -1260,6 +1324,16 @@ def model_to_commands(data: object) -> str:
         if len(tokens) > 1:
             lines.append(_script_line(tokens, ""))
 
+    for item in validate_imperfections(data):
+        tokens = ["imperfection", str(item["type"])]
+        if "beam" in item:
+            tokens.append(str(item["beam"]))
+        tokens.extend(
+            f"{key}={item[key]}"
+            for key in ("direction", "number", "value", "combination")
+            if key in item
+        )
+        lines.append(_script_line(tokens, ""))
     order, modes = analysis_order(data), buckling_mode_count(data)
     if order == 2 or modes:
         lines.append(

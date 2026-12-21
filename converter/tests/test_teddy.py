@@ -369,3 +369,13 @@ def test_other_analysis_types_are_not_exported(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         convert_model({**_model(), "analysis": analysis})
+
+
+def test_imperfections_and_load_heights_are_not_exported() -> None:
+    imperfection = {"type": "sway", "direction": "DX", "value": 0.005}
+    with pytest.raises(ValueError, match="imperfections"):
+        convert_model({**_model(), "imperfections": [imperfection]})
+    model = _model()
+    model["loads"][0]["height"] = 0.1
+    with pytest.raises(ValueError, match="load height"):
+        convert_model(model)

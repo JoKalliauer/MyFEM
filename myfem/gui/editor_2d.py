@@ -25,7 +25,7 @@
 # 2026-12-01 20:12 CET: Copilot: Exposes the selected canvas object for Delete key handling
 # 2026-12-05 19:45 CET: Copilot: Projects 3D models onto x-z or x-y planes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Draws beam hinges and support springs
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Draws buckling shapes
+# 2026-12-21 23:59 CET: Claude Opus 5.6: Draws buckling shapes, except pure twist
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -604,7 +604,15 @@ class ModelCanvas2D(QGraphicsView):
             self._scene.addPath(path, pen).setData(0, "buckling")
 
         caption = self._buckling_caption
-        if largest < 0.1:
+        translations = (
+            abs(value)
+            for points in self._buckling_shape.values()
+            for point in points
+            for value in point[1:]
+        )
+        if not any(translations):
+            caption += "\nThis mode only twists beams; the drawing cannot show it."
+        elif largest < 0.1:
             plane = "x-z" if self._view_plane == "xz" else "x-y"
             caption += f"\nThis mode moves out of the displayed {plane} plane."
         label = self._scene.addSimpleText(caption)

@@ -8,6 +8,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-11-24 22:02 CET: Copilot: Renamed model orientation terminology to beams
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented releases, springs, and prescribed displacements
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling factors and shapes
+2026-12-22 00:06 CET: Claude Opus 5.6: Documented imperfections and load heights
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -60,3 +61,10 @@ A critical load factor multiplies all loads of a combination; only positive
 factors are reported. Shapes use the global axes and are scaled to a largest
 nodal displacement of 1. Their sign is arbitrary; MyFEM makes the first largest
 component positive.
+
+## Imperfections and load heights
+
+Imperfections use global directions. A positive sway angle moves upper nodes
+(negative z in the x-z view, positive y in the x-y view) along the given axis.
+A positive load height means that the force acts on the side from which it
+comes, which is destabilizing.

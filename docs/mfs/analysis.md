@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documented first- and second-order analysis
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
+2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling
 )
 
 # `analysis`
@@ -36,9 +37,10 @@ increases and tension reduces deflections and moments. In the GUI, use **File > 
 * If a load combination exceeds the critical load, the calculation stops and
   names the direction and place of the buckling mode. This check covers
   flexural buckling and St. Venant torsional buckling without warping
-  stiffness. Lateral-torsional buckling is not covered.
-* Initial imperfections are not added automatically. Model them with displaced
-  nodes or equivalent loads.
+  stiffness, even if `I_w` is given. Lateral-torsional buckling is not covered;
+  request `buckling` modes for it.
+* Initial imperfections are not added automatically. Use the
+  [`imperfection`](imperfection.md) command.
 * PyNite's statics table is only written for first-order analysis.
 
 ## Buckling loads and shapes
@@ -68,9 +70,19 @@ its real size and sign are undetermined.
 * The axial forces come from first-order analysis, also with `order=2`.
 * Tension-only and compression-only beams keep the state (active or slack) they
   have under the unfactored loads. Slack beams do not contribute.
-* Torsional buckling is a separate check per beam with
-  `N = G * I_T * A / (I_yy + I_zz)`. It ignores warping stiffness, so it
-  underestimates open sections such as I-beams.
-* Lateral-torsional buckling, plate buckling, yielding, and imperfections are
-  not covered. The critical load is not a design resistance.
+* Flexural, torsional, and lateral-torsional buckling are covered, including
+  their interaction. A mode "with twist" indicates lateral-torsional or
+  flexural-torsional buckling.
+* Define the warping constant [`I_w`](section.md) of open sections. For
+  compressed beams without it, a separate line reports the torsional critical
+  load `N = G * I_T * A / (I_yy + I_zz)`; modes far above it may be missing.
+* Loads act at the shear centre unless they have a [`height`](load.md#load-height).
+* Beam ends warp freely, also at fixed supports. Only a straight continuation
+  with the same section transfers warping. This is on the safe side.
+* Cross sections are treated as doubly symmetric. Do not use the
+  lateral-torsional result for sections such as channels, angles, or tees.
+* The influence of torsional moments and of the deflections before buckling on
+  the critical load is neglected.
+* Plate buckling, yielding, and imperfections are not covered. The critical load
+  is not a design resistance.
 * Every beam needs a defined cross section.

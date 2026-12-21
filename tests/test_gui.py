@@ -45,6 +45,7 @@
 # 2026-12-16 10:30 CET: Claude: Tests forcing the update over local changes
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Tests hinge, spring, self-weight, and P-Delta input
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Tests the buckling menu, shapes, and warnings
+# 2026-12-22 00:06 CET: Claude Opus 5.6: Tests imperfections, I_w, and load heights
 
 import json
 import os
@@ -2500,4 +2501,65 @@ def test_exceeded_critical_load_warns_after_calculation(
     )
     assert window.calculate()
     assert "exceed the critical (buckling) load" in messages[0]
+    _close(window)
+
+
+def test_imperfection_dialog_adds_and_deletes(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1e6)
+
+    def use(dialog: QDialog) -> QDialog.DialogCode:
+        kind = dialog.findChild(QComboBox, "imperfection_type")
+        add = dialog.findChild(QPushButton, "add_imperfection_button")
+        entries = dialog.findChild(QListWidget, "imperfections_list")
+        add.click()
+        kind.setCurrentIndex(kind.findData("bow"))
+        add.click()
+        kind.setCurrentIndex(kind.findData("mode"))
+        add.click()
+        assert entries.count() == 3
+        entries.setCurrentRow(0)
+        dialog.findChild(QPushButton, "delete_imperfection_button").click()
+        assert entries.count() == 2
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", use)
+    window.imperfections_action.trigger()
+    assert window.script_editor.toPlainText().splitlines()[-2:] == [
+        "imperfection bow B1 direction=DZ value=0.01",
+        "imperfection mode number=1 value=0.01",
+    ]
+    window.delete_beam("B1")
+    assert "imperfection bow" not in window.script_editor.toPlainText()
+    _close(window)
+
+
+def test_dialogs_keep_section_precision_and_load_height(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1e6)
+    section = "section S A=0.00538 I_yy=8.356E-05 I_zz=6.038E-06 I_T=2.007E-07"
+    source = window.script_editor.toPlainText()
+    old = next(line for line in source.splitlines() if line.startswith("section"))
+    window.script_editor.setPlainText(
+        source.replace(old, f"{section} I_w=1.259E-07")
+        + "\nload distributed B1 value_start=1 value_end=1 height=0.15"
+        "\nload point B1 direction=FZ value=1 position=3 height=-0.1"
+    )
+    before = compile_commands(window.script_editor.toPlainText())
+
+    def accept(dialog: QDialog) -> QDialog.DialogCode:
+        if dialog.objectName() == "manage_sections_dialog":
+            buttons = dialog.findChildren(QPushButton)
+            next(button for button in buttons if button.text() == "Save").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept)
+    window.manage_sections()
+    window.edit_load(1)
+    window.edit_load(2)
+    after = compile_commands(window.script_editor.toPlainText())
+    assert after["sections"] == before["sections"]
+    assert after["loads"] == before["loads"]
     _close(window)

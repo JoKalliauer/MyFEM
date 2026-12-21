@@ -6,6 +6,7 @@ Last Changes:
 2026-12-05 19:45 CET: Copilot: Documents breaking 0.3 model format
 2026-12-21 23:27 CET: Claude Opus 5.6: Dates optional fields as 0.3.2026-12
 2026-12-21 23:59 CET: Claude Opus 5.6: Dates the buckling field as 0.3.2026-12-21
+2026-12-22 00:06 CET: Claude Opus 5.6: Dates imperfections, I_w, and height as 0.3.2026-12-22
 )
 
 # `format_version`
@@ -13,7 +14,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-21"
+"format_version": "0.3.2026-12-22"
 ```
 
 | Type | Required | Default |
@@ -26,6 +27,8 @@ accepted. Format-breaking changes require a new major/minor base.
 
 Version `0.3.2026-12` adds optional fields for beam releases, one-sided beams,
 support springs, prescribed displacements, self-weight, and second-order
-analysis. Version `0.3.2026-12-21` adds `buckling_modes` to `analysis`. Older 0.3
+analysis. Version `0.3.2026-12-21` adds `buckling_modes` to `analysis`.
+Version `0.3.2026-12-22` adds `imperfections`, `I_w` of sections, and `height` of
+beam loads. Older 0.3
 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

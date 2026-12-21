@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented distributed, nodal and point loads, including defaults, directions, and cases
 2026-12-05 19:45 CET: Copilot: Documents global 3D force and moment axes
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
+2026-12-22 00:06 CET: Claude Opus 5.6: Documents the load height
 )
 
 # `load node`
@@ -23,7 +24,7 @@ N and moment values use N·m. Directions are global axes.
 Applies a point force or moment to a beam, measured from its start node.
 
 ```text
-load point BEAM direction=DIRECTION value=VALUE position=POSITION [case=CASE]
+load point BEAM direction=DIRECTION value=VALUE position=POSITION [case=CASE] [height=HEIGHT]
 ```
 
 `direction` is one of `FX`, `FY`, `FZ`, `MX`, `MY`, or `MZ`. Force values use
@@ -35,7 +36,7 @@ Directions are global axes. `case` defaults to `default`.
 Adds a distributed load to an existing beam.
 
 ```text
-load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 [position_start=S1] [position_end=S2] [case=CASE]
+load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 [position_start=S1] [position_end=S2] [case=CASE] [height=HEIGHT]
 ```
 
 `position_start` defaults to `0`, `position_end` defaults to the beam length,
@@ -51,6 +52,20 @@ load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 
 | `case` | text | no | `default` |
 
 PyNite does not support distributed moment loads on a beam.
+
+# Load height
+
+`height` (m, default `0`) is the distance between the point where a force acts
+on the cross section and the shear centre. Only the
+[buckling analysis](analysis.md#buckling-loads-and-shapes) uses it.
+
+* Positive: the force presses from outside, such as a load on the top flange.
+  It lowers the critical load for lateral-torsional buckling.
+* Negative: the force pulls, such as a load hanging from the bottom flange.
+
+The side follows from the direction of the given load, not from the combination
+factor. Point and distributed forces on beams accept it; moments, nodal loads,
+and self-weight do not.
 
 # `load self_weight`
 

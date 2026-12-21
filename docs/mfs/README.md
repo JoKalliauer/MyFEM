@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Added the .mfs manual, listed nodal/point loads, and gave a concise full-span distributed-load example
 2026-12-05 19:45 CET: Copilot: Updates manual to 3D model format
 2026-12-21 23:27 CET: Claude Opus 5.6: Lists the analysis command and the new options
+2026-12-22 00:06 CET: Claude Opus 5.6: Lists the imperfection command
 )
 
 # MyFEM `.mfs` Command Manual
@@ -23,6 +24,7 @@ An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per l
 | [`support`](support.md) | Restrains, springs, or displaces a node |
 | [`load`](load.md) | Adds a nodal, point, distributed, or self-weight load |
 | [`combination`](combination.md) | Defines a load combination |
+| [`imperfection`](imperfection.md) | Adds sway, bow, or buckling-shape imperfections |
 | [`analysis`](analysis.md) | Selects first- or second-order analysis and requests buckling modes |
 | [`precision`](precision.md) | Configures output precision suppression |
 

@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON sections collection
+2026-12-22 00:06 CET: Claude Opus 5.6: Documented the optional warping constant
 )
 
 # `sections`
@@ -22,4 +23,8 @@ Contains named cross-section records.
 | `I_yy` | m⁴ | yes | none |
 | `I_zz` | m⁴ | yes | none |
 | `I_T` | m⁴ | yes | none |
+| `I_w` | m⁶ | no | `0` |
 | `auto_generated` | Boolean | no | `false` |
+
+`I_w` is the warping constant about the shear centre; see
+[`section`](../mfs/section.md).
