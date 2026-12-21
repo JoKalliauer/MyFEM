@@ -26,6 +26,8 @@
 # 2026-12-15 12:00 CET: Claude: Adds an "Update now" button to the update
 #   instructions (git pull, Git conversion of copies, or archive download)
 # 2026-12-16 10:30 CET: Claude: Offers to force the update over local changes
+# 2026-12-21 23:27 CET: Claude Opus 5.6: Edits beam releases, axial behavior, support
+#   springs, prescribed displacements, self-weight, and analysis order
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -93,7 +95,11 @@ from myfem.config import (
     save_user_config,
 )
 from myfem.gui.editor_2d import ModelCanvas2D
-from myfem.pynite_export import generate_and_run, generate_python_script
+from myfem.pynite_export import (
+    CalculationError,
+    generate_and_run,
+    generate_python_script,
+)
 from myfem.script import (
     beams_at_point,
     compile_commands,
@@ -103,6 +109,7 @@ from myfem.script import (
     split_beams_at_node,
     write_model,
 )
+from myfem.structural_options import AXIAL_FLAGS, GLOBAL_DOFS, LOCAL_DOFS
 from myfem.updater import (
     ForceableUpdateError,
     UpdateError,
@@ -129,7 +136,11 @@ _GUI_INSTRUCTIONS = (
     "Three gray dashes indicate the reference fiber (+local z). Click a node, "
     "beam, or support to select it; double-click to edit. Right-click a node "
     "for its context menu.\n\n"
-    "Supports expose all six translational and rotational restraints. Changes "
+    "Supports expose all six translational and rotational restraints, plus a "
+    "spring stiffness for free and a prescribed displacement for restrained "
+    "directions. Beams accept end releases (hinges) in local directions and can "
+    "act in tension or compression only. File > Second-order analysis switches "
+    "to P-Delta theory. Changes "
     "are recorded in the .mfs script. Press Esc to return to Select mode."
 )
 _ICON_DIRECTORY = (
@@ -318,6 +329,106 @@ def _next_identifier(prefix: str, identifiers: list[str]) -> str:
     return f"{prefix}{number}"
 
 
+class _BeamOptionFields:
+    """Dialog rows for the end releases and axial behavior of a beam."""
+
+    def __init__(
+        self, form: QFormLayout, prefix: str, beam: dict[str, object] | None = None
+    ) -> None:
+        beam = beam or {}
+        self._releases: dict[str, dict[str, QCheckBox]] = {}
+        for end in ("start", "end"):
+            active = beam.get(f"releases_{end}", [])
+            row = QHBoxLayout()
+            self._releases[end] = {}
+            for dof in LOCAL_DOFS:
+                checkbox = QCheckBox(dof)
+                checkbox.setObjectName(f"{prefix}_release_{end}_{dof.lower()}")
+                checkbox.setChecked(dof in active)
+                checkbox.setToolTip(
+                    f"Release local {dof}; Ry is the usual hinge in the x-z plane"
+                )
+                row.addWidget(checkbox)
+                self._releases[end][dof] = checkbox
+            form.addRow(f"Released at {end}", row)
+        self._axial = QComboBox()
+        self._axial.setObjectName(f"{prefix}_axial")
+        self._axial.addItem("Tension and compression", "")
+        self._axial.addItem("Tension only", "tension_only")
+        self._axial.addItem("Compression only", "compression_only")
+        current = next((flag for flag in AXIAL_FLAGS if beam.get(flag)), "")
+        self._axial.setCurrentIndex(self._axial.findData(current))
+        form.addRow("Axial behavior", self._axial)
+
+    def command_options(self) -> str:
+        """Return the options to append to a ``beam`` command."""
+        options = ""
+        for end, checkboxes in self._releases.items():
+            released = [dof for dof, box in checkboxes.items() if box.isChecked()]
+            if released:
+                options += f" release_{end}={','.join(released)}"
+        if self._axial.currentData():
+            options += f" {self._axial.currentData()}=true"
+        return options
+
+
+class _SupportFields:
+    """Dialog rows with restraint, spring, and displacement per direction."""
+
+    def __init__(
+        self, form: QFormLayout, prefix: str, support: dict[str, object]
+    ) -> None:
+        springs = support.get("springs", {})
+        displacements = support.get("displacements", {})
+        self._rows: dict[str, tuple[QCheckBox, QDoubleSpinBox, QDoubleSpinBox]] = {}
+        for dof in GLOBAL_DOFS:
+            name = f"{prefix}_{dof.lower()}"
+            translation = dof.startswith("D")
+            restraint = QCheckBox("fixed")
+            restraint.setObjectName(name)
+            spring = _number_field(float(springs.get(dof, 0.0)), minimum=0)
+            spring.setObjectName(f"{name}_spring")
+            spring.setPrefix("spring ")
+            spring.setSuffix(" N/m" if translation else " N·m/rad")
+            displacement = _number_field(float(displacements.get(dof, 0.0)))
+            displacement.setDecimals(9)
+            displacement.setValue(float(displacements.get(dof, 0.0)))
+            displacement.setObjectName(f"{name}_displacement")
+            displacement.setPrefix("moved by ")
+            displacement.setSuffix(" m" if translation else " rad")
+            # A spring needs a free direction, a prescribed value a fixed one.
+            restraint.toggled.connect(spring.setDisabled)
+            restraint.toggled.connect(displacement.setEnabled)
+            restraint.setChecked(bool(support[dof]))
+            spring.setDisabled(restraint.isChecked())
+            displacement.setEnabled(restraint.isChecked())
+            row = QHBoxLayout()
+            for widget in (restraint, spring, displacement):
+                row.addWidget(widget)
+            form.addRow(dof, row)
+            self._rows[dof] = (restraint, spring, displacement)
+
+    def is_free(self) -> bool:
+        """Return whether no direction is restrained or elastically supported."""
+        return not any(
+            restraint.isChecked() or spring.value() > 0
+            for restraint, spring, _ in self._rows.values()
+        )
+
+    def command_options(self) -> str:
+        """Return the options of a ``support`` command."""
+        options = [
+            f"{dof}={str(restraint.isChecked()).lower()}"
+            for dof, (restraint, _, _) in self._rows.items()
+        ]
+        for dof, (restraint, spring, displacement) in self._rows.items():
+            if not restraint.isChecked() and spring.value() > 0:
+                options.append(f"k_{dof}={_format_number(spring.value())}")
+            elif restraint.isChecked() and displacement.value() != 0:
+                options.append(f"u_{dof}={_format_number(displacement.value())}")
+        return " ".join(options)
+
+
 class MainWindow(QMainWindow):
     """Edit a MyFEM command log and generate its model JSON."""
 
@@ -418,8 +529,8 @@ class MainWindow(QMainWindow):
         central_widget.setLayout(layout)
         self.setCentralWidget(central_widget)
         self._set_canvas_mode("select")
-        self._refresh_model_canvas()
         self._create_menu()
+        self._refresh_model_canvas()
         self._create_toolbar()
         self.select_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self.select_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -489,6 +600,7 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_model(model)
+        self.second_order_action.setChecked("analysis" in model)
         if self.isVisible():
             self._live_signature_pending = self.script_editor.toPlainText()
             self._live_calculation_timer.start()
@@ -963,6 +1075,11 @@ class MainWindow(QMainWindow):
         save_as_action.triggered.connect(lambda: self.save_script_as())
         calculate_action = file_menu.addAction("&Calculate")
         calculate_action.triggered.connect(self.calculate)
+        self.second_order_action = file_menu.addAction(
+            "Second-order analysis (P-Delta)"
+        )
+        self.second_order_action.setCheckable(True)
+        self.second_order_action.triggered.connect(self._set_second_order)
         export_teddy_action = file_menu.addAction(
             "Export model as SOFiSTiK TEDDY .dat..."
         )
@@ -1319,7 +1436,16 @@ class MainWindow(QMainWindow):
             if command == "beam":
                 if len(tokens) < 4:
                     return None
-                options = parse_options(tokens[4:], {"material", "section"})
+                options = parse_options(
+                    tokens[4:],
+                    {
+                        "material",
+                        "section",
+                        "release_start",
+                        "release_end",
+                        *AXIAL_FLAGS,
+                    },
+                )
                 if options is None:
                     return None
                 return (
@@ -1330,22 +1456,44 @@ class MainWindow(QMainWindow):
                         tokens[3],
                         options.get("material", "default"),
                         options.get("section", "default"),
+                        tuple(
+                            frozenset(filter(None, options.get(key, "").split(",")))
+                            for key in ("release_start", "release_end")
+                        ),
+                        tuple(
+                            options.get(flag, "false").lower() for flag in AXIAL_FLAGS
+                        ),
                     ),
                 )
 
             if command == "support":
-                options = parse_options(tokens[2:], set(restraint_names))
+                value_names = tuple(
+                    f"{prefix}{dof}" for prefix in ("k_", "u_") for dof in GLOBAL_DOFS
+                )
+                options = parse_options(tokens[2:], {*restraint_names, *value_names})
                 required = {"DX", "DZ", "RY"}
                 if options is None or not required.issubset(options):
                     return None
                 if any(
-                    value.lower() not in ("true", "false") for value in options.values()
+                    options[key].lower() not in ("true", "false")
+                    for key in restraint_names
+                    if key in options
                 ):
+                    return None
+                try:
+                    values = tuple(
+                        float(options[key]) if key in options else None
+                        for key in value_names
+                    )
+                except ValueError:
                     return None
                 return (
                     command,
                     identifier,
-                    tuple(options.get(key, "true").lower() for key in restraint_names),
+                    (
+                        *(options.get(key, "true").lower() for key in restraint_names),
+                        *values,
+                    ),
                 )
             return None
 
@@ -1620,6 +1768,24 @@ class MainWindow(QMainWindow):
         self.script_editor.setTextCursor(cursor)
         self.statusBar().showMessage(f"{label.title()} {identifier} updated.", 3000)
 
+    def _set_second_order(self, enabled: bool) -> None:
+        """Record or remove the ``analysis order=2`` command."""
+        kept = []
+        for line in self.script_editor.toPlainText().split("\n"):
+            source, _ = _split_script_comment(line)
+            if source.split()[:1] != ["analysis"]:
+                kept.append(line)
+        candidate = "\n".join(kept)
+        if enabled:
+            candidate = f"{candidate.rstrip()}\nanalysis order=2".lstrip()
+        try:
+            compile_commands(candidate)
+        except (TypeError, ValueError) as error:
+            self.second_order_action.setChecked(not enabled)
+            QMessageBox.warning(self, "Could not change the analysis", str(error))
+            return
+        self._replace_script_text(candidate)
+
     def edit_beam(self, beam_id: str) -> None:
         model = self._model_for_dialog()
         if model is None:
@@ -1710,6 +1876,7 @@ class MainWindow(QMainWindow):
         form.addRow("End node", end_node)
         form.addRow("Material", material)
         form.addRow("Section", section)
+        beam_options = _BeamOptionFields(form, "edit_beam", beam)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -1729,6 +1896,7 @@ class MainWindow(QMainWindow):
             command += f" material={_script_token(material.currentText())}"
         if section.currentText() != "default":
             command += f" section={_script_token(section.currentText())}"
+        command += beam_options.command_options()
         self._replace_model_command(
             "beam",
             beam_id,
@@ -1776,21 +1944,12 @@ class MainWindow(QMainWindow):
             and isinstance(rz_state, bool)
         ):
             raise TypeError(f"Support at node {node_id!r} must define six Boolean DOFs")
-        dofs = ("DX", "DY", "DZ", "RX", "RY", "RZ")
-        restraints: dict[str, QCheckBox] = {}
-        for dof in dofs:
-            checkbox = QCheckBox()
-            checkbox.setObjectName(f"edit_support_{dof.lower()}")
-            checkbox.setChecked(support[dof])
-            restraints[dof] = checkbox
-
         dialog = QDialog(self)
         dialog.setObjectName("edit_support_dialog")
         dialog.setWindowTitle(f"Edit support at {node_id}")
         form = QFormLayout(dialog)
         form.addRow("Node", QLabel(node_id))
-        for dof, checkbox in restraints.items():
-            form.addRow(dof, checkbox)
+        fields = _SupportFields(form, "edit_support", support)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -1801,10 +1960,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        editable_dofs = {
-            dof: checkbox.isChecked() for dof, checkbox in restraints.items()
-        }
-        if not any(editable_dofs.values()):
+        if fields.is_free():
             try:
                 updated_script = delete_support_from_script(
                     self.script_editor.toPlainText(), node_id
@@ -1819,10 +1975,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        options = " ".join(
-            f"{dof}={str(value).lower()}" for dof, value in editable_dofs.items()
-        )
-        command = f"support {_script_token(node_id)} {options}"
+        command = f"support {_script_token(node_id)} {fields.command_options()}"
         self._replace_model_command("support", node_id, command, "support")
 
     def add_node(self) -> None:
@@ -1897,6 +2050,7 @@ class MainWindow(QMainWindow):
         form.addRow("Start node", start_node)
         form.addRow("End node", end_node)
         form.addRow(QLabel("Material and section: default"))
+        beam_options = _BeamOptionFields(form, "beam")
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -1911,7 +2065,7 @@ class MainWindow(QMainWindow):
             f"beam {_script_token(beam_name.text())} "
             f"{_script_token(start_node.currentText())} "
             f"{_script_token(end_node.currentText())}"
-        )
+        ) + beam_options.command_options()
         self._append_model_command(command, "Could not add beam")
 
     def add_support(self, node_id: str | None = None) -> None:
@@ -1941,20 +2095,12 @@ class MainWindow(QMainWindow):
                 "RZ": False,
             }
         )
-        restraints: dict[str, QCheckBox] = {}
-        for dof, checked in restraint_defaults.items():
-            checkbox = QCheckBox()
-            checkbox.setObjectName(f"support_{dof.lower()}")
-            checkbox.setChecked(checked)
-            restraints[dof] = checkbox
-
         dialog = QDialog(self)
         dialog.setObjectName("add_support_dialog")
         dialog.setWindowTitle("Add support")
         form = QFormLayout(dialog)
         form.addRow("Node", node)
-        for dof, checkbox in restraints.items():
-            form.addRow(dof, checkbox)
+        fields = _SupportFields(form, "support", restraint_defaults)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -1965,15 +2111,14 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        if not any(checkbox.isChecked() for checkbox in restraints.values()):
+        if fields.is_free():
             self.statusBar().showMessage(
                 "No support added because all restraints are free.", 5000
             )
             return
 
-        command = f"support {_script_token(node.currentText())} " + " ".join(
-            f"{dof}={str(checkbox.isChecked()).lower()}"
-            for dof, checkbox in restraints.items()
+        command = (
+            f"support {_script_token(node.currentText())} {fields.command_options()}"
         )
         self._append_model_command(command, "Could not add support")
 
@@ -2642,6 +2787,7 @@ class MainWindow(QMainWindow):
         if beam_ids:
             load_type.addItem("Point load", "point")
             load_type.addItem("Distributed load", "distributed")
+            load_type.addItem("Self-weight of all beams", "self_weight")
         load_type.setCurrentIndex(
             load_type.findData("distributed" if beam_ids else "node")
         )
@@ -2688,7 +2834,10 @@ class MainWindow(QMainWindow):
         form.addRow(buttons)
 
         def update_target_length() -> None:
-            if load_type.currentData() == "node" or not target.currentText():
+            if (
+                load_type.currentData() in ("node", "self_weight")
+                or not target.currentText()
+            ):
                 position_start.setMaximum(1e12)
                 position_end.setMaximum(1e12)
                 return
@@ -2701,19 +2850,27 @@ class MainWindow(QMainWindow):
             kind = load_type.currentData()
             is_node = kind == "node"
             is_distributed = kind == "distributed"
+            is_self_weight = kind == "self_weight"
+            target.setVisible(not is_self_weight)
+            target_label.setVisible(not is_self_weight)
             target_label.setText("Node" if is_node else "Beam")
             target.clear()
             target.addItems(node_ids if is_node else beam_ids)
             direction.clear()
             direction.addItems(
                 ("FZ", "FX", "FY", "MX", "MY", "MZ")
-                if not is_distributed
+                if not (is_distributed or is_self_weight)
                 else ("FZ", "FX", "FY")
             )
+            if is_self_weight:
+                in_xy = model.get("view_plane") == "xy"
+                direction.setCurrentText("FY" if in_xy else "FZ")
+                value_start.setValue(-1 if in_xy else 1)
             value_end.setVisible(is_distributed)
             value_end_label.setVisible(is_distributed)
-            position_start.setVisible(not is_node)
-            position_start_label.setVisible(not is_node)
+            has_position = not (is_node or is_self_weight)
+            position_start.setVisible(has_position)
+            position_start_label.setVisible(has_position)
             position_end.setVisible(is_distributed)
             position_end_label.setVisible(is_distributed)
             update_target_length()
@@ -2726,6 +2883,9 @@ class MainWindow(QMainWindow):
         def update_value_units() -> None:
             moment = direction.currentText().startswith("M")
             kind = load_type.currentData()
+            if kind == "self_weight":
+                value_start_label.setText("Factor on weight (sign = direction)")
+                return
             unit = "N·m" if moment else ("N/m" if kind == "distributed" else "N")
             value_start_label.setText(
                 f"{'Start value' if kind == 'distributed' else 'Value'} ({unit})"
@@ -2751,6 +2911,11 @@ class MainWindow(QMainWindow):
                 f"load point {command_target} direction={direction.currentText()} "
                 f"value={_format_number(value_start.value())} "
                 f"position={_format_number(position_start.value())}"
+            )
+        elif load_kind == "self_weight":
+            command = (
+                f"load self_weight direction={direction.currentText()} "
+                f"factor={_format_number(value_start.value())}"
             )
         else:
             command = _distributed_load_command(
@@ -3023,6 +3188,7 @@ class MainWindow(QMainWindow):
             OSError,
             TypeError,
             ValueError,
+            CalculationError,
             subprocess.CalledProcessError,
         ) as error:
             QMessageBox.critical(self, "Calculation failed", str(error))

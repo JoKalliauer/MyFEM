@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the support command and duplicate support handling
+2026-12-21 23:27 CET: Claude Opus 5.6: Documents springs and prescribed displacements
 )
 
 # `support`
@@ -10,7 +11,7 @@ Last Changes:
 Restrains degrees of freedom at an existing node.
 
 ```text
-support NODE DX=true DZ=true RY=false [DY=true] [RX=true] [RZ=true]
+support NODE DX=true DZ=true RY=false [DY=true] [RX=true] [RZ=true] [k_DIRECTION=STIFFNESS] [u_DIRECTION=VALUE]
 ```
 
 Boolean values must be `true` or `false`. `DX`, `DZ`, and `RY` are mandatory; `DY`, `RX`, and `RZ` default to `true`.
@@ -23,5 +24,24 @@ Boolean values must be `true` or `false`. `DX`, `DZ`, and `RY` are mandatory; `D
 | `RX` | Rotation about X | `true` |
 | `RY` | Rotation about Y | required |
 | `RZ` | Rotation about Z | `true` |
+
+`DIRECTION` is one of the six directions above.
+
+| Option | Meaning | Unit | Requires |
+|---|---|---|---|
+| `k_DX`, `k_DY`, `k_DZ` | Spring stiffness | N/m | direction is `false` |
+| `k_RX`, `k_RY`, `k_RZ` | Rotational spring stiffness | N·m/rad | direction is `false` |
+| `u_DX`, `u_DY`, `u_DZ` | Prescribed displacement | m | direction is `true` |
+| `u_RX`, `u_RY`, `u_RZ` | Prescribed rotation | rad | direction is `true` |
+
+```text
+support N2 DX=false DZ=false RY=false k_DZ=5000000
+support N3 DX=false DZ=true RY=false u_DZ=0.01
+```
+
+Springs must be positive and act in both directions. Prescribed values follow
+the positive global axes, so `u_DZ=0.01` settles the support by 10 mm in the
+x-z view. They belong to the support, not to a load case: they act with their
+full value in **every** load combination and are not multiplied by factors.
 
 Only one support record may exist for a node. Repeated definitions with identical restraint values are merged automatically, including when omitted degrees of freedom have their default value `true`. When saving in the GUI, conflicting definitions prompt whether to replace the earlier definition or keep it. The command-line compiler reports an error for conflicting definitions.

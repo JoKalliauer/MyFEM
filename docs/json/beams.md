@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON beams collection
+2026-12-21 23:27 CET: Claude Opus 5.6: Documents optional releases and axial behavior
 )
 
 # `beams`
@@ -25,3 +26,7 @@ Contains beam records and references existing nodes.
 | `section` | section ID | yes | `default` |
 | `material_was_default` | Boolean | no | `false` |
 | `section_was_default` | Boolean | no | `false` |
+| `releases_start`, `releases_end` | list of `Dx`, `Dy`, `Dz`, `Rx`, `Ry`, `Rz` | no | none released |
+| `tension_only`, `compression_only` | Boolean | no | `false` |
+
+Releases use local beam directions. See [`beam`](../mfs/beam.md) for the rules.

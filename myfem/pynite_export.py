@@ -18,6 +18,8 @@
 # 2026-12-05 19:45 CET: Copilot: Validates format 0.3 and all 3D load directions
 # 2026-12-07 20:00 CET: Claude: Generated scripts locate a sibling result file
 #   relative to themselves, so they stay runnable after moving to another computer
+# 2026-12-21 23:27 CET: Claude Opus 5.6: Exports releases, axial behavior, springs,
+#   prescribed displacements, self-weight, and second-order (P-Delta) analysis
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -30,6 +32,12 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 
+from myfem.structural_options import (
+    analysis_order,
+    validate_beam_options,
+    validate_self_weight,
+    validate_support_options,
+)
 from myfem.versioning import is_compatible_format_version
 
 PYTHON_TEMPLATE = Template('''# AI created the file
@@ -50,10 +58,54 @@ from io import StringIO
 import json
 from pathlib import Path
 
+import numpy as np
 from Pynite import FEModel3D
 
 MODEL_DATA = json.loads($model_data)
 OUTPUT_LOG = $output_log
+SECOND_ORDER = MODEL_DATA.get("analysis", {}).get("order", 1) == 2
+# Second-order accuracy needs several elements per beam (see _add_inner_nodes).
+SECOND_ORDER_SEGMENTS = 8
+
+
+def _add_inner_nodes(model: FEModel3D) -> None:
+    """Subdivide beams, because one element per beam overestimates buckling loads.
+
+    PyNite splits a member at every node on its axis. Points that also lie on
+    another beam are skipped, so that crossing beams do not become connected.
+    """
+    position = {
+        node["id"]: np.array([node["x"], node["y"], node["z"]], dtype=float)
+        for node in MODEL_DATA["nodes"]
+    }
+    axes = {
+        beam["id"]: (position[beam["node_start"]], position[beam["node_end"]])
+        for beam in MODEL_DATA["beams"]
+    }
+
+    def on_axis(point: np.ndarray, start: np.ndarray, end: np.ndarray) -> bool:
+        axis = end - start
+        length = np.linalg.norm(axis)
+        ratio = np.clip(np.dot(point - start, axis) / length**2, 0.0, 1.0)
+        return np.linalg.norm(point - start - ratio * axis) <= 1e-6 * (1.0 + length)
+
+    for beam in MODEL_DATA["beams"]:
+        if beam.get("tension_only") or beam.get("compression_only"):
+            continue  # Inner nodes would be unsupported once the beam goes slack.
+        start, end = axes[beam["id"]]
+        for index in range(1, SECOND_ORDER_SEGMENTS):
+            point = start + (end - start) * index / SECOND_ORDER_SEGMENTS
+            if any(np.linalg.norm(point - other) <= 1e-6 for other in position.values()):
+                continue
+            if any(
+                on_axis(point, *axis)
+                for other_id, axis in axes.items()
+                if other_id != beam["id"]
+            ):
+                continue
+            model.add_node(
+                f"__myfem_{beam['id']}_{index}", *(float(value) for value in point)
+            )
 
 
 def build_model() -> FEModel3D:
@@ -87,7 +139,16 @@ def build_model() -> FEModel3D:
             beam["node_end"],
             beam["material"],
             beam["section"],
+            tension_only=beam.get("tension_only", False),
+            comp_only=beam.get("compression_only", False),
         )
+        releases = {
+            f"{direction}{end}": True
+            for end, key in (("i", "releases_start"), ("j", "releases_end"))
+            for direction in beam.get(key, [])
+        }
+        if releases:
+            model.def_releases(beam["id"], **releases)
 
     for support in MODEL_DATA["supports"]:
         model.def_support(
@@ -99,6 +160,13 @@ def build_model() -> FEModel3D:
             support["RY"],
             support["RZ"],
         )
+        for direction, stiffness in support.get("springs", {}).items():
+            model.def_support_spring(support["node"], direction, stiffness)
+        for direction, value in support.get("displacements", {}).items():
+            model.def_node_disp(support["node"], direction, value)
+
+    if SECOND_ORDER:
+        _add_inner_nodes(model)
 
     for load in MODEL_DATA["loads"]:
         if load["type"] == "node":
@@ -126,6 +194,10 @@ def build_model() -> FEModel3D:
                 load["position_end"],
                 case=load["case"],
             )
+        elif load["type"] == "self_weight":
+            model.add_member_self_weight(
+                load["direction"], load["factor"], case=load["case"]
+            )
         else:
             raise ValueError(f"Unsupported load type: {load['type']!r}")
 
@@ -133,6 +205,47 @@ def build_model() -> FEModel3D:
         model.add_load_combo(combination["id"], combination["cases"])
 
     return model
+
+
+def _check_buckling(model: FEModel3D) -> None:
+    """Reject loads beyond the critical load.
+
+    P-Delta analysis solves a linear system and returns finite but meaningless
+    results there. Equilibrium is stable only while the elastic plus geometric
+    stiffness of the free directions is positive definite.
+    """
+    labels = {
+        node.ID * 6 + index: (dof, node.name)
+        for node in model.nodes.values()
+        for index, dof in enumerate(("DX", "DY", "DZ", "RX", "RY", "RZ"))
+        if not getattr(node, f"support_{dof}")
+        and getattr(node, f"Enforced{dof}") is None
+    }
+    free = list(labels)
+    if not free:
+        return
+    for combination in MODEL_DATA["load_combinations"]:
+        name = combination["id"]
+        stiffness = (
+            model.Ke(name, check_stability=False) + model.Kg(name, first_step=False)
+        ).tocsr()[free][:, free].toarray()
+        scale = 1.0 / np.sqrt(np.maximum(np.abs(np.diag(stiffness)), 1e-300))
+        scaled = stiffness * scale[:, None] * scale[None, :]
+        scaled = (scaled + scaled.T) / 2 + 1e-12 * np.eye(len(free))
+        try:
+            np.linalg.cholesky(scaled)
+        except np.linalg.LinAlgError:
+            mode = np.linalg.eigh(scaled)[1][:, 0]
+            dof, node_name = labels[free[int(np.argmax(np.abs(mode)))]]
+            place = f"node {node_name}"
+            if node_name.startswith("__myfem_"):
+                beam_id = node_name.removeprefix("__myfem_").rsplit("_", 1)[0]
+                place = f"beam {beam_id}"
+            raise RuntimeError(
+                f"Load combination {name} exceeds the critical (buckling) load; "
+                f"the structure gives way mainly in {dof} at {place}. "
+                "Torsional buckling is judged without warping stiffness."
+            ) from None
 
 
 def _result_scales(model: FEModel3D) -> dict[str, float]:
@@ -330,8 +443,16 @@ def main() -> None:
         analysis_succeeded = False
         try:
             with redirect_stdout(analysis_output):
-                model.analyze(check_statics=True)
+                if SECOND_ORDER:
+                    model.analyze_PDelta()
+                    _check_buckling(model)
+                    print("Second-order (P-Delta) analysis")
+                else:
+                    model.analyze(check_statics=True)
             analysis_succeeded = True
+        except Exception as error:
+            log_file.write(f"CALCULATION FAILED: {error}\\n")
+            raise
         finally:
             if not analysis_succeeded:
                 log_file.write(analysis_output.getvalue())
@@ -345,6 +466,10 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 ''')
+
+
+class CalculationError(RuntimeError):
+    """The solver could not produce a valid result for the model."""
 
 
 def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
@@ -378,6 +503,17 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
             and not isinstance(value, bool)
             and math.isfinite(value)
         )
+
+    for beam in beams_by_id.values():
+        validate_beam_options(beam)
+    supports = data.get("supports", [])
+    if not isinstance(supports, list):
+        raise TypeError("Model supports must be a list")
+    for support in supports:
+        if not isinstance(support, dict):
+            raise TypeError("Each model support must be an object")
+        validate_support_options(support)
+    analysis_order(data)
 
     for load in loads:
         if not isinstance(load, dict):
@@ -433,6 +569,8 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
                     "Each distributed load must specify a valid beam and force-axis "
                     "direction, values, positions, and case"
                 )
+        elif load_type == "self_weight":
+            validate_self_weight(load, beams, data.get("sections", []))
         else:
             raise ValueError(f"Unsupported load type: {load_type!r}")
 
@@ -598,7 +736,14 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
 def generate_and_run(model_path: Path, python_path: Path, log_path: Path) -> None:
     """Generate a standalone PyNite script and run it to write the result log."""
     generate_python_script(model_path, python_path, log_path)
-    subprocess.run([sys.executable, str(python_path)], check=True)
+    result = subprocess.run([sys.executable, str(python_path)], check=False)
+    if result.returncode != 0:
+        prefix = "CALCULATION FAILED: "
+        if log_path.is_file():
+            for line in log_path.read_text(encoding="utf-8").splitlines():
+                if line.startswith(prefix):
+                    raise CalculationError(line.removeprefix(prefix))
+        result.check_returncode()
 
 
 def main() -> int:
@@ -619,7 +764,13 @@ def main() -> int:
     log_path = args.log or args.model.with_suffix(".out")
     try:
         generate_and_run(args.model, python_path, log_path)
-    except (OSError, TypeError, ValueError, subprocess.CalledProcessError) as error:
+    except (
+        OSError,
+        TypeError,
+        ValueError,
+        CalculationError,
+        subprocess.CalledProcessError,
+    ) as error:
         parser.error(str(error))
 
     print(f"Generated PyNite script: {python_path}")

@@ -43,6 +43,7 @@
 #   and matches the current x-z/x-y GUI instructions
 # 2026-12-15 12:00 CET: Claude: Tests the "Update now" button and update flow
 # 2026-12-16 10:30 CET: Claude: Tests forcing the update over local changes
+# 2026-12-21 23:27 CET: Claude Opus 5.6: Tests hinge, spring, self-weight, and P-Delta input
 
 import json
 import os
@@ -2308,3 +2309,130 @@ def test_update_offers_to_force_over_local_changes(
         assert force_values == [False]
         assert messages == {}
     window.close()
+
+
+_OPTION_SCRIPT = (
+    "material steel E=210E9 G=80.77E9 nu=0.3 rho=78500\n"
+    "section S A=0.01 I_yy=0.0001 I_zz=0.0001 I_T=0.0001\n"
+    "node N1 x=0 z=0\nnode N2 x=4 z=0\n"
+    "beam B1 N1 N2 release_end=Ry\n"
+    "support N1 DX=true DY=true DZ=true RX=true RY=true RZ=true\n"
+    "support N2 DX=false DY=true DZ=false RX=true RY=true RZ=true k_DZ=5000"
+)
+
+
+def _option_window() -> MainWindow:
+    window = MainWindow()
+    window.script_editor.setPlainText(_OPTION_SCRIPT)
+    window.script_editor.document().setModified(False)
+    return window
+
+
+def _close(window: MainWindow) -> None:
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_accepting_unchanged_dialogs_keeps_beam_and_support_options(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _option_window()
+    monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
+    window.edit_support("N2")
+    window.edit_beam("B1")
+    assert window.script_editor.toPlainText() == _OPTION_SCRIPT
+    _close(window)
+
+
+def test_dialogs_edit_releases_springs_and_displacements(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _option_window()
+
+    def fill(dialog: QDialog) -> QDialog.DialogCode:
+        if dialog.objectName() == "edit_beam_dialog":
+            dialog.findChild(QCheckBox, "edit_beam_release_start_ry").setChecked(True)
+            dialog.findChild(QCheckBox, "edit_beam_release_end_ry").setChecked(False)
+            dialog.findChild(QComboBox, "edit_beam_axial").setCurrentIndex(1)
+        else:
+            dialog.findChild(QCheckBox, "edit_support_dz").setChecked(True)
+            spring = dialog.findChild(QDoubleSpinBox, "edit_support_dz_spring")
+            moved = dialog.findChild(QDoubleSpinBox, "edit_support_dz_displacement")
+            assert not spring.isEnabled()
+            assert moved.isEnabled()
+            moved.setValue(0.0025)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.edit_beam("B1")
+    window.edit_support("N2")
+    lines = window.script_editor.toPlainText().splitlines()
+    assert "beam B1 N1 N2 release_start=Ry tension_only=true" in lines
+    assert lines[-1] == (
+        "support N2 DX=false DY=true DZ=true RX=true RY=true RZ=true u_DZ=0.0025"
+    )
+    _close(window)
+
+
+def test_self_weight_dialog_and_second_order_menu(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _option_window()
+
+    def choose_self_weight(dialog: QDialog) -> QDialog.DialogCode:
+        load_type = dialog.findChild(QComboBox, "load_type")
+        load_type.setCurrentIndex(load_type.findData("self_weight"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", choose_self_weight)
+    window.add_load()
+    window.second_order_action.trigger()
+    assert window.script_editor.toPlainText().splitlines()[-2:] == [
+        "load self_weight direction=FZ factor=1",
+        "analysis order=2",
+    ]
+    assert window.second_order_action.isChecked()
+    window.second_order_action.trigger()
+    assert "analysis" not in window.script_editor.toPlainText()
+    assert not window.second_order_action.isChecked()
+    _close(window)
+
+
+def test_canvas_marks_hinges_and_springs_and_selects_the_spring(
+    qapp: QApplication,
+) -> None:
+    window = _option_window()
+    kinds = [item.data(0) for item in window.canvas_2d.scene().items()]
+    assert kinds.count("hinge") == 1
+    assert "spring" in kinds
+    assert window.canvas_2d._nearest_support(QPointF(120, 20)) == "N2"
+    _close(window)
+
+
+def test_saving_identical_duplicate_spring_supports_removes_one(
+    qapp: QApplication,
+) -> None:
+    window = _option_window()
+    duplicate = _OPTION_SCRIPT.splitlines()[-1].replace("5000", "5e3")
+    resolved = window._resolve_duplicate_model_definitions(
+        f"{_OPTION_SCRIPT}\n{duplicate}"
+    )
+    assert resolved == _OPTION_SCRIPT
+    _close(window)
+
+
+def test_exceeded_buckling_load_is_explained_to_the_user(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _option_window()
+    window.script_editor.appendPlainText(
+        "load node N2 direction=FX value=-1e9 case=default\nanalysis order=2"
+    )
+    window.current_script = tmp_path / "buckling.mfs"
+    messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda _parent, _title, text: messages.append(text)
+    )
+    assert not window.calculate()
+    assert "exceeds the critical (buckling) load" in messages[0]
+    _close(window)

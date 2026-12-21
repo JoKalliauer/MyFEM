@@ -13,6 +13,8 @@
 #   QUER ... MNR instead of the English SVAL ... MNO, which AQUA rejected
 # 2026-12-16 17:00 CET: Claude: Deletes the old .cdb first (+Sys Del) and runs
 #   load cases and combinations in one ASE task (maintainer's TEDDY test)
+# 2026-12-21 23:27 CET: Claude Opus 5.6: Rejects model options it cannot export yet
+#   instead of dropping them silently
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -229,6 +231,34 @@ def _case_numbers(names: list[str], first: int) -> dict[str, int]:
     return {name: index for index, name in enumerate(sorted(names), first)}
 
 
+def _reject_unsupported_options(data: dict[str, object]) -> None:
+    """Refuse options whose silent loss would change the structural behavior."""
+    found = []
+    for beam in _records(data, "beams"):
+        for key in (
+            "releases_start",
+            "releases_end",
+            "tension_only",
+            "compression_only",
+        ):
+            if beam.get(key):
+                found.append(f"{key} on beam {beam.get('id')!r}")
+    for support in _records(data, "supports"):
+        for key in ("springs", "displacements"):
+            if support.get(key):
+                found.append(f"{key} at node {support.get('node')!r}")
+    if any(load.get("type") == "self_weight" for load in _records(data, "loads")):
+        found.append("self-weight load")
+    analysis = data.get("analysis")
+    if analysis is not None and analysis != {"order": 1}:
+        found.append("second-order analysis")
+    if found:
+        raise ValueError(
+            "The SOFiSTiK export does not support these options yet: "
+            + ", ".join(found)
+        )
+
+
 def convert_model(data: object) -> str:
     """Convert a MyFEM 0.3 SI model to SOFiSTiK TEDDY source text.
 
@@ -239,6 +269,8 @@ def convert_model(data: object) -> str:
     if not isinstance(data, dict):
         raise TypeError("MyFEM JSON must contain a top-level object")
     _check_version(data)
+
+    _reject_unsupported_options(data)
 
     materials = _unique(_records(data, "materials"), "Material")
     sections = _unique(_records(data, "sections"), "Section")

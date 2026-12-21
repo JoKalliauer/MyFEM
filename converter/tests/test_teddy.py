@@ -338,3 +338,25 @@ def test_without_combinations_ase_ends_normally() -> None:
     assert "$ENDE" not in text
     assert "$+PROG ASE" not in text
     assert "LF 2\nENDE\n" in text
+
+
+@pytest.mark.parametrize(
+    ("collection", "changes", "message"),
+    (
+        ("beams", {"releases_end": ["Ry"]}, "releases_end on beam"),
+        ("beams", {"tension_only": True}, "tension_only on beam"),
+        ("supports", {"springs": {"RY": 1000.0}}, "springs at node"),
+    ),
+)
+def test_unsupported_options_are_rejected_instead_of_dropped(
+    collection: str, changes: dict[str, object], message: str
+) -> None:
+    model = _model()
+    model[collection][0].update(changes)
+    with pytest.raises(ValueError, match=message):
+        convert_model(model)
+
+
+def test_second_order_analysis_is_not_exported() -> None:
+    with pytest.raises(ValueError, match="second-order analysis"):
+        convert_model({**_model(), "analysis": {"order": 2}})

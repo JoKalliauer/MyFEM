@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Added the .mfs manual, listed nodal/point loads, and gave a concise full-span distributed-load example
 2026-12-05 19:45 CET: Copilot: Updates manual to 3D model format
+2026-12-21 23:27 CET: Claude Opus 5.6: Lists the analysis command and the new options
 )
 
 # MyFEM `.mfs` Command Manual
@@ -18,10 +19,11 @@ An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per l
 | [`material`](material.md) | Defines elastic material properties |
 | [`section`](section.md) | Defines a beam cross section |
 | [`node`](node.md) | Adds a model node |
-| [`beam`](beam.md) | Adds a beam between two nodes |
-| [`support`](support.md) | Restrains degrees of freedom at a node |
-| [`load`](load.md) | Adds a nodal, point, or distributed load |
+| [`beam`](beam.md) | Adds a beam between two nodes, optionally with hinges |
+| [`support`](support.md) | Restrains, springs, or displaces a node |
+| [`load`](load.md) | Adds a nodal, point, distributed, or self-weight load |
 | [`combination`](combination.md) | Defines a load combination |
+| [`analysis`](analysis.md) | Selects first- or second-order analysis |
 | [`precision`](precision.md) | Configures output precision suppression |
 
 ## Minimal example

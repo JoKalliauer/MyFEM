@@ -24,6 +24,7 @@
 # 2026-12-01 19:42 CET: Copilot: Prioritizes loads for canvas selection and editing
 # 2026-12-01 20:12 CET: Copilot: Exposes the selected canvas object for Delete key handling
 # 2026-12-05 19:45 CET: Copilot: Projects 3D models onto x-z or x-y planes
+# 2026-12-21 23:27 CET: Claude Opus 5.6: Draws beam hinges and support springs
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -37,6 +38,7 @@ from PySide6.QtGui import (
     QColor,
     QMouseEvent,
     QPainter,
+    QPainterPath,
     QPen,
     QPolygonF,
     QWheelEvent,
@@ -91,6 +93,8 @@ class ModelCanvas2D(QGraphicsView):
         self._node_positions: dict[str, QPointF] = {}
         self._beam_endpoints: list[tuple[str, str, str]] = []
         self._supports: list[tuple[str, bool, bool, bool]] = []
+        self._support_springs: dict[str, tuple[bool, ...]] = {}
+        self._beam_hinges: dict[str, tuple[bool, bool]] = {}
         self._loads: list[dict[str, object]] = []
         self._support_reactions: dict[str, tuple[float, float]] = {}
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
@@ -143,6 +147,8 @@ class ModelCanvas2D(QGraphicsView):
         self._node_positions = {}
         self._beam_endpoints = []
         self._supports = []
+        self._support_springs = {}
+        self._beam_hinges = {}
         self._loads = []
         self._support_reactions = {}
         self._beam_diagrams = {}
@@ -202,6 +208,12 @@ class ModelCanvas2D(QGraphicsView):
                     "Each model beam must have an id and reference existing nodes"
                 )
             self._beam_endpoints.append((identifier, start_id, end_id))
+            # Local y is out of plane in x-z; local z is out of plane in x-y.
+            hinge = "Ry" if self._view_plane == "xz" else "Rz"
+            self._beam_hinges[identifier] = (
+                hinge in record.get("releases_start", []),
+                hinge in record.get("releases_end", []),
+            )
 
         support_records = model.get("supports")
         if not isinstance(support_records, list):
@@ -226,6 +238,11 @@ class ModelCanvas2D(QGraphicsView):
             self._supports.append(
                 (node_id, dx, projected_translation, projected_rotation)
             )
+            springs = record.get("springs", {})
+            projected = (
+                ("DX", "DZ", "RY") if self._view_plane == "xz" else ("DX", "DY", "RZ")
+            )
+            self._support_springs[node_id] = tuple(dof in springs for dof in projected)
 
         load_records = model.get("loads")
         if not isinstance(load_records, list):
@@ -283,7 +300,7 @@ class ModelCanvas2D(QGraphicsView):
                         "Each distributed load must define a valid beam, "
                         "force-axis values, and positions"
                     )
-            else:
+            elif load_type != "self_weight":
                 raise TypeError(f"Unsupported 3D load type: {load_type!r}")
             self._loads.append(record)
         if self._selected_object is not None:
@@ -393,6 +410,8 @@ class ModelCanvas2D(QGraphicsView):
 
         for load in self._loads:
             load_type = load["type"]
+            if load_type == "self_weight":
+                continue  # Acts on every beam; it is listed in the script only.
             if load_type == "node":
                 self._draw_nodal_load(
                     self._node_positions[str(load["node"])],
@@ -430,19 +449,24 @@ class ModelCanvas2D(QGraphicsView):
                         )
                     break
 
+        self._draw_hinges()
         for node_id, dx, projected_translation, projected_rotation in self._supports:
             pen = (
                 QPen(QColor("#e67700"), 2.5)
                 if self._selected_object == ("support", node_id)
                 else support_pen
             )
-            self._draw_support(
-                self._node_positions[node_id],
-                dx,
-                projected_translation,
-                projected_rotation,
-                pen,
-            )
+            springs = self._support_springs[node_id]
+            if any(springs):
+                self._draw_springs(self._node_positions[node_id], springs, pen)
+            if dx or projected_translation or projected_rotation or not any(springs):
+                self._draw_support(
+                    self._node_positions[node_id],
+                    dx,
+                    projected_translation,
+                    projected_rotation,
+                    pen,
+                )
 
         for node_id, (fx, vertical_force) in self._support_reactions.items():
             if node_id not in self._node_positions:
@@ -453,10 +477,11 @@ class ModelCanvas2D(QGraphicsView):
             )
             if support is not None:
                 _, dx, projected_translation, _ = support
+                springs = self._support_springs[node_id]
                 self._draw_support_reactions(
                     self._node_positions[node_id],
-                    fx if dx else 0.0,
-                    vertical_force if projected_translation else 0.0,
+                    fx if dx or springs[0] else 0.0,
+                    vertical_force if projected_translation or springs[1] else 0.0,
                 )
 
         support_states = {
@@ -859,6 +884,66 @@ class ModelCanvas2D(QGraphicsView):
             brush,
         )
 
+    def _draw_hinges(self) -> None:
+        """Mark in-plane moment releases with open circles beside the nodes."""
+        pen = QPen(QColor("#26384d"), 1.5)
+        for beam_id, start_id, end_id in self._beam_endpoints:
+            ends = (self._node_positions[start_id], self._node_positions[end_id])
+            for released, near, far in zip(
+                self._beam_hinges[beam_id], ends, reversed(ends), strict=True
+            ):
+                length = math.hypot(far.x() - near.x(), far.y() - near.y())
+                if not released or length == 0:
+                    continue
+                center = near + (far - near) * (min(11.0, length / 3) / length)
+                circle = self._scene.addEllipse(
+                    QRectF(center.x() - 4, center.y() - 4, 8, 8),
+                    pen,
+                    QColor("#ffffff"),
+                )
+                circle.setData(0, "hinge")
+
+    def _draw_springs(
+        self, position: QPointF, springs: tuple[bool, ...], pen: QPen
+    ) -> None:
+        """Draw zigzags for translational and a spiral for rotational springs."""
+        x, z = position.x(), position.y()
+        zigzag = [
+            (0, 5),
+            (0, 8),
+            (5, 10),
+            (-5, 14),
+            (5, 18),
+            (-5, 22),
+            (0, 24),
+            (0, 27),
+        ]
+        horizontal, vertical, rotational = springs
+        paths = []
+        if vertical:
+            paths.append([(x + across, z + along) for across, along in zigzag])
+            paths.append([(x - 10, z + 27), (x + 10, z + 27)])
+        if horizontal:
+            paths.append([(x - along, z + across) for across, along in zigzag])
+            paths.append([(x - 27, z - 10), (x - 27, z + 10)])
+        if rotational:
+            spiral = [index * math.pi / 8 for index in range(25)]
+            paths.append(
+                [
+                    (
+                        x + (7 + angle) * math.cos(angle),
+                        z + (7 + angle) * math.sin(angle),
+                    )
+                    for angle in spiral
+                ]
+            )
+        for points in paths:
+            path = QPainterPath(QPointF(*points[0]))
+            for point in points[1:]:
+                path.lineTo(QPointF(*point))
+            item = self._scene.addPath(path, pen)
+            item.setData(0, "spring")
+
     def _draw_support(
         self, position: QPointF, dx: bool, dz: bool, ry: bool, pen: QPen
     ) -> None:
@@ -944,6 +1029,11 @@ class ModelCanvas2D(QGraphicsView):
             node_position = self._node_positions[node_id]
             offset_x = position.x() - node_position.x()
             offset_z = position.y() - node_position.y()
+            spring_x, spring_z, _ = self._support_springs[node_id]
+            if (spring_z and abs(offset_x) <= 12 and 8 <= offset_z <= 30) or (
+                spring_x and abs(offset_z) <= 12 and -30 <= offset_x <= -8
+            ):
+                return node_id
             if dx and dz:
                 hit = abs(offset_x) <= 15 and 3 <= offset_z <= 27
             elif dz:
@@ -1016,6 +1106,8 @@ class ModelCanvas2D(QGraphicsView):
         load: dict[str, object],
     ) -> float | None:
         load_type = load["type"]
+        if load_type == "self_weight":
+            return None
         if load_type == "node":
             anchor = self._node_positions[str(load["node"])]
             direction = str(load["direction"])

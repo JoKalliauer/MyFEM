@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON format_version field
 2026-12-05 19:45 CET: Copilot: Documents breaking 0.3 model format
+2026-12-21 23:27 CET: Claude Opus 5.6: Dates optional fields as 0.3.2026-12
 )
 
 # `format_version`
@@ -11,7 +12,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026"
+"format_version": "0.3.2026-12"
 ```
 
 | Type | Required | Default |
@@ -21,3 +22,8 @@ Identifies the model schema.
 New files are written with the canonical `0.3` version string. The 0.3 format
 is incompatible with 0.2 models and `.mfs` scripts; only 0.3 versions are
 accepted. Format-breaking changes require a new major/minor base.
+
+Version `0.3.2026-12` adds optional fields for beam releases, one-sided beams,
+support springs, prescribed displacements, self-weight, and second-order
+analysis. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+fields, so do not calculate newer models with them.

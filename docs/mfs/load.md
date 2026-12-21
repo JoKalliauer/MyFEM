@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented distributed, nodal and point loads, including defaults, directions, and cases
 2026-12-05 19:45 CET: Copilot: Documents global 3D force and moment axes
+2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
 )
 
 # `load node`
@@ -50,3 +51,21 @@ load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 
 | `case` | text | no | `default` |
 
 PyNite does not support distributed moment loads on a beam.
+
+# `load self_weight`
+
+Applies the weight `rho * A` to every beam as a uniform load.
+
+```text
+load self_weight [direction=DIRECTION] [factor=FACTOR] [case=CASE]
+```
+
+| Option | Required | Default |
+|---|---:|---|
+| `direction` | no | `FZ` in the x-z view, `FY` in the x-y view |
+| `factor` | no | `1`; `-1` for `FY` in the x-y view, where y points up |
+| `case` | no | `default` |
+
+The defaults act downward. `rho` is the weight per volume in N/m³ (steel:
+78500). All beams need a defined cross section; the assumed default section is
+rejected because its area is only a rigid placeholder.

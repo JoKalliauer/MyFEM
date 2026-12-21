@@ -21,6 +21,8 @@
 # 2026-12-04 23:49 CET: Copilot: Imports JSON models as MyFEM command scripts
 # 2026-12-05 19:45 CET: Copilot: Moves scripts to 3D planes and six load directions
 # 2026-12-05 22:04 CET: Copilot: Accepts the legacy 2D x-z projection declaration
+# 2026-12-21 23:27 CET: Claude Opus 5.6: Adds beam releases, tension/compression-only
+#   beams, support springs, prescribed displacements, self-weight, and analysis order
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -31,6 +33,15 @@ import shlex
 from pathlib import Path
 from typing import Literal
 
+from myfem.structural_options import (
+    AXIAL_FLAGS,
+    GLOBAL_DOFS,
+    LOCAL_DOFS,
+    analysis_order,
+    validate_beam_options,
+    validate_self_weight,
+    validate_support_options,
+)
 from myfem.versioning import FORMAT_VERSION, is_compatible_format_version
 
 _DEFAULT_MATERIAL = {
@@ -48,6 +59,11 @@ _DEFAULT_SECTION = {
     "I_T": 0.00000185,
 }
 _BEAM_SPLIT_TOLERANCE = 1e-6
+_RELEASE_OPTIONS = {
+    "release_start": "releases_start",
+    "release_end": "releases_end",
+}
+_SUPPORT_VALUE_OPTIONS = {"k_": "springs", "u_": "displacements"}
 
 
 def _parse_value(value: str) -> float | bool | str:
@@ -276,6 +292,13 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
         missing = next(beam_id for beam_id in beam_ids if beam_id not in beam_records)
         raise ValueError(f"Unknown beam {missing!r}")
 
+    for beam_id in beam_ids:
+        if any(beam_records[beam_id].get(flag) for flag in AXIAL_FLAGS):
+            raise ValueError(
+                f"Beam {beam_id!r} acts in tension or compression only and cannot "
+                "be split: its inner node would be unsupported once it goes slack"
+            )
+
     beam_ids_in_use = set(beam_records)
     splits: dict[str, tuple[str, str, float, float]] = {}
     for beam_id in beam_ids:
@@ -311,8 +334,15 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
                 raise ValueError(f"Beam command {beam_id!r} occurs more than once")
             found_beams.add(beam_id)
             left_id, right_id, _, _ = splits[beam_id]
-            left_tokens = [tokens[0], left_id, tokens[2], node_id, *tokens[4:]]
-            right_tokens = [tokens[0], right_id, node_id, tokens[3], *tokens[4:]]
+            # A release belongs to one original beam end; the new node stays rigid.
+            left_options = [
+                token for token in tokens[4:] if not token.startswith("release_end=")
+            ]
+            right_options = [
+                token for token in tokens[4:] if not token.startswith("release_start=")
+            ]
+            left_tokens = [tokens[0], left_id, tokens[2], node_id, *left_options]
+            right_tokens = [tokens[0], right_id, node_id, tokens[3], *right_options]
             transformed_lines.append(_script_line(left_tokens, indentation, comment))
             transformed_lines.append(_script_line(right_tokens, indentation))
             continue
@@ -586,6 +616,7 @@ class CommandScript:
         self._precision: dict[str, object] | None = None
         self._precision_options: set[str] = set()
         self._model_declared = False
+        self._analysis: dict[str, object] | None = None
 
     def execute(self, line: str) -> None:
         """Execute one command line."""
@@ -612,6 +643,8 @@ class CommandScript:
             self._combination(args)
         elif command == "precision":
             self._set_precision(args)
+        elif command == "analysis":
+            self._set_analysis(args)
         else:
             raise ValueError(f"Unknown command {command!r}")
 
@@ -682,7 +715,11 @@ class CommandScript:
     def _beam(self, args: list[str]) -> None:
         if len(args) < 3:
             raise ValueError("beam syntax: beam ID NODE_START NODE_END key=value...")
-        options = _required(_parse_options(args[3:]), (), ("material", "section"))
+        options = _required(
+            _parse_options(args[3:]),
+            (),
+            ("material", "section", *_RELEASE_OPTIONS, *AXIAL_FLAGS),
+        )
         node_start = self._find(self._nodes, args[1], "node")
         node_end = self._find(self._nodes, args[2], "node")
         start = tuple(_number(node_start[axis], axis) for axis in ("x", "y", "z"))
@@ -712,6 +749,25 @@ class CommandScript:
             beam["material_was_default"] = True
         if section_is_default:
             beam["section_was_default"] = True
+        for option_name, field in _RELEASE_OPTIONS.items():
+            if option_name in options:
+                requested = _identifier(options[option_name], option_name).split(",")
+                unknown = [dof for dof in requested if dof not in LOCAL_DOFS]
+                if unknown:
+                    raise ValueError(
+                        f"Option {option_name!r} accepts the local directions "
+                        f"{', '.join(LOCAL_DOFS)}; got {unknown[0]!r}"
+                    )
+                if len(set(requested)) != len(requested):
+                    raise ValueError(f"Option {option_name!r} repeats a direction")
+                beam[field] = [dof for dof in LOCAL_DOFS if dof in requested]
+        for flag in AXIAL_FLAGS:
+            value = options.get(flag, False)
+            if not isinstance(value, bool):
+                raise TypeError(f"Option {flag!r} must be true or false")
+            if value:
+                beam[flag] = True
+        validate_beam_options(beam)
         existing = next(
             (item for item in self._beams if item.get("id") == args[0]), None
         )
@@ -736,6 +792,11 @@ class CommandScript:
                 dof
                 for dof in ("DX", "DY", "DZ", "RX", "RY", "RZ")
                 if dof not in required_dofs
+            )
+            + tuple(
+                f"{prefix}{dof}"
+                for prefix in _SUPPORT_VALUE_OPTIONS
+                for dof in GLOBAL_DOFS
             ),
         )
         self._find(self._nodes, args[0], "node")
@@ -744,7 +805,16 @@ class CommandScript:
         }
         if any(not isinstance(value, bool) for value in dofs.values()):
             raise ValueError("Support options must be true or false")
-        support = {"node": args[0], **dofs}
+        support: dict[str, object] = {"node": args[0], **dofs}
+        for prefix, field in _SUPPORT_VALUE_OPTIONS.items():
+            values = {
+                dof: _number(options[f"{prefix}{dof}"], f"{prefix}{dof}")
+                for dof in GLOBAL_DOFS
+                if f"{prefix}{dof}" in options
+            }
+            if values:
+                support[field] = values
+        validate_support_options(support)
         existing = next(
             (item for item in self._supports if item.get("node") == args[0]),
             None,
@@ -757,10 +827,29 @@ class CommandScript:
             )
         _record(self._supports, support, "node")
 
+    def _self_weight(self, args: list[str]) -> None:
+        options = _required(_parse_options(args), (), ("direction", "factor", "case"))
+        # Gravity acts along +z in the x-z view (z down) and -y in the x-y view.
+        downward = ("FZ", 1.0) if self._view_plane == "xz" else ("FY", -1.0)
+        direction = _identifier(options.get("direction", downward[0]), "direction")
+        default_factor = downward[1] if direction == downward[0] else 1.0
+        self._loads.append(
+            {
+                "type": "self_weight",
+                "direction": direction,
+                "factor": _number(options.get("factor", default_factor), "factor"),
+                "case": _identifier(options.get("case", "default"), "case"),
+            }
+        )
+
     def _load(self, args: list[str]) -> None:
+        if args and args[0] == "self_weight":
+            self._self_weight(args[1:])
+            return
         if len(args) < 2:
             raise ValueError(
-                "load syntax: load node NODE, load point BEAM, or load distributed BEAM"
+                "load syntax: load node NODE, load point BEAM, "
+                "load distributed BEAM, or load self_weight"
             )
         load_type = args[0]
         if load_type == "node":
@@ -811,7 +900,8 @@ class CommandScript:
 
         if load_type != "distributed":
             raise ValueError(
-                "load syntax: load node NODE, load point BEAM, or load distributed BEAM"
+                "load syntax: load node NODE, load point BEAM, "
+                "load distributed BEAM, or load self_weight"
             )
         options = _required(
             _parse_options(args[2:]),
@@ -874,6 +964,15 @@ class CommandScript:
             self._precision[key] = number
         self._precision_options.update(options)
 
+    def _set_analysis(self, args: list[str]) -> None:
+        if self._analysis is not None:
+            raise ValueError("The analysis command may only appear once")
+        options = _required(_parse_options(args), ("order",))
+        order = _number(options["order"], "order")
+        if order not in (1, 2):
+            raise ValueError("Analysis order must be 1 or 2")
+        self._analysis = {"order": int(order)}
+
     @classmethod
     def _resolve_property(
         cls,
@@ -926,7 +1025,10 @@ class CommandScript:
                     "generated_default": True,
                 }
             ]
-        return {
+        for load in self._loads:
+            if load["type"] == "self_weight":
+                validate_self_weight(load, self._beams, self._sections)
+        model = {
             **self._data,
             "materials": self._materials,
             "sections": self._sections,
@@ -938,6 +1040,11 @@ class CommandScript:
             "precision": self._precision
             or {"absolute": 0.0, "relative": 1e-12, "defaulted": True},
         }
+        # First order is the default and stays implicit in the JSON file.
+        if self._analysis == {"order": 2}:
+            model["analysis"] = self._analysis
+        analysis_order(model)
+        return model
 
 
 def compile_commands(text: str, source_name: str = "<commands>") -> dict[str, object]:
@@ -1052,6 +1159,11 @@ def model_to_commands(data: object) -> str:
             tokens.append(f"material={identifier(beam, 'material', kind)}")
         if not beam.get("section_was_default"):
             tokens.append(f"section={identifier(beam, 'section', kind)}")
+        validate_beam_options(beam)
+        for option_name, field in _RELEASE_OPTIONS.items():
+            if beam.get(field):
+                tokens.append(f"{option_name}={','.join(beam[field])}")
+        tokens.extend(f"{flag}=true" for flag in AXIAL_FLAGS if beam.get(flag))
         lines.append(_script_line(tokens, ""))
     for support in records("supports"):
         kind = f"Support at node {support.get('node', '')!r}"
@@ -1061,6 +1173,12 @@ def model_to_commands(data: object) -> str:
             if not isinstance(value, bool):
                 raise TypeError(f"{kind} restraint {key!r} must be true or false")
             tokens.append(f"{key}={str(value).lower()}")
+        validate_support_options(support)
+        for prefix, field in _SUPPORT_VALUE_OPTIONS.items():
+            values = support.get(field, {})
+            tokens.extend(
+                f"{prefix}{dof}={values[dof]}" for dof in GLOBAL_DOFS if dof in values
+            )
         lines.append(_script_line(tokens, ""))
     for load in records("loads"):
         kind = f"Load {load.get('type', '')!r}"
@@ -1096,6 +1214,14 @@ def model_to_commands(data: object) -> str:
                 option(load, "position_end", kind),
                 f"case={identifier(load, 'case', kind)}",
             ]
+        elif load_type == "self_weight":
+            tokens = [
+                "load",
+                "self_weight",
+                f"direction={identifier(load, 'direction', kind)}",
+                option(load, "factor", kind),
+                f"case={identifier(load, 'case', kind)}",
+            ]
         else:
             raise ValueError(f"{kind} has an unsupported load type")
         lines.append(_script_line(tokens, ""))
@@ -1123,6 +1249,9 @@ def model_to_commands(data: object) -> str:
                 tokens.append(option(precision, key, "Precision"))
         if len(tokens) > 1:
             lines.append(_script_line(tokens, ""))
+
+    if analysis_order(data) == 2:
+        lines.append("analysis order=2")
 
     commands = "\n".join(lines) + "\n"
     compile_commands(commands, source_name="<imported JSON>")

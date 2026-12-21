@@ -6,6 +6,7 @@ Last Changes:
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-11-23 23:35 CET: Copilot: Documented 2D support symbols and reference-fiber markers
 2026-11-24 22:02 CET: Copilot: Renamed model orientation terminology to beams
+2026-12-21 23:27 CET: Claude Opus 5.6: Documented releases, springs, and prescribed displacements
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -38,3 +39,16 @@ The canvas displays the in-plane restraint degrees of freedom: `DX`, `DZ`, and
 hatched block for a fixed support, and roller symbols for a single restrained
 translation. Other in-plane combinations are marked directly at the node.
 Out-of-plane restraints (`DY`, `RX`, and `RZ`) are not shown in the 2D view.
+
+## Releases, springs, and prescribed displacements
+
+Beam releases use the local beam axes (`Dx` ... `Rz`). For beams in the x-z
+plane, local y is normal to the plane, so `Ry` is the in-plane hinge; in the
+x-y plane it is `Rz`. The canvas marks in-plane hinges with an open circle next
+to the released end.
+
+Support springs and prescribed displacements use the global axes. A positive
+prescribed displacement moves the node along the positive axis (`DZ` is
+downward in the x-z view); a positive rotation follows the right-hand rule. A
+spring reaction is `-k * displacement` and is reported with the support
+reactions. The canvas draws in-plane springs as zigzags or spirals.

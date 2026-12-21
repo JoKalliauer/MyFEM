@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Added the English MyFEM JSON manual
 2026-12-05 19:45 CET: Copilot: Documents view_plane for 3D models
+2026-12-21 23:27 CET: Claude Opus 5.6: Adds the optional analysis field
 )
 
 # MyFEM JSON Manual
@@ -26,5 +27,6 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `loads` | array | yes | [loads](loads.md) |
 | `load_combinations` | array | yes | [load_combinations](load_combinations.md) |
 | `precision` | object | no | [precision](precision.md) |
+| `analysis` | object `{"order": 2}` | no, default first order | [analysis](../mfs/analysis.md) |
 
 Stable string IDs are used for nodes and beams. IDs must be unique within their collection. Values in JSON use metres, newtons, pascals, kilograms, seconds, and radians.

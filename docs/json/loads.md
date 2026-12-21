@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented JSON loads and nodal/point load records
 2026-12-05 19:45 CET: Copilot: Documents 3D force and moment directions
+2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
 )
 
 # `loads`
@@ -24,3 +25,11 @@ N·m for moments. A beam point load's `position` (m) is measured from the beam
 start. `beam_distributed` supports `FX`, `FY`, and `FZ`; its values use N/m and
 its positions use m. Every load requires a string `case`. Distributed moments
 are not supported by PyNite.
+
+A self-weight load acts on every beam and has no target:
+
+```json
+{"type":"self_weight","direction":"FZ","factor":1.0,"case":"default"}
+```
+
+See [`load self_weight`](../mfs/load.md#load-self_weight).

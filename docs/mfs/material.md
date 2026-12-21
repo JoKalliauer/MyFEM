@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12
 Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the material command, implicit first-declared default, and explicit defaults needed to avoid ambiguity when adding materials
+2026-12-21 23:27 CET: Claude Opus 5.6: Corrects the unit of rho to N/m³, as used by the solver and exports
 )
 
 # `material`
@@ -20,6 +21,6 @@ All four properties are required for an explicitly named material. Duplicate IDs
 | `E` | Pa | yes | none |
 | `G` | Pa | yes | none |
 | `nu` | dimensionless | yes | none |
-| `rho` | kg/m³ | yes | none |
+| `rho` | N/m³ (weight per volume) | yes | none |
 
 If a beam selects `default`, MyFEM uses an explicitly named `default` material if present. Otherwise, it uses the first named material declared in the script. If no material is declared, MyFEM generates the fallback material automatically. Adding further named materials does not change which material acts as the implicit default.

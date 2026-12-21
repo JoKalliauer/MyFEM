@@ -11,6 +11,8 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-07 19:30 CET: Claude: Documented the complete SOFiSTiK model export, git clone, uv/Git setup and moving to other computers
 2026-12-10 18:05 CET: Johannes Kalliauer: Fixed header comments for GitHub rendering
 2026-12-15 12:00 CET: Claude: Documented Help > Update instructions > Update now, including forced updates
+2026-12-19 12:00 CET: Claude: Marked the IQ100 solver as planned
+2026-12-21 23:27 CET: Claude Opus 5.6: Documented hinges, springs, settlements, self-weight, and P-Delta
 -->
 
 # MyFEM
@@ -35,7 +37,7 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
                    |
           +--------+--------+
           |                 |
-       PyNite            IQ100
+       PyNite         IQ100 (planned)
           |                 |
           +--------+--------+
                    |
@@ -43,6 +45,9 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
                    |
              GUI / Export
 ```
+
+PyNite is the only solver implemented so far. IQ100 is planned as a second
+solver and is not implemented yet.
 
 ## Installation
 
@@ -148,6 +153,13 @@ On the first save of a new GUI model, the `.mfs` file receives version/date
 comments and `model 3D xz x=right z=down` at the top. This metadata is not
 added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
+
+Beam dialogs offer end releases (hinges) and tension- or compression-only
+behavior. Support dialogs offer a spring stiffness for each free direction and a
+prescribed displacement for each restrained one. **Load** can add the
+self-weight of all beams. **File > Second-order analysis (P-Delta)** switches
+between first- and second-order theory; see the
+[`analysis` manual](./docs/mfs/analysis.md) for its limits.
 
 ## Model-entry defaults
 
