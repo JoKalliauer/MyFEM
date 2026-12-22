@@ -29,6 +29,7 @@
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the convention command and the 2D x-y model declaration
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Adds f_y, W_pl_y, W_pl_z, A_web, and analysis plastic=true
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Adds inclined supports and background images; splits beams at existing nodes
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Writes planar models as 2D
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -1442,6 +1443,32 @@ def compile_script(source: Path) -> dict[str, object]:
     return compile_commands(source.read_text(encoding="utf-8"), source_name=str(source))
 
 
+def is_planar(data: dict[str, object], plane: str) -> bool:
+    """Return whether nodes, supports, and loads all stay in the drawing plane."""
+    axis = "y" if plane == "xz" else "z"
+    turning = {f"R{other}" for other in "XYZ" if other != axis.upper()}
+    outside = {f"D{axis.upper()}", *turning}
+    forces = {f"F{axis.upper()}", *(f"M{name[1]}" for name in turning)}
+
+    def records(key: str) -> list[dict[str, object]]:
+        value = data.get(key)
+        return [item for item in value if isinstance(item, dict)] if value else []
+
+    return (
+        not any(node.get(axis) for node in records("nodes"))
+        and all(
+            support.get(dof, True) for support in records("supports") for dof in outside
+        )
+        and not any(
+            support.get(key, {}).get(dof)
+            for support in records("supports")
+            for key in ("displacements", "rotation")
+            for dof in outside
+        )
+        and not any(load.get("direction") in forces for load in records("loads"))
+    )
+
+
 def model_to_commands(data: object) -> str:
     """Convert a compatible 3D MyFEM model dictionary to command text."""
     if not isinstance(data, dict):
@@ -1483,8 +1510,11 @@ def model_to_commands(data: object) -> str:
             raise ValueError(f"{kind} field {key!r} must be a non-empty string")
         return value
 
+    dimension = "2D" if is_planar(data, plane) else "3D"
     lines = [
-        "model 3D xz x=right z=down" if plane == "xz" else "model 3D xy x=right y=up"
+        f"model {dimension} xz x=right z=down"
+        if plane == "xz"
+        else f"model {dimension} xy x=right y=up"
     ]
     for material in records("materials"):
         if material.get("auto_generated"):

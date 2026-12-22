@@ -6,10 +6,13 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-06 12:00 CET: Claude Opus 5.5: Added cantilever reference with tip force and tip moment
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Declares the model as 2D
 
 # Cantilever, L = 3 m, clamped at N1, free at N2.
 # TIP_FORCE:  P = 10 kN in +FZ at N2 -> M = P*L, delta = P*L^3/(3*E*I)
 # TIP_MOMENT: M0 = -20 kNm in MY at N2 -> delta = -M0*L^2/(2*E*I)
+
+model 2D xz x=right z=down
 
 material steel E=210000000000 G=80770000000 nu=0.3 rho=78500
 section HEB300 A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185

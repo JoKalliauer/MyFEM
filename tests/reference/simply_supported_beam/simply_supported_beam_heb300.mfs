@@ -7,6 +7,9 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-11-22 18:40 CET: Copilot: Added replayable simply-supported beam commands
 # 2026-11-24 22:02 CET: Copilot: Changed model command to beam while retaining M1
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Declares the model as 2D
+
+model 2D xz x=right z=down
 
 # Model material and cross-section
 material steel E=210000000000 G=80770000000 nu=0.3 rho=78500

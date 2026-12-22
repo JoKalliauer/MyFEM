@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the support command and duplicate support handling
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents springs and prescribed displacements
 2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
+2026-12-22 02:11 CET: Claude Opus 5.6: Documents angle units in the dialog
 )
 
 # `support`
@@ -58,7 +59,8 @@ This roller moves along a slope of 30°. In the x-z view, use `rotate_RY`; in th
 view, use `rotate_RZ`. A positive angle turns the support counterclockwise on the
 screen. The three values form one rotation vector: the support turns about its
 direction by its length (right-hand rule). With a single value, this is a
-rotation about that global axis. The GUI dialog shows the angles in degrees.
+rotation about that global axis. Scripts always use rad; the GUI dialog also accepts
+degrees, gon, and full turns.
 
 The results list the reactions of all supports in global directions (`FX`, ...), and
 those of inclined supports also along their own axes (`fx`, ...). Loads and nodal

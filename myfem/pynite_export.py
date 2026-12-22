@@ -29,6 +29,7 @@
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Reduces plastic moments by the axial force
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Adds the shear deformation of beams
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Solves inclined supports in their own axes
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Prints the deflection line of each beam
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -2310,6 +2311,20 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                     f"  dy max/min: {_format_result(pynite_beam.max_deflection('dy', combination_id), scales['length'], 0.001)} / "
                     f"{_format_result(pynite_beam.min_deflection('dy', combination_id), scales['length'], 0.001)} mm"
                 )
+                shape = []
+                for position in (index / 20 for index in range(21)):
+                    local = [
+                        pynite_beam.deflection(name, length * position, combination_id)
+                        for name in ("dx", "dy", "dz")
+                    ]
+                    moved = [
+                        0.0 if _below_precision(value, scales["length"]) else 1000 * value
+                        for value in (float(value) for value in axes.T @ local)
+                    ]
+                    shape.append(
+                        " ".join(f"{value + 0.0:.6g}" for value in (position, *moved))
+                    )
+                print("  Deflection line: " + "; ".join(shape))
             for direction, stiffness in beam_data.get("bedding", {}).items():
                 pressures = [
                     stiffness * getattr(node, direction)[combination_id]

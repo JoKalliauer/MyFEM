@@ -32,6 +32,7 @@
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Draws collapse mechanisms with their plastic hinges
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Selects several nodes and beams by Ctrl+click or a frame
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Draws inclined supports and a background image
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Draws deflections, values, and envelopes; all beams share one scale
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -53,8 +54,16 @@ from PySide6.QtGui import (
     QPolygonF,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QApplication, QGraphicsScene, QGraphicsView, QRubberBand
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsScene,
+    QGraphicsSimpleTextItem,
+    QGraphicsView,
+    QRubberBand,
+    QToolTip,
+)
 
+from myfem.beam_results import Deflections
 from myfem.buckling_results import BucklingShape
 from myfem.structural_options import STRAIN_LOADS
 from myfem.transform import support_axes
@@ -79,9 +88,21 @@ _REACTION_COLOR = "#2e7d32"
 _REACTION_ARROW_LENGTH = 42.0
 _BUCKLING_COLOR = "#d84315"
 _BUCKLING_AMPLITUDE = 45.0
+_DIAGRAM_COLOR = "#7b1fa2"
+_DEFLECTION_COLOR = "#00796b"
 _EXTEND_SELECTION = (
     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
 )
+
+
+def _smooth_path(points: list[QPointF]) -> QPainterPath:
+    """Return a smooth curve through all points."""
+    path = QPainterPath(points[0])
+    for index, (tail, tip) in enumerate(itertools.pairwise(points)):
+        before = points[max(index - 1, 0)]
+        after = points[min(index + 2, len(points) - 1)]
+        path.cubicTo(tail + (tip - before) / 6, tip - (after - tail) / 6, tip)
+    return path
 
 
 class ModelCanvas2D(QGraphicsView):
@@ -122,6 +143,11 @@ class ModelCanvas2D(QGraphicsView):
         self._loads: list[dict[str, object]] = []
         self._support_reactions: dict[str, tuple[float, float]] = {}
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
+        self._lower_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
+        self._extremes: dict[str, dict[str, tuple[float, float]]] = {}
+        self._deflections: Deflections = {}
+        self._beam_lengths: dict[str, float] = {}
+        self._values_visible = True
         self._result_diagram: str | None = None
         self._beam_axes: dict[str, dict[str, tuple[float, float, float]]] = {}
         self._shear_drawing: Literal["axes", "forces"] = "forces"
@@ -136,6 +162,7 @@ class ModelCanvas2D(QGraphicsView):
         self._frame = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
         self._pending_node_id: str | None = None
         self.setMinimumSize(360, 300)
+        self.viewport().setMouseTracking(True)
         self.set_model(None)
         self.centerOn(0, 0)
 
@@ -217,6 +244,10 @@ class ModelCanvas2D(QGraphicsView):
         self._loads = []
         self._support_reactions = {}
         self._beam_diagrams = {}
+        self._lower_diagrams = {}
+        self._extremes = {}
+        self._deflections = {}
+        self._beam_lengths = {}
         self._result_diagram = None
         self._buckling_shape = None
         self._scene.clear()
@@ -275,6 +306,7 @@ class ModelCanvas2D(QGraphicsView):
                     "Each model beam must have an id and reference existing nodes"
                 )
             self._beam_endpoints.append((identifier, start_id, end_id))
+            self._beam_lengths[identifier] = float(record.get("length", 1.0))
             # Local y is out of plane in x-z; local z is out of plane in x-y.
             hinge = "Ry" if self._view_plane == "xz" else "Rz"
             self._beam_hinges[identifier] = (
@@ -415,10 +447,28 @@ class ModelCanvas2D(QGraphicsView):
         self,
         diagrams: dict[str, dict[str, list[tuple[float, float]]]],
         axes: dict[str, dict[str, tuple[float, float, float]]] | None = None,
+        extremes: dict[str, dict[str, tuple[float, float]]] | None = None,
+        lower: dict[str, dict[str, list[tuple[float, float]]]] | None = None,
     ) -> None:
-        """Set sampled internal forces in kN or kNm and the local beam axes."""
+        """Set sampled internal forces in kN or kNm and the local beam axes.
+
+        ``extremes`` holds the exact maximum and minimum of each diagram. For an
+        envelope, ``diagrams`` are the upper and ``lower`` the lower limits.
+        """
         self._beam_diagrams = diagrams
         self._beam_axes = axes or {}
+        self._extremes = extremes or {}
+        self._lower_diagrams = lower or {}
+        self._redraw_model()
+
+    def set_deflections(self, deflections: Deflections) -> None:
+        """Set global displacements in mm along the beams."""
+        self._deflections = deflections
+        self._redraw_model()
+
+    def set_values_visible(self, visible: bool) -> None:
+        """Show or hide the numbers at the result diagrams."""
+        self._values_visible = visible
         self._redraw_model()
 
     @property
@@ -455,7 +505,7 @@ class ModelCanvas2D(QGraphicsView):
         return side if along >= -1e-6 else -side
 
     def set_result_diagram(self, diagram: str | None) -> None:
-        """Select one of the N, V, or M diagrams."""
+        """Select an internal force, or ``u`` for the deflection line."""
         self._result_diagram = diagram
         self._redraw_model()
 
@@ -501,6 +551,16 @@ class ModelCanvas2D(QGraphicsView):
     def _redraw_model(self) -> None:
         self._scene.clear()
         self._draw_background()
+        name = self._result_diagram
+        largest = max(
+            (
+                abs(value)
+                for diagrams in (self._beam_diagrams, self._lower_diagrams)
+                for diagram in diagrams.values()
+                for _, value in diagram.get(name or "", [])
+            ),
+            default=0.0,
+        )
         self._draw_grid()
         beam_pen = QPen(QColor("#26384d"), 3)
         fiber_pen = QPen(QColor(_REFERENCE_FIBER_COLOR), 1)
@@ -532,13 +592,17 @@ class ModelCanvas2D(QGraphicsView):
                     start.y() + unit_z * dash_end + offset_z,
                     fiber_pen,
                 )
-            if self._result_diagram is not None:
-                samples = self._beam_diagrams.get(beam_id, {}).get(self._result_diagram)
-                if samples:
-                    side = self._diagram_side(beam_id, self._result_diagram)
-                    self._draw_result_diagram(
-                        start, end, [(position, side * v) for position, v in samples]
-                    )
+            if name is not None:
+                for upper, diagrams in (
+                    (True, self._beam_diagrams),
+                    (False, self._lower_diagrams),
+                ):
+                    samples = diagrams.get(beam_id, {}).get(name)
+                    if samples:
+                        self._draw_result_diagram(beam_id, start, end, samples, largest)
+                        self._draw_diagram_values(
+                            beam_id, start, end, samples, largest, upper
+                        )
 
         self._draw_strain_labels()
         for load in self._loads:
@@ -584,6 +648,8 @@ class ModelCanvas2D(QGraphicsView):
 
         self._draw_hinges()
         self._draw_buckling_shape()
+        if self._result_diagram == "u":
+            self._draw_deflections()
         for node_id, dx, projected_translation, projected_rotation in self._supports:
             pen = (
                 QPen(QColor("#e67700"), 2.5)
@@ -662,47 +728,206 @@ class ModelCanvas2D(QGraphicsView):
 
     def _draw_result_diagram(
         self,
+        beam_id: str,
         start: QPointF,
         end: QPointF,
         samples: list[tuple[float, float]],
+        largest: float,
     ) -> None:
-        dx = end.x() - start.x()
-        dz = end.y() - start.y()
-        length = math.hypot(dx, dz)
-        if length == 0 or not samples:
+        """Draw one diagram; all beams share the scale given by ``largest``."""
+        if start == end:
             return
-        unit_x = dx / length
-        unit_z = dz / length
-        normal_x = -unit_z
-        normal_z = unit_x
-        values = [value for _position, value in samples]
-        maximum_value = max((abs(value) for value in values), default=0.0)
-        scale = 60.0 / maximum_value if maximum_value > 1e-12 else 0.0
-        pen = QPen(QColor("#7b1fa2"), 2)
+        pen = QPen(QColor(_DIAGRAM_COLOR), 2)
         pen.setCosmetic(True)
-        brush = QBrush(QColor("#7b1fa2"))
-        points: list[QPointF] = []
-        for position, value in samples:
-            fraction = max(0.0, min(1.0, position / 10.0))
-            point = QPointF(
-                start.x() + dx * fraction,
-                start.y() + dz * fraction,
-            )
-            points.append(
-                QPointF(
-                    point.x() + normal_x * value * scale,
-                    point.y() + normal_z * value * scale,
-                )
-            )
-        if len(points) > 1:
-            for tail, tip in itertools.pairwise(points):
-                self._scene.addLine(tail.x(), tail.y(), tip.x(), tip.y(), pen)
+        brush = QBrush(QColor(_DIAGRAM_COLOR))
+        points = [
+            self._diagram_point(beam_id, start, end, sample, largest)
+            for sample in samples
+        ]
+        for tail, tip in itertools.pairwise(points):
+            self._scene.addLine(tail.x(), tail.y(), tip.x(), tip.y(), pen)
         for point in points:
             self._scene.addEllipse(
-                QRectF(point.x() - 2.5, point.y() - 2.5, 5, 5),
-                pen,
-                brush,
+                QRectF(point.x() - 2.5, point.y() - 2.5, 5, 5), pen, brush
             )
+
+    def _diagram_point(
+        self,
+        beam_id: str,
+        start: QPointF,
+        end: QPointF,
+        sample: tuple[float, float],
+        largest: float,
+        beyond: float = 0.0,
+    ) -> QPointF:
+        """Return the place of a sample, optionally some pixels further outside."""
+        position, value = sample
+        along = end - start
+        length = math.hypot(along.x(), along.y())
+        height = value * self._diagram_side(beam_id, str(self._result_diagram))
+        offset = 60.0 * height / largest if largest > 1e-12 else 0.0
+        offset += math.copysign(beyond, height)
+        normal = QPointF(-along.y(), along.x()) / length
+        return start + along * min(max(position / 10, 0.0), 1.0) + normal * offset
+
+    def _draw_diagram_values(
+        self,
+        beam_id: str,
+        start: QPointF,
+        end: QPointF,
+        samples: list[tuple[float, float]],
+        largest: float,
+        upper: bool,
+    ) -> None:
+        """Write the extreme values and the values at the beam ends."""
+        if not self._values_visible or start == end:
+            return
+        values = [value for _, value in samples]
+        limit = max(map(abs, values))
+        if limit < 0.005:
+            return
+        exact = self._extremes.get(beam_id, {}).get(str(self._result_diagram))
+        shown = list(samples)
+        if max(values) - min(values) < 0.005 * limit:
+            chosen = [len(samples) // 2]
+        else:
+            highest, lowest = values.index(max(values)), values.index(min(values))
+            chosen = [highest, lowest, 0, len(samples) - 1]
+            if self._lower_diagrams:
+                chosen.pop(1 if upper else 0)
+            if exact is not None:
+                if highest in chosen:
+                    shown[highest] = (samples[highest][0], exact[0])
+                if lowest in chosen:
+                    shown[lowest] = (samples[lowest][0], exact[1])
+        written: list[tuple[float, float]] = []
+        for index in chosen:
+            position, value = shown[index]
+            if abs(value) < 0.005 or any(
+                abs(position - other) < 1.5 and abs(value - number) < 0.1 * limit
+                for other, number in written
+            ):
+                continue
+            written.append((position, value))
+            tip = self._diagram_point(beam_id, start, end, samples[index], largest)
+            outside = self._diagram_point(
+                beam_id, start, end, samples[index], largest, 1.0
+            )
+            self._draw_value(tip, outside - tip, f"{value:.2f}", _DIAGRAM_COLOR)
+
+    def _draw_value(
+        self, tip: QPointF, direction: QPointF, text: str, color: str
+    ) -> None:
+        """Write a value beside ``tip``, further outside if there is text already."""
+        label = QGraphicsSimpleTextItem(text)
+        label.setData(0, "result_value")
+        label.setBrush(QColor(color))
+        label.setZValue(2)
+        for distance in (11.0, 20.0, 29.0, 38.0):
+            place = tip + direction * distance
+            label.setPos(place - label.boundingRect().center())
+            if not any(
+                isinstance(item, QGraphicsSimpleTextItem)
+                for item in self._scene.items(label.sceneBoundingRect())
+            ):
+                break
+        paper = self._scene.addRect(
+            label.sceneBoundingRect(),
+            QPen(Qt.PenStyle.NoPen),
+            QBrush(QColor(255, 255, 255, 190)),
+        )
+        paper.setZValue(1)
+        self._scene.addItem(label)
+
+    def _draw_deflections(self) -> None:
+        """Draw the deflection line; its largest displacement has a fixed size."""
+
+        def projected(point: tuple[float, float, float, float]) -> QPointF:
+            _, dx, dy, dz = point
+            return QPointF(dx, dz if self._view_plane == "xz" else -dy)
+
+        sizes = {
+            beam_id: [
+                math.hypot(projected(point).x(), projected(point).y())
+                for point in points
+            ]
+            for beam_id, points in self._deflections.items()
+        }
+        largest = max((max(size) for size in sizes.values()), default=0.0)
+        if largest <= 0:
+            return
+        pen = QPen(QColor(_DEFLECTION_COLOR), 2.5)
+        pen.setCosmetic(True)
+        written: list[QPointF] = []
+        for beam_id, start_id, end_id in self._beam_endpoints:
+            if beam_id not in sizes:
+                continue
+            start, end = self._node_positions[start_id], self._node_positions[end_id]
+            places = [
+                start
+                + (end - start) * point[0]
+                + projected(point) * (_BUCKLING_AMPLITUDE / largest)
+                for point in self._deflections[beam_id]
+            ]
+            self._scene.addPath(_smooth_path(places), pen).setData(0, "deflection")
+            size = max(sizes[beam_id])
+            index = sizes[beam_id].index(size)
+            # Beams that share the node with the largest displacement share the label.
+            if (
+                self._values_visible
+                and size >= max(0.005, 0.01 * largest)
+                and all((places[index] - p).manhattanLength() > 15 for p in written)
+            ):
+                written.append(places[index])
+                direction = projected(self._deflections[beam_id][index]) / size
+                self._draw_value(
+                    places[index], direction, f"{size:.2f} mm", _DEFLECTION_COLOR
+                )
+
+    def _values_at(self, position: QPointF) -> str:
+        """Return the results at the calculated point of a beam near the pointer."""
+        name = self._result_diagram
+        beam_id = self._nearest_beam(position) if name is not None else None
+        if beam_id is None:
+            return ""
+        ends = next(
+            record[1:] for record in self._beam_endpoints if record[0] == beam_id
+        )
+        start, end = (self._node_positions[node_id] for node_id in ends)
+        along = end - start
+        share = QPointF.dotProduct(position - start, along) / QPointF.dotProduct(
+            along, along
+        )
+        if name == "u":
+            points = self._deflections.get(beam_id)
+            if not points:
+                return ""
+            nearest = min(points, key=lambda point: abs(point[0] - share))
+            place = nearest[0]
+            text = "\n".join(
+                f"{axis} = {value:.2f} mm"
+                for axis, value in zip(("u_x", "u_y", "u_z"), nearest[1:], strict=True)
+                if axis != ("u_y" if self._view_plane == "xz" else "u_z") or value
+            )
+        else:
+            values: list[float] = []
+            place = 0.0
+            for diagrams in (self._beam_diagrams, self._lower_diagrams):
+                samples = diagrams.get(beam_id, {}).get(str(name), [])
+                if samples:
+                    place = min(
+                        (p for p, _ in samples), key=lambda p: abs(p / 10 - share)
+                    )
+                    # Two samples lie at both sides of a jump.
+                    values += [v for p, v in samples if abs(p - place) < 1e-4]
+            if not values:
+                return ""
+            place /= 10
+            unit = "kN" if str(name)[0] in "NV" else "kNm"
+            shown = dict.fromkeys(f"{value:.2f}" for value in values)
+            text = f"{name} = {' / '.join(shown)} {unit}"
+        distance = f"{place * self._beam_lengths.get(beam_id, 1.0):.4g}"
+        return f"{beam_id}, {distance} m from {ends[0]}\n{text}"
 
     def _draw_strain_labels(self) -> None:
         """Write temperature and prestress loads next to their beams."""
@@ -777,12 +1002,7 @@ class ModelCanvas2D(QGraphicsView):
                     )
                     marker.setData(0, "plastic_hinge")
                 continue
-            path = QPainterPath(points[0])
-            for index, (tail, tip) in enumerate(itertools.pairwise(points)):
-                before = points[max(index - 1, 0)]
-                after = points[min(index + 2, len(points) - 1)]
-                path.cubicTo(tail + (tip - before) / 6, tip - (after - tail) / 6, tip)
-            self._scene.addPath(path, pen).setData(0, "buckling")
+            self._scene.addPath(_smooth_path(points), pen).setData(0, "buckling")
 
         caption = self._buckling_caption
         translations = (
@@ -1717,6 +1937,9 @@ class ModelCanvas2D(QGraphicsView):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._frame_origin is None:
+            if self._result_diagram is not None:
+                text = self._values_at(self.mapToScene(event.position().toPoint()))
+                QToolTip.showText(event.globalPosition().toPoint(), text, self)
             super().mouseMoveEvent(event)
             return
         position = event.position().toPoint()

@@ -43,6 +43,7 @@
 #   and matches the current x-z/x-y GUI instructions
 # 2026-12-15 12:00 CET: Claude: Tests the "Update now" button and update flow
 # 2026-12-16 10:30 CET: Claude: Tests forcing the update over local changes
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Covers 2D as default and angles in rad
 # 2026-12-21 23:27 CET: Claude Opus 5.6: Tests hinge, spring, self-weight, and P-Delta input
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Tests the buckling menu, shapes, and warnings
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Tests imperfections, I_w, and load heights
@@ -90,6 +91,7 @@ from PySide6.QtWidgets import (
     QTextBrowser,
 )
 
+from myfem.beam_results import read_beam_results
 from myfem.gui.__main__ import _configure_wayland_textinput_logging
 from myfem.gui.main_window import (
     MainWindow,
@@ -143,7 +145,7 @@ def test_gui_command_is_saved_and_generates_json(
     display_version = _application_version().split("_", maxsplit=1)[0]
     assert saved_lines[0] == (f"# Created with MyFEM GUI version {display_version}")
     assert saved_lines[1].startswith("# Created: ")
-    assert saved_lines[2] == "model 3D xz x=right z=down"
+    assert saved_lines[2] == "model 2D xz x=right z=down"
     assert saved_lines[3] == "node N1 x=0 z=0"
 
     output_path = script_path.with_suffix(".json")
@@ -954,7 +956,7 @@ def test_node_context_menu_creates_or_edits_support_at_that_node(
     assert support_actions == ["Add support", "Edit support"]
     assert window.script_editor.toPlainText().splitlines() == [
         "node N1 x=0 z=0",
-        "support N1 DX=true DY=true DZ=true RX=true RY=true RZ=true",
+        "support N1 DX=true DZ=true RY=true",
     ]
     window.script_editor.document().setModified(False)
     window.close()
@@ -963,7 +965,7 @@ def test_node_context_menu_creates_or_edits_support_at_that_node(
 def test_editing_support_with_all_restraints_free_removes_it(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = "node N1 x=0 z=0\nsupport N1 DX=true DZ=true RY=false"
+    original = "model 3D xz x=right z=down\nnode N1 x=0 z=0\nsupport N1 DX=true DZ=true RY=false"
     window = MainWindow()
     window.script_editor.setPlainText(original)
     window.script_editor.document().setModified(False)
@@ -986,7 +988,10 @@ def test_editing_support_with_all_restraints_free_removes_it(
     monkeypatch.setattr(QDialog, "exec", release_support)
     window.edit_support("N1")
 
-    assert window.script_editor.toPlainText() == "node N1 x=0 z=0"
+    assert (
+        window.script_editor.toPlainText()
+        == "model 3D xz x=right z=down\nnode N1 x=0 z=0"
+    )
     window.undo_action.trigger()
     assert window.script_editor.toPlainText() == original
     window.script_editor.document().setModified(False)
@@ -997,7 +1002,7 @@ def test_adding_support_with_all_restraints_free_adds_nothing(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = MainWindow()
-    window.script_editor.setPlainText("node N1 x=0 z=0")
+    window.script_editor.setPlainText("model 3D xz x=right z=down\nnode N1 x=0 z=0")
     window.script_editor.document().setModified(False)
 
     def accept_unrestrained_support(dialog: QDialog) -> QDialog.DialogCode:
@@ -1018,7 +1023,10 @@ def test_adding_support_with_all_restraints_free_adds_nothing(
     monkeypatch.setattr(QDialog, "exec", accept_unrestrained_support)
     window.add_support("N1")
 
-    assert window.script_editor.toPlainText() == "node N1 x=0 z=0"
+    assert (
+        window.script_editor.toPlainText()
+        == "model 3D xz x=right z=down\nnode N1 x=0 z=0"
+    )
     assert not window.undo_action.isEnabled()
     window.close()
 
@@ -1466,7 +1474,7 @@ def test_beam_diagrams_are_parsed_from_output(
         encoding="utf-8",
     )
 
-    diagrams = MainWindow._read_beam_diagrams(output_path)
+    diagrams = read_beam_results(output_path)["SLS"].diagrams
     assert diagrams["B1"]["N"] == [(0.0, 0.0), (1.0, -1.0), (2.0, -2.0)]
     assert diagrams["B1"]["V"][2] == (2.0, 2.0)
     assert diagrams["B1"]["M"][1] == (1.0, 5.0)
@@ -1672,7 +1680,7 @@ def test_support_reactions_are_parsed_from_output(
         encoding="utf-8",
     )
 
-    assert MainWindow._read_support_reactions(output_path) == {
+    assert read_beam_results(output_path)["SLS"].reactions == {
         "N1": (12.34, -40.0),
         "N2": (-1.25, 40.0),
     }
@@ -1704,13 +1712,14 @@ def test_xy_support_reactions_use_global_fy_component(
 ) -> None:
     output_path = tmp_path / "model.out"
     output_path.write_text(
+        "=== RESULTS: SLS ===\n"
         "--- Support reactions ---\n"
         "N1: FX=12.34 kN, FZ=-40.00 kN, FY=25.50 kN\n"
         "--- Beam results ---\n",
         encoding="utf-8",
     )
 
-    assert MainWindow._read_support_reactions(output_path, "xy") == {
+    assert read_beam_results(output_path, "xy")["SLS"].reactions == {
         "N1": (12.34, 25.5)
     }
 
@@ -2329,6 +2338,7 @@ def test_update_offers_to_force_over_local_changes(
 
 
 _OPTION_SCRIPT = (
+    "model 3D xz x=right z=down\n"
     "material steel E=210E9 G=80.77E9 nu=0.3 rho=78500\n"
     "section S A=0.01 I_yy=0.0001 I_zz=0.0001 I_T=0.0001\n"
     "node N1 x=0 z=0\nnode N2 x=4 z=0\n"
@@ -2739,7 +2749,7 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
             if isinstance(item, QGraphicsLineItem) and item.pen().color().name() == pen
         )
 
-    assert visible() == ["N", "V", "M"]
+    assert visible() == ["N", "V", "M", "u"]
     window.result_v_button.click()
     assert window.canvas_2d._result_diagram == "Vz"
     assert "Not shown in 2D: Mz, Vy" in window.statusBar().currentMessage()
@@ -2757,7 +2767,7 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
 
     monkeypatch.setattr(QDialog, "exec", choose)
     window.show_preferences()
-    assert visible() == ["N", "Vy", "Vz", "T", "My", "Mz"]
+    assert visible() == ["N", "Vy", "Vz", "T", "My", "Mz", "u"]
     assert window._active_result_diagram is None
     window.result_buttons["Vz"].click()
     # Vz is positive in the first half, and local z points down.
@@ -2954,7 +2964,7 @@ def test_transform_dialogs(
     window.script_editor.undo()
 
     window.canvas_2d.select_all()
-    entries, choices, copy = {"transform_angle": "180/2"}, {}, False
+    entries, choices, copy = {"transform_angle": "1,57"}, {}, False
     window.transform_actions["rotate"].trigger()
     model = compile_commands(window.script_editor.toPlainText())
     assert [(node["x"], node["z"]) for node in model["nodes"]] == [
@@ -2965,7 +2975,7 @@ def test_transform_dialogs(
     assert (model["loads"][0]["direction"], model["loads"][0]["value"]) == ("FZ", -1000)
 
     assert not messages
-    entries = {"transform_angle": "30"}
+    entries = {"transform_angle": "rad(30)"}
     window.script_editor.appendPlainText(
         "node N9 x=9 z=9\nsupport N9 DX=false DZ=true RY=true"
     )
@@ -3049,7 +3059,7 @@ def test_inclined_support_dialog_symbol_and_reactions(
     assert canvas._nearest_support(QPointF(120, 18)) == "N2"
 
     def turn(dialog: QDialog) -> None:
-        _number(dialog, "edit_support_rotate_ry", 90.0)
+        _number(dialog, "edit_support_rotate_ry", math.pi / 2)
         _press_ok(dialog)
         dialog.setResult(QDialog.DialogCode.Accepted)
 

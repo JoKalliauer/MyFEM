@@ -6,10 +6,13 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-06 12:00 CET: Claude Opus 5.5: Added two-span continuous beam reference
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Declares the model as 2D
 
 # Two equal spans L = 6 m with uniform load q = 10 kN/m in +FZ.
 # End reactions 3*q*L/8, middle reaction 5*q*L/4,
 # support moment -q*L^2/8, span moment 9*q*L^2/128.
+
+model 2D xz x=right z=down
 
 material steel E=210000000000 G=80770000000 nu=0.3 rho=78500
 section HEB300 A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185

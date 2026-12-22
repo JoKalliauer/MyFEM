@@ -13,6 +13,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-22 00:55 CET: Claude Opus 5.6: Changed N, V, and Mz to right-handed signs; documented diagrams
 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
 2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
+2026-12-22 02:11 CET: Claude Opus 5.6: Documents deflections, envelopes, and the diagram scale
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -114,6 +115,12 @@ message names internal forces that are not shown.
   moves the line in its own direction. The alternative draws them along the local
   axis (TU Graz), so a positive `Vz` is drawn towards +z.
 * `N` and `T` are drawn towards the reference fiber if positive.
+* All beams of a model share one scale, set by the largest value of the diagram.
+* The envelope shows the largest and smallest value of all load combinations at each
+  position. It has no reactions or deflections, because their components belong
+  together.
+* The deflection line is exaggerated, but its labels show true displacements in mm
+  within the drawing plane, at 21 points per beam.
 * If the local axis is normal to the canvas, the side has no meaning.
 
 ## Temperature, prestress, and bedding

@@ -23,6 +23,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 01:29 CET: Claude Opus 5.6: Documented copying, rotating, mirroring, and formulas
 2026-12-22 01:49 CET: Claude Opus 5.6: Documented the Analysis menu, inclined supports, scaling, intersecting, and background images
 2026-12-22 01:56 CET: Claude Opus 5.6: Documented the support dialog of 2D models
+2026-12-22 02:11 CET: Claude Opus 5.6: Documented angle units, combinations, deflections, and values
 -->
 
 # MyFEM
@@ -150,7 +151,7 @@ Click a node, beam, or support to select it;
 the selected object is highlighted. Double-click to edit it. Node coordinates,
 beam endpoints and material/section references, and support restraints can be
 edited; support dialogs expose all six translational and rotational restraints, or only
-the three in the drawing plane if the script declares [`model 2D`](./docs/mfs/model.md).
+the three in the drawing plane for a [2D model](./docs/mfs/model.md), which is the default.
 Changes remain recorded in the `.mfs` script. Choose the x-z or x-y
 canvas projection with the `.mfs` model declaration. Off-plane node coordinates
 remain editable in the node dialog. On WSLg, Qt may require `libxcb-cursor0`.
@@ -162,7 +163,7 @@ Deleting a node also removes connected beams, their loads, nodal loads, and any
 support at the node.
 
 On the first save of a new GUI model, the `.mfs` file receives version/date
-comments and `model 3D xz x=right z=down` at the top. This metadata is not
+comments and, unless it is declared, `model 2D xz x=right z=down` at the top (`3D` if the model leaves the plane). This metadata is not
 added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
 
@@ -208,10 +209,21 @@ menu changes the selection, or the whole model if nothing is selected:
 **Edit > Background image** shows a [plan or photo behind the model](./docs/mfs/background.md);
 two clicks on points with a known distance set its scale.
 
-Number fields accept formulas such as `5*2.5^2/8`, with `+ - * / ^`, brackets, `pi`,
+Number fields accept formulas such as `5*2.5^2/8`, with `+ - * / ^`, brackets, `pi`, `tau`,
 `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `abs`, `rad`, and `deg`. Angles
 are in radians: `3*sin(rad(30))`. Both `.` and `,` are decimal separators. The script
 stores the value, not the formula.
+
+Angle fields start in rad; choose `°`, `gon`, or `τ` (full turns, so 0.25 τ = 100 gon)
+next to the field, or another start unit in the preferences. In rad, two decimals are
+enough for multiples of `pi/2`: entries from 1.57 to 1.58 become `pi/2`. Angles that
+are written in a script do not snap.
+
+After a calculation, the toolbar shows the results of one load combination. With
+several combinations, choose one or the **Envelope (max/min)** of the internal forces.
+**u** draws the deflection line; it needs a defined material and cross section. **1.2**
+switches the values at the diagrams on and off. Pointing at a beam shows the values at
+the nearest calculated point.
 
 **Settings > Preferences** shows where the settings are stored, switches between the 2D diagrams `N`, `V`, `M` and the 3D
 diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`, and sets how signs are shown. See the

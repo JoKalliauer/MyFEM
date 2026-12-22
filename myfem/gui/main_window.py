@@ -39,6 +39,7 @@
 #   accepts formulas in number fields; shows the settings file instead of a default directory
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Adds the Analysis menu, inclined supports, scaling, intersecting, and background images
 # 2026-12-22 01:56 CET: Claude Opus 5.6: Shows only in-plane support directions for 2D models
+# 2026-12-22 02:11 CET: Claude Opus 5.6: 2D by default, angle units, and results per load combination
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -109,6 +110,7 @@ from PySide6.QtWidgets import (
 )
 from sofistik_converter import write_dat
 
+from myfem.beam_results import CombinationResult, envelope, read_beam_results
 from myfem.buckling_results import (
     BucklingResult,
     InfluenceLine,
@@ -123,6 +125,7 @@ from myfem.config import (
     load_user_config,
     save_user_config,
 )
+from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.editor_2d import ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.intersect import intersect_beams
@@ -137,6 +140,7 @@ from myfem.script import (
     delete_beam_from_script,
     delete_node_from_script,
     delete_support_from_script,
+    is_planar,
     model_to_commands,
     split_beams_at_node,
     write_model,
@@ -185,7 +189,9 @@ _RESULT_BUTTONS = {
     "T": "Torsional moment",
     "My": "Bending moment about local y",
     "Mz": "Bending moment about local z",
+    "u": "Deflection line in mm",
 }
+_ENVELOPE = "\0envelope"  # No load combination can have this name.
 _COLLAPSE = "\0collapse "
 _MOTION = "\0motion"  # Shape list key that no load combination can have.
 _AXES = ("DX", "DY", "DZ")
@@ -202,9 +208,13 @@ _GUI_INSTRUCTIONS = (
     "beams; the Edit menu copies, moves, rotates, mirrors, and scales them, "
     "and connects crossing beams. Edit > Background image shows a plan to draw "
     "over.\n\n"
-    "Number fields accept formulas such as 5*2.5^2/8.\n\n"
+    "Number fields accept formulas such as 5*2.5^2/8. Angles are in rad unless "
+    "another unit is chosen; 1.57 becomes pi/2.\n\n"
+    "N, V, M show internal forces and u the deflection line. With several load "
+    "combinations, choose one or the envelope in the toolbar. Point at a beam to "
+    "read values.\n\n"
     "Supports expose all six translational and rotational restraints, or only the "
-    "three in the drawing plane if the script declares 'model 2D', plus a "
+    "three in the drawing plane unless the script declares 'model 3D', plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
     "directions, and can be inclined. Beams accept end releases (hinges) in local directions and can "
     "act in tension or compression only. Analysis > Second-order analysis switches "
@@ -490,6 +500,7 @@ class _SupportFields:
         prefix: str,
         support: dict[str, object],
         plane: str | None = None,
+        angle_unit: str = "rad",
     ) -> None:
         """Create the rows; with the ``plane`` of a 2D model, only those in it."""
         springs = support.get("springs", {})
@@ -533,25 +544,23 @@ class _SupportFields:
                 row.addWidget(widget)
             form.addRow(dof, row)
             self._rows[dof] = (restraint, spring, displacement)
-        # The script stores rad, the dialog shows degrees.
-        self._turns: dict[str, QDoubleSpinBox] = {}
+        self._turns: dict[str, AngleSpinBox] = {}
         row = QHBoxLayout()
         for dof in (dof for dof in dofs if dof.startswith("R")):
-            turn = _number_field(self._degrees(dof), decimals=9)
+            turn = AngleSpinBox(float(self._given.get(dof, 0.0)), angle_unit)
             turn.setObjectName(f"{prefix}_rotate_{dof.lower()}")
             if len(dofs) > 3:
                 turn.setPrefix(f"about {dof[1].lower()}: ")
-            turn.setSuffix(" °")
             turn.setToolTip(
                 "Turns the directions of an inclined support. Positive angles about "
                 "the axis normal to the drawing plane turn counterclockwise."
             )
             row.addWidget(turn)
             self._turns[dof] = turn
+        unit_box = angle_unit_box(list(self._turns.values()), angle_unit)
+        unit_box.setObjectName(f"{prefix}_rotate_unit")
+        row.addWidget(unit_box)
         form.addRow("Inclined by", row)
-
-    def _degrees(self, dof: str) -> float:
-        return round(math.degrees(float(self._given.get(dof, 0.0))), 9)
 
     def is_free(self) -> bool:
         """Return whether no direction is restrained or elastically supported."""
@@ -572,10 +581,8 @@ class _SupportFields:
             elif restraint.isChecked() and displacement.value() != 0:
                 options.append(f"u_{dof}={_format_number(displacement.value())}")
         for dof, turn in self._turns.items():
-            if turn.value():
-                changed = turn.value() != self._degrees(dof)
-                angle = math.radians(turn.value()) if changed else self._given[dof]
-                options.append(f"rotate_{dof}={_format_number(angle)}")
+            if turn.radians():
+                options.append(f"rotate_{dof}={_format_number(turn.radians())}")
         return " ".join(options)
 
 
@@ -665,6 +672,16 @@ class MainWindow(QMainWindow):
         self.result_n_button = self.result_buttons["N"]
         self.result_v_button = self.result_buttons["V"]
         self.result_m_button = self.result_buttons["M"]
+
+        self.combination_box = QComboBox()
+        self.combination_box.setObjectName("combination_box")
+        self.combination_box.setToolTip("Load combination of the displayed results")
+        self.combination_box.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToContents
+        )
+        self.combination_box.activated.connect(self._choose_combination)
+        self._results: dict[str, CombinationResult] = {}
+        self._combination_choice: str | None = None
 
         self.buckling_box = QComboBox()
         self.buckling_box.setObjectName("buckling_box")
@@ -767,6 +784,8 @@ class MainWindow(QMainWindow):
             str(beam["id"]): float(beam["length"]) for beam in model["beams"]
         }
         self._set_buckling_results([])
+        self._results = {}
+        self._combination_box_action.setVisible(False)
         if self.isVisible():
             self._live_signature_pending = self.script_editor.toPlainText()
             self._live_calculation_timer.start()
@@ -860,9 +879,7 @@ class MainWindow(QMainWindow):
         try:
             model = compile_commands(signature)
             plane = model.get("view_plane", "xz")
-            reactions = self._read_support_reactions(output_path, plane)
-            diagrams = self._read_beam_diagrams(output_path)
-            axes = self._read_beam_axes(output_path)
+            results = read_beam_results(output_path, plane)
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
             plastic = read_plastic_results(output_path)
@@ -871,8 +888,7 @@ class MainWindow(QMainWindow):
                 "Live calculation output was incomplete.", 5000
             )
             return
-        self.canvas_2d.set_support_reactions(reactions)
-        self.canvas_2d.set_beam_diagrams(diagrams, axes)
+        self._set_combination_results(results)
         self._calculated_script_signature = signature
         self._set_buckling_results(buckling, influence, plastic=plastic)
         warnings = [
@@ -881,7 +897,7 @@ class MainWindow(QMainWindow):
         if warnings:
             self.statusBar().showMessage("Warning: " + " ".join(warnings))
         else:
-            note = self._hidden_forces_note(diagrams)
+            note = self._hidden_forces_note()
             self.statusBar().showMessage(f"Live calculation complete. {note}", 5000)
 
     def _add_canvas_node(self, x: float, coordinate: float) -> None:
@@ -1121,16 +1137,55 @@ class MainWindow(QMainWindow):
         dimension = self._user_config.result_dimension
         for name, action in self._result_actions.items():
             action.setVisible(
-                name == "N" or (name in ("V", "M")) == (dimension == "2D")
+                name in ("N", "u") or (name in ("V", "M")) == (dimension == "2D")
             )
         active = self._active_result_diagram
         if active is not None and not self._result_actions[active].isVisible():
             self._set_result_diagram(active)
         self.canvas_2d.set_shear_drawing(self._user_config.shear_drawing)
 
-    def _hidden_forces_note(
-        self, diagrams: dict[str, dict[str, list[tuple[float, float]]]]
-    ) -> str:
+    def _set_combination_results(self, results: dict[str, CombinationResult]) -> None:
+        """List all load combinations and show the previously chosen one again."""
+        self._results = dict(results)
+        box = self.combination_box
+        chosen = self._combination_choice
+        box.clear()
+        for name in results:
+            box.addItem(name, name)
+        if len(results) > 1:
+            self._results[_ENVELOPE] = envelope(results)
+            box.addItem("Envelope (max/min)", _ENVELOPE)
+        self._combination_box_action.setVisible(len(results) > 1)
+        self._combination_choice = chosen
+        self._show_combination(max(box.findData(chosen), 0))
+
+    def _choose_combination(self, index: int) -> None:
+        self._combination_choice = self.combination_box.itemData(index)
+        self._show_combination(index)
+
+    def _show_combination(self, index: int) -> None:
+        self.combination_box.setCurrentIndex(index)
+        name = self.combination_box.itemData(index)
+        result = self._results.get(name, CombinationResult())
+        self.canvas_2d.set_support_reactions(result.reactions)
+        self.canvas_2d.set_beam_diagrams(
+            result.diagrams, result.axes, result.extremes, result.lower
+        )
+        self.canvas_2d.set_deflections(result.deflections)
+        if self._active_result_diagram == "u":
+            self._note_missing_deflections()
+
+    def _note_missing_deflections(self) -> None:
+        name = self.combination_box.currentData()
+        if name == _ENVELOPE:
+            text = "Choose one load combination to see its deflections."
+        elif self._results and not self._results[name].deflections:
+            text = "Deflections need a defined material and cross section."
+        else:
+            return
+        self.statusBar().showMessage(text, 8000)
+
+    def _hidden_forces_note(self) -> str:
         """Name internal forces that the 2D buttons do not show."""
         if self._user_config.result_dimension == "3D":
             return ""
@@ -1138,7 +1193,8 @@ class MainWindow(QMainWindow):
         hidden = sorted(
             {
                 name
-                for diagram in diagrams.values()
+                for result in self._results.values()
+                for diagram in result.diagrams.values()
                 for name, samples in diagram.items()
                 if name not in shown and any(abs(value) > 0.005 for _, value in samples)
             }
@@ -1172,6 +1228,8 @@ class MainWindow(QMainWindow):
         self._active_result_diagram = diagram
         self._show_buckling_mode(None)
         self.canvas_2d.set_result_diagram(self._diagram_component(diagram))
+        if diagram == "u":
+            self._note_missing_deflections()
 
     def _set_buckling_results(
         self,
@@ -1586,6 +1644,18 @@ class MainWindow(QMainWindow):
             for name, button in self.result_buttons.items()
         }
         self._apply_result_preferences()
+        self.values_button = QPushButton("1.2")
+        self.values_button.setObjectName("result_values_button")
+        self.values_button.setToolTip(
+            "Write values at the diagrams. Pointing at a beam also shows its values."
+        )
+        self.values_button.setCheckable(True)
+        self.values_button.setChecked(True)
+        self.values_button.setFixedSize(32, 32)
+        self.values_button.toggled.connect(self.canvas_2d.set_values_visible)
+        self.file_toolbar.addWidget(self.values_button)
+        self._combination_box_action = self.file_toolbar.addWidget(self.combination_box)
+        self._combination_box_action.setVisible(False)
         self._buckling_box_action = self.file_toolbar.addWidget(self.buckling_box)
 
     def show_about(self) -> None:
@@ -1651,6 +1721,13 @@ class MainWindow(QMainWindow):
         shear.addItem("Following the forces from start to end (TU Wien)", "forces")
         shear.addItem("Along the local axis (TU Graz)", "axes")
         shear.setCurrentIndex(shear.findData(self._user_config.shear_drawing))
+        angle_unit = QComboBox(dialog)
+        angle_unit.setObjectName("angle_unit")
+        for key, (name, _, _) in ANGLE_UNITS.items():
+            angle_unit.addItem(name, key)
+        angle_unit.setCurrentIndex(angle_unit.findData(self._user_config.angle_unit))
+        angle_unit.setToolTip("Dialogs start with this unit; scripts always use rad")
+        form.addRow("Angles in dialogs:", angle_unit)
         form.addRow("Result diagrams:", dimension)
         form.addRow("N in new models:", axial)
         form.addRow("Draw positive shear:", shear)
@@ -1667,6 +1744,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
+        self._user_config.angle_unit = angle_unit.currentData()
         self._user_config.result_dimension = dimension.currentData()
         self._user_config.compression_positive = axial.currentData()
         self._user_config.shear_drawing = shear.currentData()
@@ -1793,14 +1871,17 @@ class MainWindow(QMainWindow):
             return None
 
     def _plane_if_2d(self, model: dict[str, object]) -> str | None:
-        """Return the view plane if the script declares ``model 2D``, else None.
+        """Return the view plane of a 2D model, else None.
 
         The solver treats 2D and 3D declarations alike, so only the script tells.
+        Without a declaration, a model is 2D unless something leaves the plane.
         """
+        plane = str(model["view_plane"])
         for line in self.script_editor.toPlainText().splitlines():
-            if shlex.split(line, comments=True)[:2] == ["model", "2D"]:
-                return str(model["view_plane"])
-        return None
+            tokens = shlex.split(line, comments=True)
+            if tokens[:1] == ["model"]:
+                return plane if tokens[1:2] == ["2D"] else None
+        return plane if is_planar(model, plane) else None
 
     def _resolve_duplicate_model_definitions(self, text: str) -> str | None:
         lines = text.splitlines()
@@ -2847,7 +2928,7 @@ class MainWindow(QMainWindow):
         axis.setObjectName("transform_axis")
         position = _number_field(decimals=9)
         position.setObjectName("transform_position")
-        angle = _number_field(90.0, decimals=9)
+        angle = AngleSpinBox(math.pi / 2, self._user_config.angle_unit)
         angle.setObjectName("transform_angle")
         fields: list[QDoubleSpinBox] = []
         if kind == "shift":
@@ -2863,7 +2944,12 @@ class MainWindow(QMainWindow):
             angle.setToolTip(
                 "Positive angles turn counterclockwise in the drawing plane"
             )
-            form.addRow("Angle (°)", angle)
+            unit_box = angle_unit_box([angle], self._user_config.angle_unit)
+            unit_box.setObjectName("transform_angle_unit")
+            row = QHBoxLayout()
+            row.addWidget(angle, 1)
+            row.addWidget(unit_box)
+            form.addRow("Angle", row)
         else:
             for name in "xzy" if in_xz else "xyz":
                 axis.addItem(f"{name} = constant", name)
@@ -2926,7 +3012,9 @@ class MainWindow(QMainWindow):
             elif kind == "rotate":
                 centre = tuple(field.value() for field in fields)
                 motion = Transformation.rotation(
-                    axis.currentData(), angle.value(), centre
+                    axis.currentData(),
+                    round(math.degrees(angle.radians()), 10),
+                    centre,
                 )
             else:
                 motion = Transformation.reflection(axis.currentData(), position.value())
@@ -3190,7 +3278,13 @@ class MainWindow(QMainWindow):
         dialog.setWindowTitle(f"Edit support at {node_id}")
         form = QFormLayout(dialog)
         form.addRow("Node", QLabel(node_id))
-        fields = _SupportFields(form, "edit_support", support, self._plane_if_2d(model))
+        fields = _SupportFields(
+            form,
+            "edit_support",
+            support,
+            self._plane_if_2d(model),
+            self._user_config.angle_unit,
+        )
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -3342,7 +3436,11 @@ class MainWindow(QMainWindow):
         form = QFormLayout(dialog)
         form.addRow("Node", node)
         fields = _SupportFields(
-            form, "support", restraint_defaults, self._plane_if_2d(model)
+            form,
+            "support",
+            restraint_defaults,
+            self._plane_if_2d(model),
+            self._user_config.angle_unit,
         )
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -4504,7 +4602,11 @@ class MainWindow(QMainWindow):
                 body_lines.append(line)
         if len(model_lines) > 1:
             raise ValueError("A model declaration may only appear once")
-        model_line = model_lines[0] if model_lines else "model 3D xz x=right z=down"
+        if model_lines:
+            model_line = model_lines[0]
+        else:
+            planar = is_planar(compile_commands(body), "xz")
+            model_line = f"model {'2D' if planar else '3D'} xz x=right z=down"
         display_version = _application_version().split("_", maxsplit=1)[0]
         version_line = f"# Created with MyFEM GUI version {display_version}"
         return "\n".join(
@@ -4546,9 +4648,7 @@ class MainWindow(QMainWindow):
         try:
             model_data = json.loads(model_path.read_text(encoding="utf-8"))
             plane = model_data.get("view_plane", "xz")
-            reactions = self._read_support_reactions(output_path, plane)
-            diagrams = self._read_beam_diagrams(output_path)
-            axes = self._read_beam_axes(output_path)
+            results = read_beam_results(output_path, plane)
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
             plastic = read_plastic_results(output_path)
@@ -4559,8 +4659,7 @@ class MainWindow(QMainWindow):
                 str(error),
             )
             return False
-        self.canvas_2d.set_support_reactions(reactions)
-        self.canvas_2d.set_beam_diagrams(diagrams, axes)
+        self._set_combination_results(results)
         self._calculated_script_signature = self.script_editor.toPlainText()
         self._set_buckling_results(buckling, influence, plastic=plastic)
         warnings = [
@@ -4569,7 +4668,7 @@ class MainWindow(QMainWindow):
         if warnings:
             QMessageBox.warning(self, "Check the results", "\n\n".join(warnings))
         self.statusBar().showMessage(
-            f"{self._hidden_forces_note(diagrams)} "
+            f"{self._hidden_forces_note()} "
             f"Calculation complete. Results saved to {output_path}".lstrip(),
             8000,
         )
@@ -4613,102 +4712,6 @@ class MainWindow(QMainWindow):
             "qualified person.",
         )
         return True
-
-    @staticmethod
-    def _read_support_reactions(
-        output_path: Path, plane: str = "xz"
-    ) -> dict[str, tuple[float, float]]:
-        if plane not in ("xz", "xy"):
-            raise ValueError("Model view_plane must be 'xz' or 'xy'")
-        reactions: dict[str, tuple[float, float]] = {}
-        vertical_axis = "FZ" if plane == "xz" else "FY"
-        in_support_results = False
-        for raw_line in output_path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if line == "--- Support reactions ---":
-                in_support_results = True
-                continue
-            if in_support_results and line.startswith("---"):
-                break
-            if not in_support_results or ": FX=" not in line:
-                continue
-            node_id, values_text = line.split(": ", 1)
-            components: dict[str, float] = {}
-            try:
-                for component in values_text.split(", "):
-                    axis, value_text = component.split("=", 1)
-                    if axis in ("FX", "FY", "FZ"):
-                        components[axis] = float(value_text.removesuffix(" kN").strip())
-                reactions[node_id.strip()] = (
-                    components["FX"],
-                    components[vertical_axis],
-                )
-            except ValueError as error:
-                raise ValueError(
-                    f"Could not parse support reaction line: {raw_line}"
-                ) from error
-            except KeyError as error:
-                raise ValueError(
-                    f"Support reaction line is missing {error.args[0]}: {raw_line}"
-                ) from error
-        return reactions
-
-    @staticmethod
-    def _read_beam_diagrams(
-        output_path: Path,
-    ) -> dict[str, dict[str, list[tuple[float, float]]]]:
-        diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
-        positions: dict[str, list[float]] = {}
-        current_beam: str | None = None
-        for raw_line in output_path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if line.endswith(":") and not line.startswith(("  ", "-")):
-                current_beam = line[:-1]
-                diagrams.setdefault(current_beam, {})
-                continue
-            if current_beam is not None and line.startswith("Positions: "):
-                # The canvas counts in tenths of the beam length.
-                positions[current_beam] = [
-                    10 * float(value)
-                    for value in line.removeprefix("Positions: ").split(",")
-                ]
-                continue
-            if current_beam is None or " diagram: " not in line:
-                continue
-            label, value_text = line.split(":", 1)
-            value_text = value_text.rsplit(" ", 1)[0].strip()
-            try:
-                values = [float(value.strip()) for value in value_text.split(",")]
-            except ValueError as error:
-                raise ValueError(
-                    f"Could not parse beam diagram line: {raw_line}"
-                ) from error
-            key = label.strip().split()[0]
-            diagrams[current_beam][key] = [
-                (position, value)
-                for position, value in zip(
-                    positions.get(current_beam, map(float, range(len(values)))), values
-                )
-            ]
-        return diagrams
-
-    @staticmethod
-    def _read_beam_axes(
-        output_path: Path,
-    ) -> dict[str, dict[str, tuple[float, float, float]]]:
-        """Return the local axes of each beam as global vectors."""
-        axes: dict[str, dict[str, tuple[float, float, float]]] = {}
-        current_beam = ""
-        for line in output_path.read_text(encoding="utf-8").splitlines():
-            if line.endswith(":") and not line.startswith((" ", "-")):
-                current_beam = line[:-1]
-            elif line.startswith("  Local axes: "):
-                axes[current_beam] = {}
-                for part in line.removeprefix("  Local axes: ").split(", "):
-                    name, _, values = part.partition("=")
-                    x, y, z = (float(value) for value in values.split())
-                    axes[current_beam][name] = (x, y, z)
-        return axes
 
     def _confirm_discard(self) -> bool:
         if not self.script_editor.document().isModified():

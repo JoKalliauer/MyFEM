@@ -9,6 +9,7 @@
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Adds result dimension, sign, and shear drawing preferences
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Removes the default directory
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Stores the angle unit of the dialogs
 
 """Load and save MyFEM user configuration."""
 
@@ -26,6 +27,8 @@ class UserConfig:
     recent_files: list[str] = field(default_factory=list)
     # Toolbar buttons: "2D" shows N, V, M; "3D" shows N, Vy, Vz, T, My, Mz.
     result_dimension: Literal["2D", "3D"] = "2D"
+    # Unit that angle fields start with: "rad", "deg", "gon", or "tau" (full turn).
+    angle_unit: Literal["rad", "deg", "gon", "tau"] = "rad"
     # Written into new models, so that a file gives the same results everywhere.
     compression_positive: bool = False
     # "axes": positive shear along the positive local axis (TU Graz).
@@ -49,7 +52,9 @@ def load_user_config(path: Path) -> UserConfig:
         recent = []
     recent_paths = [item for item in recent if isinstance(item, str)]
     results = data.get("results", {})
+    angle_unit = data.get("input", {}).get("angle_unit")
     return UserConfig(
+        angle_unit=angle_unit if angle_unit in ("deg", "gon", "tau") else "rad",
         result_dimension="3D" if results.get("dimension") == "3D" else "2D",
         compression_positive=results.get("compression_positive") is True,
         shear_drawing="axes" if results.get("shear_drawing") == "axes" else "forces",
@@ -64,6 +69,9 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
     except OSError:
         return False
     lines = [
+        "[input]",
+        f"angle_unit = {json.dumps(config.angle_unit)}",
+        "",
         "[results]",
         f"dimension = {json.dumps(config.result_dimension)}",
         f"compression_positive = {json.dumps(config.compression_positive)}",

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Evaluates formulas in input fields
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Adds tau, π, and τ
 
 """Evaluate arithmetic formulas such as ``5*2.5^2/8`` without executing code."""
 
@@ -19,7 +20,7 @@ _OPERATORS = {
     ast.Mult: operator.mul,
     ast.Div: operator.truediv,
 }
-_CONSTANTS = {"pi": math.pi}
+_CONSTANTS = {"pi": math.pi, "π": math.pi, "tau": math.tau, "τ": math.tau}
 # Angles are in radians, as everywhere in MyFEM; rad(30) converts degrees.
 _FUNCTIONS = {
     "sqrt": math.sqrt,
@@ -84,6 +85,6 @@ def _evaluate(node: ast.expr) -> float:
     ):
         return float(_FUNCTIONS[node.func.id](_evaluate(node.args[0])))
     raise ValueError(
-        "Formulas may contain numbers, + - * / ^, brackets, pi, and "
+        "Formulas may contain numbers, + - * / ^, brackets, pi, tau, and "
         + ", ".join(_FUNCTIONS)
     )

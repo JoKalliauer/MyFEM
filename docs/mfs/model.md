@@ -7,6 +7,7 @@ Last Changes:
 2026-12-05 22:04 CET: Copilot: Documents legacy 2D x-z declaration support
 2026-12-22 00:55 CET: Claude Opus 5.6: Documents the 2D x-y declaration
 2026-12-22 01:56 CET: Claude Opus 5.6: Documents the support dialog of 2D models
+2026-12-22 02:11 CET: Claude Opus 5.6: 2D is the default
 )
 
 # `model`
@@ -20,7 +21,9 @@ model 3D xz x=right z=down
 model 3D xy x=right y=up
 ```
 
-The declaration is optional and defaults to the x-z projection. It must appear
+The declaration is optional; the default is `model 2D xz x=right z=down`. The GUI
+treats a script without it as 3D only if a node, support, or load leaves the x-z
+plane. Better state 2D or 3D explicitly. The declaration must appear
 before node and beam commands and may appear only once. `2D` and `3D` give the
 same results: both create a 3D model with all three node coordinates.
 
@@ -34,7 +37,7 @@ view, `z` in the x-y view) points towards the viewer.
 
 | Argument | Required | Default |
 |---|---:|---|
-| `model 2D xz x=right z=down` | alternative | none |
+| `model 2D xz x=right z=down` | alternative | default |
 | `model 2D xy x=right y=up` | alternative | none |
 | `model 3D xz x=right z=down` | alternative | none |
 | `model 3D xy x=right y=up` | alternative | none |
