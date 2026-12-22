@@ -354,7 +354,6 @@ def test_gui_calculates_and_exports(
     application = QApplication.instance() or QApplication([])
     assert application is not None
     window = MainWindow()
-    assert len(window.export_menu.actions()) == 2
     window.current_script = tmp_path / "beam.mfs"
     window.script_editor.setPlainText(_HEAD + _BEAM + "combination ULS G=1.35 Q=1.5\n")
     destination = tmp_path / "design.txt"

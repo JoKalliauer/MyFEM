@@ -47,6 +47,7 @@
 # 2026-12-22 17:21 CET: Claude Opus 5.6: Exports the largest moment to ConDim
 # 2026-12-22 17:50 CET: Claude Opus 5.6: Adds the Export menu, exports all concrete sections to ConDim, and shows unchecked menu boxes on Windows
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Shows the model-format version as the MyFEM version
+# 2026-12-22 23:58 CET: Claude Opus 5.6: Exports cross sections to INCA2
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -147,6 +148,7 @@ from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.section_shape import SectionShapeEditor
+from myfem.inca2_export import file_names, section_files
 from myfem.intersect import intersect_beams
 from myfem.pynite_export import (
     CalculationError,
@@ -1491,6 +1493,10 @@ class MainWindow(QMainWindow):
             "&ConDim, concrete sections (.txt)..."
         )
         export_condim_action.triggered.connect(self.export_condim)
+        export_inca2_action = self.export_menu.addAction(
+            "&INCA2, cross sections (.dxf)..."
+        )
+        export_inca2_action.triggered.connect(self.export_inca2)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
@@ -4904,6 +4910,63 @@ class MainWindow(QMainWindow):
             "Buckling lengths are 0. The design must be verified by a qualified person."
         )
         QMessageBox.warning(self, "ConDim export", "\n\n".join(notes))
+        return True
+
+    def export_inca2(self) -> bool:
+        """Export each cross section with a shape as a DXF file for INCA2."""
+        title = "Could not export to INCA2"
+        try:
+            model = compile_commands(self.script_editor.toPlainText())
+            files, skipped = section_files(model)
+        except (TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        if not files:
+            reasons = "\n".join(skipped)
+            QMessageBox.critical(
+                self, title, f"No cross section can be exported.\n\n{reasons}"
+            )
+            return False
+        script = self.current_script
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Folder for the INCA2 cross sections",
+            str(script.parent if script is not None else Path.home()),
+        )
+        if not folder:
+            return False
+        names = file_names(script.stem if script is not None else "MyFEM", list(files))
+        paths = {section: Path(folder) / name for section, name in names.items()}
+        existing = [path.name for path in paths.values() if path.exists()]
+        if existing and (
+            QMessageBox.question(
+                self, "Replace files?", "Replace these files?\n\n" + "\n".join(existing)
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return False
+        try:
+            for section, path in paths.items():
+                path.write_text(files[section], encoding="ascii", newline="")
+        except OSError as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        notes = [
+            f"Saved in {folder}:\n" + "\n".join(names.values()),
+            (
+                'In INCA2, use Datei > Import DXF with scale 1. Clear "Automatisch '
+                'zentrieren" and set both offsets to 0: the origin is then the centroid, '
+                "to which the forces of MyFEM refer. Choose the material there."
+            ),
+            (
+                "Reinforcement and internal forces are not exported. N (tension "
+                "positive), My, and Mz have the same signs in INCA2."
+            ),
+        ]
+        if skipped:
+            notes.append("Not exported:\n" + "\n".join(skipped))
+        notes.append("The design must be verified by a qualified person.")
+        QMessageBox.warning(self, "INCA2 export", "\n\n".join(notes))
         return True
 
     def _ask_concrete_design(

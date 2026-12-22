@@ -30,6 +30,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 15:55 CET: Claude Opus 5.6: Documented the Windows Start menu entry and file association
 2026-12-22 17:21 CET: Claude Opus 5.6: Documented the ConDim export
 2026-12-22 17:51 CET: Claude Opus 5.6: Documented the Export menu and all ConDim positions
+2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
 -->
 
 # MyFEM
@@ -374,6 +375,25 @@ forces at the same place. Forces that are zero everywhere are left out.
 * "Bottom" (`unten`) is the local +z side for `My` and the local -y side for `Mz`: the
   lower side of a beam drawn from left to right.
 * Buckling lengths are 0.
+
+## INCA2 export
+
+**File > Export > INCA2** writes each cross section with a
+[shape](docs/mfs/section.md#shapes) to its own DXF file in metres.
+[INCA2](https://www.u-pfeiffer.de/inca2/inca2-09.html) reads it with **Datei > Import DXF**:
+
+1. Keep the scale 1.
+2. Clear **Automatisch zentrieren** and set both offsets to 0. The origin is then the
+   centroid, to which the internal forces of MyFEM refer. INCA2 would otherwise use the
+   centre of the outer dimensions.
+3. Choose the material and import.
+
+Reinforcement and internal forces are not exported. Enter the forces in INCA2: `N` (tension
+positive), `My`, and `Mz` have the same signs there. INCA2 looks at the section from the
+end of the beam, so it appears mirrored compared to the drawing in MyFEM.
+
+Joined rectangles stay separate polygons. Circles become polygons with 72 corners and the
+same area. Polygons with more than 99 corners are left out, because INCA2 rejects them.
 
 ## Tests
 
