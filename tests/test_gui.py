@@ -54,6 +54,7 @@
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Tests multiple selection, transform dialogs, and formula fields
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Tests the Analysis menu, inclined supports, scaling, intersecting, and background images
 # 2026-12-22 01:56 CET: Claude Opus 5.6: Tests the support dialog of 2D models
+# 2026-12-22 15:50 CET: Claude Opus 5.6: Compares the help path independent of the OS
 
 import json
 import math
@@ -2019,15 +2020,15 @@ def test_help_menu_shows_attributions_version_and_manual_update(
         "Update now"
     ) == 1
 
-    documentation_urls: list[str] = []
+    documentation_paths: list[Path] = []
     monkeypatch.setattr(
         QDesktopServices,
         "openUrl",
-        lambda url: documentation_urls.append(url.toLocalFile()) or True,
+        lambda url: documentation_paths.append(Path(url.toLocalFile())) or True,
     )
     window.mfs_documentation_action.trigger()
-    assert documentation_urls == [
-        str(Path(__file__).parents[1] / "docs" / "mfs" / "README.md")
+    assert documentation_paths == [
+        Path(__file__).parents[1] / "docs" / "mfs" / "README.md"
     ]
     window.close()
 

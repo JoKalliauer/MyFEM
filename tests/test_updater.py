@@ -10,6 +10,7 @@
 # 2026-12-16 10:30 CET: Claude: Tests forced updates over local changes,
 #   untracked clashes, and local commits
 # 2026-12-22 00:10 CET: Claude Opus 5.6: Tests switching Codeberg clones to GitHub
+# 2026-12-22 15:50 CET: Claude Opus 5.6: Writes LF test files on Windows
 
 import io
 import shutil
@@ -49,7 +50,7 @@ def _write(root: Path, files: dict[str, str]) -> None:
     for relative, text in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _upstream(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
