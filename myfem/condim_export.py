@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 17:20 CET: Claude Opus 5.6: Writes the largest moment for ConDim
 # 2026-12-22 17:49 CET: Claude Opus 5.6: Writes the extreme internal forces of all concrete sections
+# 2026-12-22 19:50 CET: Claude Opus 5.6: Cuts long names off without a note
 
 """Write the extreme internal forces of all concrete sections for ConDim.
 
@@ -151,7 +152,7 @@ def prepare_export(
     compression = model.get("conventions", {}).get("axial") == "compression"
 
     members: list[Member] = []
-    skipped, both_axes, simplified, twisted, shortened = [], [], [], [], []
+    skipped, both_axes, simplified, twisted = [], [], [], []
     for (section_id, material_id), beams in groups.items():
         name = _member_name(beams)
         section, material = sections.get(section_id), materials.get(material_id)
@@ -171,8 +172,6 @@ def prepare_export(
             skipped.append(f"{'; '.join(beams)} ({section_id}): {reason}")
             continue
         members += found
-        if name != _ascii(";".join(beams)):
-            shortened.append(f"{name} stands for {'; '.join(beams)}.")
         torsion = max(abs(state.T) for state in states)
         if section["shape"]["type"] == "circle" and torsion > _ROUNDING:
             twisted.append(f"{name} (max |T| = {torsion:.2f} kNm)")
@@ -185,7 +184,7 @@ def prepare_export(
     return CondimExport(
         tuple(_with_unique_names(members)),
         tuple(skipped),
-        (*_notes(members, both_axes, simplified, twisted), *shortened),
+        tuple(_notes(members, both_axes, simplified, twisted)),
     )
 
 
@@ -507,13 +506,11 @@ def _notes(
 
 def _member_name(beams: list[str]) -> str:
     """Join all beam names, or as many as ConDim can handle."""
-    names = [_ascii(beam) for beam in beams]
-    name = ";".join(names)
-    kept = len(names)
-    while len(name) > _NAME_LENGTH and kept > 1:
-        kept -= 1
-        name = ";".join([*names[:kept], f"+{len(names) - kept} more"])
-    return name[:_NAME_LENGTH]
+    name = ";".join(_ascii(beam) for beam in beams)
+    if len(name) <= _NAME_LENGTH:
+        return name
+    # Cut between two names, because a part of a name could be another beam.
+    return name[: _NAME_LENGTH + 1].rpartition(";")[0] or name[:_NAME_LENGTH]
 
 
 def _ascii(text: str) -> str:

@@ -12,6 +12,7 @@
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Dates imperfections, I_w, and height as 0.3.2026-12-22
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Dates support rotations and backgrounds as 0.3.2026-12-22_01-49
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Dates section shapes as 0.3.2026-12-22_09-37
+# 2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for the application and the model format
 
 """Shared MyFEM application and model-format version handling."""
 
@@ -19,6 +20,7 @@ import re
 from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
+# Version of the model format and of MyFEM itself; pyproject.toml has the same one.
 FORMAT_VERSION = "0.3.2026-12-22_09-37"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
@@ -32,10 +34,10 @@ _CANONICAL_VERSION_PATTERN = re.compile(
 _PACKAGE_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"
     r"(?:\.(?P<year>\d{4})"
-    r"(?:\.(?P<month>\d{2})"
-    r"(?:\.(?P<day>\d{2})"
-    r"(?:\.(?P<hour>\d{2})"
-    r"(?:\.(?P<minute>\d{2}))?)?)?)?)?"
+    r"(?:\.(?P<month>\d{1,2})"
+    r"(?:\.(?P<day>\d{1,2})"
+    r"(?:\.(?P<hour>\d{1,2})"
+    r"(?:\.(?P<minute>\d{1,2}))?)?)?)?)?"
 )
 
 
@@ -79,7 +81,10 @@ def is_compatible_format_version(value: object) -> bool:
 
 
 def format_package_version(value: str) -> str:
-    """Display a PEP 440 dotted date version using MyFEM's canonical notation."""
+    """Display a PEP 440 dotted date version using MyFEM's canonical notation.
+
+    Packaging tools drop leading zeros, so "9" and "09" are the same.
+    """
     match = _PACKAGE_VERSION_PATTERN.fullmatch(value)
     if (
         match is None
@@ -102,5 +107,5 @@ def format_package_version(value: str) -> str:
         component = match.group(name)
         if component is None:
             break
-        displayed += separator + component
+        displayed += separator + component.zfill(2)
     return displayed

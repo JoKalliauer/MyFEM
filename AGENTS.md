@@ -5,6 +5,7 @@ Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-03 21:50 CET: gemma4:12b (local): Comprehensive documentation updates including initial draft, minor corrections, native Pynite x-z coordinates for 2D models, 2D reference and model plane set to x-z, .mfs workflow documented with concise change logs, format-version approval and patch rules clarified, early-stage breaking changes and beam format clarified, coordinated date-based application and format versions defined, F1 command-help requirement for the GUI added
 2026-12-05 19:45 CET: Copilot: Updates project guidance for the confirmed 0.3.2026 3D model format
+2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for MyFEM and the model format
 )
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -106,7 +107,7 @@ examples/
 
 * JSON, UTF-8, one top-level object with `"format_version"`, `"units"`, `"dimension"`, `"view_plane"`, `"materials"`, `"sections"`, `"nodes"`, `"beams"`, `"supports"`, `"loads"`, and `"load_combinations"`.
 * While the project is in early development, older model files do not need to remain loadable.
-* GUI/package and model-format versions share the same major/minor base (currently `0.3`); their date suffixes may differ.
+* MyFEM and its model format have the same version, including the date suffix. When it changes, update `FORMAT_VERSION` in `myfem/versioning.py`, `version` in `pyproject.toml` (then run `uv lock`), and `docs/json/format_version.md` together.
 * During version base `0.3`, use this date-based hierarchy: `0.3`, `0.3.YYYY`, `0.3.YYYY-MM`, `0.3.YYYY-MM-DD`, `0.3.YYYY-MM-DD_HH`, `0.3.YYYY-MM-DD_HH-mm`. Add precision as needed, with at most one new version per minute. When an earlier date/time component changes, omit all later components.
 * JSON `"format_version"` values use that canonical string form. Keep accepting the existing numeric `0.3` value; write new files with the canonical string. In `pyproject.toml`, encode the same package version as PEP 440 dotted numeric components (for example, canonical `0.3.2026-12-05_19-45` is stored as `0.3.2026.12.05.19.45`) and display the canonical form in the GUI.
 * A breaking model-format change must increment the major/minor base (for example, `0.3` to `0.4`) and must be actively requested or explicitly confirmed by the maintainer before implementation. Do not decrease or reuse a version.

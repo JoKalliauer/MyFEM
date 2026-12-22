@@ -349,7 +349,7 @@ all concrete beams to a text file. Open it in [ConDim](https://condim.at) with
 combined effect yourself.
 
 Beams with the same section and material form one `Bauteil`, named after all these beams
-(shortened above 220 characters; the message after the export then lists all).
+(cut off after 220 characters).
 Its positions are the extremes over all beams and load combinations, each with the other
 forces at the same place. Forces that are zero everywhere are left out.
 

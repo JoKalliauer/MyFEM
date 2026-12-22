@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 17:21 CET: Claude Opus 5.6: Tests the ConDim export
 # 2026-12-22 17:51 CET: Claude Opus 5.6: Tests all extreme forces, T-beam reduction, and biaxial bending
+# 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that long names are cut off
 
 """Test the export of concrete sections to ConDim."""
 
@@ -339,9 +340,9 @@ def test_names_are_unique_ascii_texts() -> None:
     )
     name = many.members[0].name
     assert name.startswith("B1;Beam_100;Beam_101;")
-    assert name.endswith(f";+{101 - name.count(';')} more")
+    assert name.endswith(";Beam_123")
     assert len(name) <= 220
-    assert "Beam_199" in many.notes[0]
+    assert many.notes == ()
     crowded = replace(export, members=export.members * 400)
     with pytest.raises(ValueError, match="too many"):
         condim_text(crowded, ConcreteDesign())

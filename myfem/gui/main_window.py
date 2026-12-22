@@ -46,6 +46,7 @@
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Adds the View menu
 # 2026-12-22 17:21 CET: Claude Opus 5.6: Exports the largest moment to ConDim
 # 2026-12-22 17:50 CET: Claude Opus 5.6: Adds the Export menu, exports all concrete sections to ConDim, and shows unchecked menu boxes on Windows
+# 2026-12-22 19:50 CET: Claude Opus 5.6: Shows the model-format version as the MyFEM version
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -197,7 +198,6 @@ from myfem.updater import (
 )
 from myfem.versioning import (
     FORMAT_VERSION,
-    format_package_version,
 )
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -255,13 +255,6 @@ _ICON_DIRECTORY = (
 )
 
 
-def _application_version() -> str:
-    package_version = _distribution_version("myfem", FORMAT_VERSION)
-    if package_version == FORMAT_VERSION:
-        return FORMAT_VERSION
-    return format_package_version(package_version)
-
-
 def _distribution_version(distribution_name: str, fallback: str) -> str:
     try:
         return version(distribution_name)
@@ -271,7 +264,7 @@ def _distribution_version(distribution_name: str, fallback: str) -> str:
 
 def _update_instructions() -> str:
     return (
-        f"MyFEM version {_application_version()}\n\n"
+        f"MyFEM version {FORMAT_VERSION}\n\n"
         "Click 'Update now' to install the newest MyFEM from GitHub. A Git "
         "checkout is updated with 'git pull --ff-only'. A copied folder is "
         "turned into a Git checkout if Git is installed; otherwise the files "
@@ -290,7 +283,7 @@ def _update_instructions() -> str:
 
 def _about_html() -> str:
     return (
-        f"<h3>MyFEM {_application_version()}</h3>"
+        f"<h3>MyFEM {FORMAT_VERSION}</h3>"
         "<p>Maintainer and principal author: "
         '<a href="https://github.com/JoKalliauer">Johannes Kalliauer</a>.</p>'
         "<p>License: GNU GPLv3 "
@@ -4745,7 +4738,7 @@ class MainWindow(QMainWindow):
         else:
             planar = is_planar(compile_commands(body), "xz")
             model_line = f"model {'2D' if planar else '3D'} xz x=right z=down"
-        display_version = _application_version().split("_", maxsplit=1)[0]
+        display_version = FORMAT_VERSION.split("_", maxsplit=1)[0]
         version_line = f"# Created with MyFEM GUI version {display_version}"
         return "\n".join(
             (

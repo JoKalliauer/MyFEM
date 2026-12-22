@@ -19,8 +19,10 @@
 # 2026-12-04 23:49 CET: Copilot: Tests JSON model to command round trips
 # 2026-12-05 19:45 CET: Copilot: Tests 3D view planes and global load axes
 # 2026-12-05 22:04 CET: Copilot: Tests legacy 2D x-z declaration equivalence
+# 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM and its model format have one version
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -99,12 +101,19 @@ def test_previous_member_command_is_not_supported() -> None:
         ("0.3.2026.11.24", "0.3.2026-11-24"),
         ("0.3.2026.11.24.23", "0.3.2026-11-24_23"),
         ("0.3.2026.11.24.23.39", "0.3.2026-11-24_23-39"),
+        ("0.3.2026.12.2.9.7", "0.3.2026-12-02_09-07"),
     ),
 )
 def test_package_versions_use_canonical_date_display(
     package_version: str, display_version: str
 ) -> None:
     assert format_package_version(package_version) == display_version
+
+
+def test_package_and_model_format_have_the_same_version() -> None:
+    pyproject = Path(__file__).parents[1] / "pyproject.toml"
+    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    assert format_package_version(project["version"]) == FORMAT_VERSION
 
 
 def test_package_version_rejects_invalid_date_components() -> None:

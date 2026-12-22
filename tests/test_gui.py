@@ -56,6 +56,7 @@
 # 2026-12-22 01:56 CET: Claude Opus 5.6: Tests the support dialog of 2D models
 # 2026-12-22 15:50 CET: Claude Opus 5.6: Compares the help path independent of the OS
 # 2026-12-22 17:08 CET: Claude Opus 5.6: Tests the application icon
+# 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM shows the model-format version
 
 import json
 import math
@@ -100,11 +101,11 @@ from myfem.gui.__main__ import (
 )
 from myfem.gui.main_window import (
     MainWindow,
-    _application_version,
     _script_token,
 )
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.script import compile_commands
+from myfem.versioning import FORMAT_VERSION
 
 REFERENCE_SCRIPT = (
     Path(__file__).parent
@@ -152,7 +153,7 @@ def test_gui_command_is_saved_and_generates_json(
     script_path = tmp_path / "model.mfs"
     assert window._save_to(script_path)
     saved_lines = script_path.read_text(encoding="utf-8").splitlines()
-    display_version = _application_version().split("_", maxsplit=1)[0]
+    display_version = FORMAT_VERSION.split("_", maxsplit=1)[0]
     assert saved_lines[0] == (f"# Created with MyFEM GUI version {display_version}")
     assert saved_lines[1].startswith("# Created: ")
     assert saved_lines[2] == "model 2D xz x=right z=down"
@@ -1982,7 +1983,7 @@ def test_help_menu_shows_attributions_version_and_manual_update(
     monkeypatch.setattr(QDialog, "exec", inspect_about_dialog)
     window.about_action.trigger()
     about_html = about_content["html"]
-    assert _application_version() in about_html
+    assert FORMAT_VERSION in about_html
     assert "Johannes Kalliauer" in about_html
     assert "GNU GPLv3" in about_html
     assert "D. Craig Brinck" in about_html
@@ -2022,7 +2023,7 @@ def test_help_menu_shows_attributions_version_and_manual_update(
     )
     window.update_action.trigger()
 
-    assert _application_version() in messages["MyFEM update instructions"]
+    assert FORMAT_VERSION in messages["MyFEM update instructions"]
     assert "git pull --ff-only" in messages["MyFEM update instructions"]
     assert "Update now" in messages["MyFEM update instructions"]
     assert [button.text() for button in update_dialogs[0].buttons()].count(
