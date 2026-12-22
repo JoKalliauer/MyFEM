@@ -28,6 +28,7 @@
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, and influence lines
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the convention command and the 2D x-y model declaration
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Adds f_y, W_pl_y, W_pl_z, A_web, and analysis plastic=true
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Adds inclined supports and background images; splits beams at existing nodes
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -47,6 +48,7 @@ from myfem.structural_options import (
     analysis_order,
     buckling_mode_count,
     plastic_analysis,
+    validate_background,
     validate_beam_options,
     validate_beddings,
     validate_conventions,
@@ -89,7 +91,11 @@ _LOAD_SYNTAX = (
     "load syntax: load node NODE, load point BEAM, load distributed BEAM, "
     "load temperature BEAM, load prestress BEAM, or load self_weight"
 )
-_SUPPORT_VALUE_OPTIONS = {"k_": "springs", "u_": "displacements"}
+_SUPPORT_VALUE_OPTIONS = {
+    "k_": "springs",
+    "u_": "displacements",
+    "rotate_": "rotation",
+}
 
 
 def _parse_value(value: str) -> float | bool | str:
@@ -386,15 +392,26 @@ def _lines_without(text: str, node_id: str | None, beam_ids: set[str]) -> list[s
     return remaining
 
 
-def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> str:
-    """Insert a node and split selected beams, preserving their distributed loads."""
+def split_beams_at_node(
+    text: str,
+    node_command: str,
+    beam_ids: list[str],
+    *,
+    existing: bool = False,
+    names: dict[str, tuple[str, str]] | None = None,
+) -> str:
+    """Insert a node and split selected beams, preserving their distributed loads.
+
+    With ``existing``, the node named in ``node_command`` is in the script already.
+    ``names`` sets the names of both parts of a beam.
+    """
     if not beam_ids:
         raise ValueError("At least one beam must be selected for splitting")
     if len(set(beam_ids)) != len(beam_ids):
         raise ValueError("Beam IDs to split must be unique")
 
     separator = "" if not text or text.endswith("\n") else "\n"
-    candidate_source = f"{text}{separator}{node_command}"
+    candidate_source = text if existing else f"{text}{separator}{node_command}"
     node_tokens = shlex.split(node_command)
     if len(node_tokens) < 2 or node_tokens[0] != "node":
         raise ValueError("The added command must define a node")
@@ -434,15 +451,27 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
         if split_position is None:
             raise ValueError(f"Node {node_id!r} does not lie inside beam {beam_id!r}")
         distance, length = split_position
-        left_id, right_id = _split_beam_ids(beam_id, beam_ids_in_use)
+        if names and beam_id in names:
+            left_id, right_id = names[beam_id]
+        else:
+            left_id, right_id = _split_beam_ids(beam_id, beam_ids_in_use)
         beam_ids_in_use.remove(beam_id)
         beam_ids_in_use.update((left_id, right_id))
         splits[beam_id] = (left_id, right_id, distance, length)
 
     transformed_lines: list[str] = []
-    node_inserted = False
+    source_lines = text.split("\n")
+    if existing:
+        # The parts need the node, so it must be defined before the beam.
+        starts = [tuple(shlex.split(line, comments=True)[:2]) for line in source_lines]
+        place = starts.index(("node", node_id))
+        if place > min(starts.index(("beam", beam_id)) for beam_id in beam_ids):
+            node_command = source_lines.pop(place)
+        else:
+            node_command = ""
+    node_inserted = not node_command
     found_beams: set[str] = set()
-    for line in text.split("\n"):
+    for line in source_lines:
         source, comment = _split_command_comment(line)
         indentation = source[: len(source) - len(source.lstrip())]
         try:
@@ -473,6 +502,23 @@ def split_beams_at_node(text: str, node_command: str, beam_ids: list[str]) -> st
             transformed_lines.append(_script_line(left_tokens, indentation, comment))
             transformed_lines.append(_script_line(right_tokens, indentation))
             continue
+
+        if (
+            len(tokens) >= 4
+            and tokens[0] == "load"
+            and tokens[1] in ("point", "distributed")
+            and tokens[2] in splits
+        ):
+            # Write out the defaults, because the parts have other lengths.
+            defaults = {"case": "default"}
+            if tokens[1] == "distributed":
+                defaults |= {
+                    "direction": "FZ",
+                    "position_start": "0",
+                    "position_end": repr(splits[tokens[2]][3]),
+                }
+            given = {token.partition("=")[0] for token in tokens[3:]}
+            tokens += [f"{k}={v}" for k, v in defaults.items() if k not in given]
 
         if (
             len(tokens) >= 4
@@ -744,6 +790,7 @@ class CommandScript:
         self._analysis: dict[str, object] | None = None
         self._imperfections: list[dict[str, object]] = []
         self._influence_lines: list[dict[str, object]] = []
+        self._background: dict[str, object] | None = None
 
     def execute(self, line: str) -> None:
         """Execute one command line."""
@@ -778,6 +825,8 @@ class CommandScript:
             self._influence(args)
         elif command == "analysis":
             self._set_analysis(args)
+        elif command == "background":
+            self._set_background(args)
         else:
             raise ValueError(f"Unknown command {command!r}")
 
@@ -1234,6 +1283,20 @@ class CommandScript:
             self._precision[key] = number
         self._precision_options.update(options)
 
+    def _set_background(self, args: list[str]) -> None:
+        if self._background is not None:
+            raise ValueError("Only one background image is possible")
+        if not args or "=" in args[0]:
+            raise ValueError("background requires an image file")
+        vertical = "z" if self._view_plane == "xz" else "y"
+        options = _required(
+            _parse_options(args[1:]), ("x", vertical, "width"), ("opacity",)
+        )
+        self._background = {
+            "file": args[0],
+            **{key: _number(value, key) for key, value in options.items()},
+        }
+
     def _set_analysis(self, args: list[str]) -> None:
         if self._analysis is not None:
             raise ValueError("The analysis command may only appear once")
@@ -1343,6 +1406,9 @@ class CommandScript:
             ]
         validate_influence_lines(model)
         plastic_analysis(model)
+        if self._background is not None:
+            model["background"] = self._background
+        validate_background(model)
         return model
 
 
@@ -1610,6 +1676,16 @@ def model_to_commands(data: object) -> str:
             + (f" buckling={modes}" if modes else "")
             + (" plastic=true" if plastic else "")
         )
+
+    background = validate_background(data)
+    if background is not None:
+        tokens = ["background", str(background["file"])]
+        tokens.extend(
+            f"{key}={background[key]}"
+            for key in ("x", "y", "z", "width", "opacity")
+            if key in background
+        )
+        lines.append(_script_line(tokens, ""))
 
     commands = "\n".join(lines) + "\n"
     compile_commands(commands, source_name="<imported JSON>")

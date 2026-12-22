@@ -12,6 +12,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented internal forces, strains, bedding, and influence lines
 2026-12-22 00:55 CET: Claude Opus 5.6: Changed N, V, and Mz to right-handed signs; documented diagrams
 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
+2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -44,6 +45,9 @@ The canvas displays the in-plane restraint degrees of freedom: `DX`, `DZ`, and
 hatched block for a fixed support, and roller symbols for a single restrained
 translation. Other in-plane combinations are marked directly at the node.
 Out-of-plane restraints (`DY`, `RX`, and `RZ`) are not shown in the 2D view.
+The symbols of [inclined supports](mfs/support.md#inclined-supports) turn with their
+axes: counterclockwise for a positive `rotate_RY` in the x-z view and a positive
+`rotate_RZ` in the x-y view.
 
 ## Releases, springs, and prescribed displacements
 
@@ -52,7 +56,8 @@ plane, local y is normal to the plane, so `Ry` is the in-plane hinge; in the
 x-y plane it is `Rz`. The canvas marks in-plane hinges with an open circle next
 to the released end.
 
-Support springs and prescribed displacements use the global axes. A positive
+Support springs and prescribed displacements use the global axes, or the turned axes
+of an inclined support. A positive
 prescribed displacement moves the node along the positive axis (`DZ` is
 downward in the x-z view); a positive rotation follows the right-hand rule. A
 spring reaction is `-k * displacement` and is reported with the support

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Checks copying, moving, rotating, mirroring, and formulas
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Expects inclined supports after a rotation
 
 """Copying, moving, rotating, and mirroring in scripts, and formulas."""
 
@@ -117,8 +118,11 @@ def test_an_inclined_rotation_keeps_the_internal_forces(tmp_path: Path) -> None:
     for beam in BEAMS:
         for name in ("My_max", "My_min"):
             assert after[beam][name] == pytest.approx(before[beam][name], abs=11)
-    with pytest.raises(ValueError, match="N4 would become inclined"):
-        move_objects(FRAME.replace(" bedding_DX=1E5", ""), NODES, BEAMS, motion)
+    inclined = move_objects(FRAME.replace(" bedding_DX=1E5", ""), NODES, BEAMS, motion)
+    support = compile_commands(inclined.text)["supports"][1]
+    assert support["rotation"] == pytest.approx({"RY": math.radians(30)})
+    assert support["springs"] == {"DX": 2e6}
+    assert support["displacements"] == {"DZ": 0.01}
     with pytest.raises(ValueError, match="bedding of beam C1"):
         move_objects(FRAME, NODES, BEAMS, motion)
     kept = move_objects(FRAME, NODES, BEAMS, motion, supports="keep", loads="keep")

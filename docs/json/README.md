@@ -9,6 +9,7 @@ Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Adds the optional influence_lines field
 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the optional conventions field
 2026-12-22 00:59 CET: Claude Opus 5.6: Adds plastic to the analysis field
+2026-12-22 01:49 CET: Claude Opus 5.6: Adds the optional background field
 )
 
 # MyFEM JSON Manual
@@ -35,5 +36,6 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `imperfections` | array | no | [imperfections](imperfections.md) |
 | `influence_lines` | array | no | [influence_lines](influence_lines.md) |
 | `conventions` | object `{"axial": "tension"}` or `"compression"` | no, default tension is positive | [convention](../mfs/convention.md) |
+| `background` | object `{"file": "plan.png", "x": 0, "z": -6, "width": 12, "opacity": 0.5}` | no | [background](../mfs/background.md) |
 
 Stable string IDs are used for nodes and beams. IDs must be unique within their collection. Values in JSON use metres, newtons, pascals, kilograms, seconds, and radians.

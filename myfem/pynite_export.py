@@ -28,6 +28,7 @@
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Adds the plastic hinge analysis
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Reduces plastic moments by the axial force
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Adds the shear deformation of beams
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Solves inclined supports in their own axes
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -81,6 +82,7 @@ from pathlib import Path
 
 import numpy as np
 from Pynite import FEModel3D, PhysMember
+from Pynite.Analysis import _check_statics
 from Pynite.Member3D import Member3D
 from scipy.linalg import cholesky, eigh, solve_triangular
 from scipy.optimize import nnls
@@ -147,6 +149,25 @@ class ShearFlexibleMember(Member3D):
 
     def _ke_unc(self) -> np.ndarray:
         return _soften(super()._ke_unc(), _shear_ratios(self))
+
+    # The unknowns of a node with an inclined support act along the support axes.
+    def Ke(self) -> np.ndarray:
+        turn = _node_turn(self)
+        return turn.T @ super().Ke() @ turn
+
+    def Kg(self, P: float = 0.0) -> np.ndarray:
+        turn = _node_turn(self)
+        return turn.T @ super().Kg(P) @ turn
+
+    def F(self, combo_name: str = "Combo 1") -> np.ndarray:
+        return _node_turn(self).T @ super().F(combo_name)
+
+    def FER(self, combo_name: str = "Combo 1") -> np.ndarray:
+        return _node_turn(self).T @ super().FER(combo_name)
+
+    def D(self, combo_name: str = "Combo 1") -> np.ndarray:
+        """Return the global displacements, also while they are being calculated."""
+        return _node_turn(self, only_while_solving=True) @ super().D(combo_name)
 
     def _fer_unc(self, combo_name: str = "Combo 1") -> np.ndarray:
         reactions = super()._fer_unc(combo_name)
@@ -244,6 +265,96 @@ class ShearFlexibleMember(Member3D):
 def _shear_integral(segment, x: float) -> float:
     growth = (segment.w2 - segment.w1) / segment.length()
     return segment.V1 * x + segment.w1 * x**2 / 2 + growth * x**3 / 6
+
+
+def _node_turn(part, only_while_solving: bool = False) -> np.ndarray:
+    """Return the matrix from the unknowns of both end nodes to global directions."""
+    turn = np.eye(12)
+    for start, node in ((0, part.i_node), (6, part.j_node)):
+        axes = getattr(node, "support_axes", None)
+        if axes is None or (only_while_solving and not node.is_turned):
+            continue
+        for first in (start, start + 3):
+            turn[first : first + 3, first : first + 3] = axes.T
+    return turn
+
+
+def _support_axes(support: dict) -> np.ndarray | None:
+    """Return the axes of an inclined support as rows, or None.
+
+    The global axes are turned about the rotation vector by its length in rad.
+    """
+    rotation = support.get("rotation", {})
+    vector = np.array([rotation.get(dof, 0.0) for dof in GLOBAL_DOFS[3:]])
+    angle = float(np.linalg.norm(vector))
+    if not angle:
+        return None
+    x, y, z = vector / angle
+    cross = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    turned = np.eye(3) + np.sin(angle) * cross + (1 - np.cos(angle)) * cross @ cross
+    return turned.T
+
+
+def _inclined_nodes(model: FEModel3D) -> list:
+    return [
+        node
+        for node in model.nodes.values()
+        if getattr(node, "support_axes", None) is not None
+    ]
+
+
+def _in_global_axes(model: FEModel3D, shape: np.ndarray) -> np.ndarray:
+    """Turn nodal unknowns (one row per node) into global directions."""
+    shape = shape.copy()
+    for node in _inclined_nodes(model):
+        for part in (slice(0, 3), slice(3, 6)):
+            shape[node.ID, part] = node.support_axes.T @ shape[node.ID, part]
+    return shape
+
+
+NODE_RESULTS = (
+    ("DX", "DY", "DZ"),
+    ("RX", "RY", "RZ"),
+    ("RxnFX", "RxnFY", "RxnFZ"),
+    ("RxnMX", "RxnMY", "RxnMZ"),
+)
+
+
+def _analyze(
+    model: FEModel3D, check_statics: bool = False, second_order: bool = False
+) -> None:
+    """Run PyNite, with the directions of inclined supports as nodal unknowns.
+
+    PyNite knows global supports only. The nodes of inclined supports are therefore
+    solved in the support axes; loads and results are global before and after.
+    """
+    inclined = _inclined_nodes(model)
+    loads = {node.name: node.NodeLoads for node in inclined}
+    for node in inclined:
+        node.is_turned = True
+        node.NodeLoads = [
+            (f"{direction[0]}{axis}", float(value * share), case)
+            for direction, value, case in node.NodeLoads
+            for axis, share in zip(
+                "XYZ", node.support_axes[:, "XYZ".index(direction[1])]
+            )
+            if share
+        ]
+    if second_order:
+        model.analyze_PDelta()
+    else:
+        model.analyze()
+    for node in inclined:
+        node.is_turned = False
+        node.NodeLoads = loads[node.name]
+        for names in NODE_RESULTS:
+            fields = [getattr(node, name) for name in names]
+            for combination_id in list(fields[0]):
+                turned = [field[combination_id] for field in fields]
+                for field, value in zip(fields, node.support_axes.T @ turned):
+                    field[combination_id] = float(value)
+    if check_statics:
+        _check_statics(model)
 
 
 # PyNite divides every beam into elements of this class.
@@ -443,6 +554,11 @@ def _bedding_springs(model: FEModel3D) -> dict[str, dict[str, float]]:
             before = nodes[max(index - 1, 0)][0]
             after = nodes[min(index + 1, len(nodes) - 1)][0]
             share = member.L() * (after - before) / 2
+            if getattr(node, "support_axes", None) is not None:
+                raise ValueError(
+                    f"The inclined support at node {node.name} lies on beam "
+                    f"{beam['id']} with bedding, which cannot be combined"
+                )
             for direction, stiffness in beam["bedding"].items():
                 if getattr(node, f"support_{direction}"):
                     continue  # The rigid support carries this part.
@@ -523,6 +639,8 @@ def build_model(
             support["RY"],
             support["RZ"],
         )
+        model.nodes[support["node"]].support_axes = _support_axes(support)
+        model.nodes[support["node"]].is_turned = False
         for direction, value in support.get("displacements", {}).items():
             model.def_node_disp(support["node"], direction, value)
 
@@ -631,9 +749,12 @@ def _check_buckling(model: FEModel3D) -> None:
         except np.linalg.LinAlgError:
             mode = np.linalg.eigh(scaled)[1][:, 0]
             dof, node_name = labels[free[int(np.argmax(np.abs(mode)))]]
+            axes = getattr(model.nodes[node_name], "support_axes", None)
+            inclined = " (inclined support axis)" if axes is not None else ""
             raise RuntimeError(
                 f"Load combination {name} exceeds the critical (buckling) load; "
-                f"the structure gives way mainly in {dof} at {_place(node_name)}. "
+                f"the structure gives way mainly in {dof} at {_place(node_name)}"
+                f"{inclined}. "
                 "Torsional buckling is judged without warping stiffness."
             ) from None
 
@@ -927,7 +1048,7 @@ def _elements(model: FEModel3D, combination_id: str | None = None):
                 if node is part.i_node or node is part.j_node
             )
             transformation = np.zeros((14, 14))
-            transformation[:12, :12] = part.T()
+            transformation[:12, :12] = part.T() @ _node_turn(part)
             transformation[12, 12] = transformation[13, 13] = 1.0
             unknowns = [part.i_node.ID * 6 + index for index in range(6)]
             unknowns += [part.j_node.ID * 6 + index for index in range(6)]
@@ -1055,7 +1176,7 @@ def find_mechanisms() -> list[tuple[str, dict[str, list[tuple]]]]:
             continue
         unknowns = np.zeros(count)
         unknowns[free] = scale @ vector
-        shape = unknowns[: len(names) * 6].reshape(-1, 6)
+        shape = _in_global_axes(model, unknowns[: len(names) * 6].reshape(-1, 6))
         translation = np.abs(shape[:, :3]).max()
         if translation > 1e-6 * reference * np.abs(shape[:, 3:]).max():
             shape = shape / translation
@@ -1269,7 +1390,7 @@ class _PlasticStructure:
         self.combination_id = combination["id"]
         fractions = _plastic_fractions()
         self.model = build_model(set(fractions), fractions)
-        self.model.analyze(check_statics=False)
+        _analyze(self.model)
         springs = _spring_unknowns(self.model)
         self.elements, self.count, self.free = _elements(self.model)
         self.matrices = [_element_elastic(part, beam) for beam, part, *_ in self.elements]
@@ -1604,7 +1725,9 @@ def print_plastic_analysis() -> None:
                 for limit, amount in zip(hinges, flow)
             )
             nodes = list(structure.model.nodes.values())
-            shape = moved[: len(nodes) * 6].reshape(-1, 6)
+            shape = _in_global_axes(
+                structure.model, moved[: len(nodes) * 6].reshape(-1, 6)
+            )
             translation = np.abs(shape[:, :3]).max()
             if translation > 0:
                 shape = shape / translation
@@ -1768,7 +1891,9 @@ def _buckling_modes(model: FEModel3D, combination: dict, wanted: int) -> list[tu
                 break
             unknowns = np.zeros(max(int(free.max()) + 1, len(model.nodes) * 6))
             unknowns[free] = vector
-            shape = unknowns[: len(model.nodes) * 6].reshape(-1, 6)
+            shape = _in_global_axes(
+                model, unknowns[: len(model.nodes) * 6].reshape(-1, 6)
+            )
             translation = np.linalg.norm(shape[:, :3], axis=1).max()
             if translation > 1e-6 * longest * np.abs(shape[:, 3:]).max():
                 shape = shape / translation
@@ -1801,7 +1926,7 @@ def solve_buckling(result_model: FEModel3D, combination: dict, wanted: int):
         }
     )
     with redirect_stdout(StringIO()):
-        model.analyze()
+        _analyze(model)
     return model, _buckling_modes(model, combination, wanted)
 
 
@@ -1918,10 +2043,10 @@ def _solve(loads: dict[str, dict[str, np.ndarray]]) -> FEModel3D:
                 if value:
                     model.add_node_load(name, direction, float(value), case=case)
     if SECOND_ORDER:
-        model.analyze_PDelta()
+        _analyze(model, second_order=True)
         _check_buckling(model)
     else:
-        model.analyze(check_statics=True)
+        _analyze(model, check_statics=True)
     return model
 
 
@@ -2111,6 +2236,21 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                 f"MY={_format_result(node.RxnMY[combination_id], scales['moment'])} kN·m, "
                 f"MZ={_format_result(node.RxnMZ[combination_id], scales['moment'])} kN·m"
             )
+
+        for support in MODEL_DATA["supports"]:
+            node = model.nodes[support["node"]]
+            if node.support_axes is None:
+                continue
+            values = []
+            for names, kind, unit in zip(
+                NODE_RESULTS[2:], ("force", "moment"), ("kN", "kN·m")
+            ):
+                reaction = [getattr(node, name)[combination_id] for name in names]
+                values += [
+                    f"{name[3:].lower()}={_format_result(value, scales[kind])} {unit}"
+                    for name, value in zip(names, node.support_axes @ reaction)
+                ]
+            print(f"{support['node']} along its inclined axes: " + ", ".join(values))
 
         print("--- Beam results ---")
         print(

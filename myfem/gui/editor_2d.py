@@ -31,6 +31,7 @@
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Draws six internal forces on the side given by the local axes
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Draws collapse mechanisms with their plastic hinges
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Selects several nodes and beams by Ctrl+click or a frame
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Draws inclined supports and a background image
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -48,6 +49,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
     QWheelEvent,
 )
@@ -55,6 +57,7 @@ from PySide6.QtWidgets import QApplication, QGraphicsScene, QGraphicsView, QRubb
 
 from myfem.buckling_results import BucklingShape
 from myfem.structural_options import STRAIN_LOADS
+from myfem.transform import support_axes
 
 _PIXELS_PER_METER = 30.0
 _GRID_STEP = 0.5
@@ -92,6 +95,7 @@ class ModelCanvas2D(QGraphicsView):
     node_context_requested = Signal(str, QPoint)
     load_context_requested = Signal(str, QPoint)
     message_requested = Signal(str)
+    point_measured = Signal(float, float)  # not snapped to the grid
 
     def __init__(self) -> None:
         super().__init__()
@@ -105,12 +109,15 @@ class ModelCanvas2D(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self._mode: Literal["select", "node", "beam"] = "select"
+        self._mode: Literal["select", "node", "beam", "measure"] = "select"
         self._view_plane: Literal["xz", "xy"] = "xz"
         self._node_positions: dict[str, QPointF] = {}
         self._beam_endpoints: list[tuple[str, str, str]] = []
         self._supports: list[tuple[str, bool, bool, bool]] = []
         self._support_springs: dict[str, tuple[bool, ...]] = {}
+        # Clockwise turn of inclined supports on the screen in degrees.
+        self._support_turns: dict[str, float] = {}
+        self._background: tuple[QPixmap, float, float, float, float] | None = None
         self._beam_hinges: dict[str, tuple[bool, bool]] = {}
         self._loads: list[dict[str, object]] = []
         self._support_reactions: dict[str, tuple[float, float]] = {}
@@ -149,18 +156,48 @@ class ModelCanvas2D(QGraphicsView):
             self.scale(scale_factor, scale_factor)
         event.accept()
 
-    def set_mode(self, mode: Literal["select", "node", "beam"]) -> None:
+    def set_background_image(
+        self,
+        image: QPixmap | None,
+        x: float = 0.0,
+        coordinate: float = 0.0,
+        width: float = 1.0,
+        opacity: float = 0.5,
+    ) -> None:
+        """Set an image behind the model by its top left corner and width in m."""
+        if image is None or image.isNull():
+            if self._background is None:
+                return
+            self._background = None
+        else:
+            self._background = (image, x, coordinate, width, opacity)
+        self._redraw_model()
+
+    def _draw_background(self) -> None:
+        if self._background is None:
+            return
+        image, x, coordinate, width, opacity = self._background
+        item = self._scene.addPixmap(image)
+        item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        item.setScale(width * _PIXELS_PER_METER / image.width())
+        down = coordinate if self._view_plane == "xz" else -coordinate
+        item.setPos(x * _PIXELS_PER_METER, down * _PIXELS_PER_METER)
+        item.setOpacity(opacity)
+        item.setZValue(-1)
+        item.setData(0, "background")
+
+    def set_mode(self, mode: Literal["select", "node", "beam", "measure"]) -> None:
         """Set the active canvas input tool."""
         self._mode = mode
         cursor = (
             Qt.CursorShape.CrossCursor
-            if mode in ("node", "beam")
+            if mode in ("node", "beam", "measure")
             else Qt.CursorShape.ArrowCursor
         )
         self.setCursor(cursor)
 
     @property
-    def mode(self) -> Literal["select", "node", "beam"]:
+    def mode(self) -> Literal["select", "node", "beam", "measure"]:
         """Return the active input tool."""
         return self._mode
 
@@ -175,6 +212,7 @@ class ModelCanvas2D(QGraphicsView):
         self._beam_endpoints = []
         self._supports = []
         self._support_springs = {}
+        self._support_turns = {}
         self._beam_hinges = {}
         self._loads = []
         self._support_reactions = {}
@@ -272,6 +310,10 @@ class ModelCanvas2D(QGraphicsView):
                 ("DX", "DZ", "RY") if self._view_plane == "xz" else ("DX", "DY", "RZ")
             )
             self._support_springs[node_id] = tuple(dof in springs for dof in projected)
+            across = support_axes(record)[0]
+            down = across[2] if self._view_plane == "xz" else -across[1]
+            if math.hypot(across[0], down) > 1e-9:
+                self._support_turns[node_id] = math.degrees(math.atan2(down, across[0]))
 
         load_records = model.get("loads")
         if not isinstance(load_records, list):
@@ -458,6 +500,7 @@ class ModelCanvas2D(QGraphicsView):
 
     def _redraw_model(self) -> None:
         self._scene.clear()
+        self._draw_background()
         self._draw_grid()
         beam_pen = QPen(QColor("#26384d"), 3)
         fiber_pen = QPen(QColor(_REFERENCE_FIBER_COLOR), 1)
@@ -548,6 +591,7 @@ class ModelCanvas2D(QGraphicsView):
                 else support_pen
             )
             springs = self._support_springs[node_id]
+            others = set(self._scene.items())
             if any(springs):
                 self._draw_springs(self._node_positions[node_id], springs, pen)
             if dx or projected_translation or projected_rotation or not any(springs):
@@ -558,6 +602,12 @@ class ModelCanvas2D(QGraphicsView):
                     projected_rotation,
                     pen,
                 )
+            if self._support_turns.get(node_id):
+                for item in set(self._scene.items()) - others:
+                    item.setTransformOriginPoint(
+                        self._node_positions[node_id] - item.pos()
+                    )
+                    item.setRotation(self._support_turns[node_id])
 
         for node_id, (fx, vertical_force) in self._support_reactions.items():
             if node_id not in self._node_positions:
@@ -569,10 +619,14 @@ class ModelCanvas2D(QGraphicsView):
             if support is not None:
                 _, dx, projected_translation, _ = support
                 springs = self._support_springs[node_id]
+                # An inclined support can have both components.
+                turned = bool(self._support_turns.get(node_id))
                 self._draw_support_reactions(
                     self._node_positions[node_id],
-                    fx if dx or springs[0] else 0.0,
-                    vertical_force if projected_translation or springs[1] else 0.0,
+                    fx if dx or springs[0] or turned else 0.0,
+                    vertical_force
+                    if projected_translation or springs[1] or turned
+                    else 0.0,
                 )
 
         support_states = {
@@ -1224,8 +1278,11 @@ class ModelCanvas2D(QGraphicsView):
     def _nearest_support(self, position: QPointF) -> str | None:
         for node_id, dx, dz, ry in self._supports:
             node_position = self._node_positions[node_id]
-            offset_x = position.x() - node_position.x()
-            offset_z = position.y() - node_position.y()
+            across = position.x() - node_position.x()
+            down = position.y() - node_position.y()
+            turn = math.radians(self._support_turns.get(node_id, 0.0))
+            offset_x = across * math.cos(turn) + down * math.sin(turn)
+            offset_z = down * math.cos(turn) - across * math.sin(turn)
             spring_x, spring_z, _ = self._support_springs[node_id]
             if (spring_z and abs(offset_x) <= 12 and 8 <= offset_z <= 30) or (
                 spring_x and abs(offset_z) <= 12 and -30 <= offset_x <= -8
@@ -1612,7 +1669,13 @@ class ModelCanvas2D(QGraphicsView):
             return
 
         position = self.mapToScene(event.position().toPoint())
-        if self._mode == "node":
+        if self._mode == "measure":
+            down = position.y() / _PIXELS_PER_METER
+            self.point_measured.emit(
+                position.x() / _PIXELS_PER_METER,
+                down if self._view_plane == "xz" else -down,
+            )
+        elif self._mode == "node":
             x = round(position.x() / _GRID_PIXELS) * _GRID_STEP
             vertical_screen = round(position.y() / _GRID_PIXELS) * _GRID_STEP
             coordinate = (

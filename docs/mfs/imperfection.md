@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12-22
 Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented sway, bow, and buckling-shape imperfections
+2026-12-22 01:49 CET: Claude Opus 5.6: Names the Analysis menu
 )
 
 # `imperfection`
@@ -25,7 +26,7 @@ Directions are global. "Upper" means negative z in the x-z view and positive y
 in the x-y view. Several imperfections are added together. A negative `value`
 reverses the direction; check both directions, because only the given one is
 calculated. Without `combination`, the imperfection applies to all load
-combinations. In the GUI, use **File > Imperfections...**.
+combinations. In the GUI, use **Analysis > Imperfections...**.
 
 ## How it works
 

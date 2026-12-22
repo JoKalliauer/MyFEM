@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12-22
 Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented influence lines
+2026-12-22 01:49 CET: Claude Opus 5.6: Defines reactions of inclined supports; names the Analysis menu
 )
 
 # `influence`
@@ -24,7 +25,10 @@ influence reaction NODE component=FZ [direction=FZ] [factor=1] [path=B1,B2]
 | `path` | beams that carry the moving load | all beams perpendicular to it |
 
 For bending in the x-z view use `My` and `Vz`, in the x-y view `Mz` and `Vy`.
-In the GUI, use **File > Influence lines...** and choose the displayed line in
+A reaction component at an [inclined support](support.md#inclined-supports) acts along
+the turned axis of the support.
+
+In the GUI, use **Analysis > Influence lines...** and choose the displayed line in
 the toolbar. Positive values are drawn in the direction of the load.
 
 ## Results

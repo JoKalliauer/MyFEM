@@ -12,6 +12,7 @@
 # 2026-12-14 12:00 CET: Claude: Expects the German AQUA section record QUER
 # 2026-12-16 17:00 CET: Claude: Expects .cdb deletion and a single ASE task
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Tests shear areas
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Checks that inclined supports are rejected
 
 import json
 from pathlib import Path
@@ -348,6 +349,7 @@ def test_without_combinations_ase_ends_normally() -> None:
         ("beams", {"tension_only": True}, "tension_only on beam"),
         ("beams", {"bedding": {"DZ": 1e7}}, "bedding on beam"),
         ("supports", {"springs": {"RY": 1000.0}}, "springs at node"),
+        ("supports", {"rotation": {"RY": 0.5}}, "rotation at node"),
     ),
 )
 def test_unsupported_options_are_rejected_instead_of_dropped(

@@ -21,6 +21,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
 2026-12-22 01:17 CET: Claude Opus 5.6: Mentions shear deformation
 2026-12-22 01:29 CET: Claude Opus 5.6: Documented copying, rotating, mirroring, and formulas
+2026-12-22 01:49 CET: Claude Opus 5.6: Documented the Analysis menu, inclined supports, scaling, intersecting, and background images
 -->
 
 # MyFEM
@@ -165,20 +166,21 @@ added when saving an opened script. The save dialog suggests
 
 Beam dialogs offer end releases (hinges) and tension- or compression-only
 behavior. Support dialogs offer a spring stiffness for each free direction and a
-prescribed displacement for each restrained one. **Load** can add the
-self-weight of all beams. **File > Second-order analysis (P-Delta)** switches
-between first- and second-order theory. **File > Buckling analysis** calculates
+prescribed displacement for each restrained one. Supports can also be
+[inclined](./docs/mfs/support.md#inclined-supports). **Load** can add the
+self-weight of all beams. **Analysis > Second-order analysis (P-Delta)** switches
+between first- and second-order theory. **Analysis > Buckling analysis** calculates
 critical load factors and buckling shapes, including lateral-torsional
-buckling; choose the displayed shape in the toolbar. **File > Imperfections**
+buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections**
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
 
 Loads can also be [temperature changes and prestress](./docs/mfs/load.md#load-temperature),
 and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding).
 Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
-**File > Plastic hinge analysis** calculates
+**Analysis > Plastic hinge analysis** calculates
 [plastic hinges and the collapse load](./docs/mfs/analysis.md#plastic-hinges-and-collapse-load).
-**File > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
-and **File > Stiffness matrix** shows the stiffness matrix of a beam. If the
+**Analysis > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
+and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
 
 Ctrl+click nodes and beams, or drag a frame around them, to select several;
@@ -190,11 +192,19 @@ menu changes the selection, or the whole model if nothing is selected:
 * A copy uses nodes that already exist at the same place, so it is connected to the
   rest. Existing beams, supports, and equal loads at shared nodes are not doubled.
 * Supports, bedding, and loads can turn with the objects, keep their global
-  directions, or be left out of the copy. MyFEM has no inclined supports; it
-  reports an error if a rotation would need one.
+  directions, or be left out of the copy. Supports become inclined where needed.
+  Bedding cannot be inclined; MyFEM then reports an error.
+* **Scale** changes the distances from a fixed point, with one factor per direction.
+  Loads keep their values and their relative positions on the beams.
+* **Intersect beams** divides beams where they cross or touch and connects them by
+  common nodes. Without this, crossing beams do not influence each other. With one
+  selected beam, it is intersected with all others.
 * Bow imperfections and influence lines are not copied.
 * Local axes follow from the beam direction. MyFEM warns if a cross section
   therefore cannot turn with its beam.
+
+**Edit > Background image** shows a [plan or photo behind the model](./docs/mfs/background.md);
+two clicks on points with a known distance set its scale.
 
 Number fields accept formulas such as `5*2.5^2/8`, with `+ - * / ^`, brackets, `pi`,
 `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `abs`, `rad`, and `deg`. Angles

@@ -37,6 +37,7 @@
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Requests the plastic hinge analysis and shows collapse mechanisms
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Copies, moves, rotates, and mirrors the selection;
 #   accepts formulas in number fields; shows the settings file instead of a default directory
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Adds the Analysis menu, inclined supports, scaling, intersecting, and background images
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -68,9 +69,11 @@ from PySide6.QtGui import (
     QCloseEvent,
     QDesktopServices,
     QIcon,
+    QImageReader,
     QKeyEvent,
     QKeySequence,
     QMouseEvent,
+    QPixmap,
     QShortcut,
     QStandardItem,
     QStandardItemModel,
@@ -121,6 +124,7 @@ from myfem.config import (
 )
 from myfem.gui.editor_2d import ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
+from myfem.intersect import intersect_beams
 from myfem.pynite_export import (
     CalculationError,
     generate_and_run,
@@ -147,7 +151,13 @@ from myfem.structural_options import (
     buckling_mode_count,
     plastic_analysis,
 )
-from myfem.transform import Transformation, copy_objects, move_objects
+from myfem.transform import (
+    Transformation,
+    TransformResult,
+    copy_objects,
+    move_objects,
+    scale_objects,
+)
 from myfem.updater import (
     ForceableUpdateError,
     UpdateError,
@@ -188,17 +198,19 @@ _GUI_INSTRUCTIONS = (
     "Three gray dashes indicate the reference fiber (+local z). Click a node, "
     "beam, or support to select it; double-click to edit. Right-click a node "
     "for its context menu. Ctrl+click or drag a frame to select several nodes and "
-    "beams; the Edit menu copies, moves, rotates, and mirrors them.\n\n"
+    "beams; the Edit menu copies, moves, rotates, mirrors, and scales them, "
+    "and connects crossing beams. Edit > Background image shows a plan to draw "
+    "over.\n\n"
     "Number fields accept formulas such as 5*2.5^2/8.\n\n"
     "Supports expose all six translational and rotational restraints, plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
-    "directions. Beams accept end releases (hinges) in local directions and can "
-    "act in tension or compression only. File > Second-order analysis switches "
-    "to P-Delta theory. File > Buckling analysis calculates critical load factors; "
-    "choose the displayed buckling shape in the toolbar. File > Imperfections adds "
-    "sway, bow, or buckling-shape imperfections. File > Plastic hinge analysis "
-    "calculates the collapse load. File > Influence lines shows the "
-    "effect of a moving load. File > Stiffness matrix shows the matrix of a beam. "
+    "directions, and can be inclined. Beams accept end releases (hinges) in local directions and can "
+    "act in tension or compression only. Analysis > Second-order analysis switches "
+    "to P-Delta theory. Analysis > Buckling analysis calculates critical load factors; "
+    "choose the displayed buckling shape in the toolbar. Analysis > Imperfections adds "
+    "sway, bow, or buckling-shape imperfections. Analysis > Plastic hinge analysis "
+    "calculates the collapse load. Analysis > Influence lines shows the "
+    "effect of a moving load. Analysis > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script. Press Esc to return to Select mode."
 )
@@ -502,6 +514,25 @@ class _SupportFields:
                 row.addWidget(widget)
             form.addRow(dof, row)
             self._rows[dof] = (restraint, spring, displacement)
+        # The script stores rad, the dialog shows degrees.
+        self._given = support.get("rotation", {})
+        self._turns: dict[str, QDoubleSpinBox] = {}
+        row = QHBoxLayout()
+        for dof in GLOBAL_DOFS[3:]:
+            turn = _number_field(self._degrees(dof), decimals=9)
+            turn.setObjectName(f"{prefix}_rotate_{dof.lower()}")
+            turn.setPrefix(f"about {dof[1].lower()}: ")
+            turn.setSuffix(" °")
+            turn.setToolTip(
+                "Turns the directions of an inclined support. Positive angles about "
+                "the axis normal to the drawing plane turn counterclockwise."
+            )
+            row.addWidget(turn)
+            self._turns[dof] = turn
+        form.addRow("Inclined by", row)
+
+    def _degrees(self, dof: str) -> float:
+        return round(math.degrees(float(self._given.get(dof, 0.0))), 9)
 
     def is_free(self) -> bool:
         """Return whether no direction is restrained or elastically supported."""
@@ -521,6 +552,11 @@ class _SupportFields:
                 options.append(f"k_{dof}={_format_number(spring.value())}")
             elif restraint.isChecked() and displacement.value() != 0:
                 options.append(f"u_{dof}={_format_number(displacement.value())}")
+        for dof, turn in self._turns.items():
+            if turn.value():
+                changed = turn.value() != self._degrees(dof)
+                angle = math.radians(turn.value()) if changed else self._given[dof]
+                options.append(f"rotate_{dof}={_format_number(angle)}")
         return " ".join(options)
 
 
@@ -535,6 +571,8 @@ class MainWindow(QMainWindow):
         self._calculated_script_signature: str | None = None
         self._active_result_diagram: str | None = None
         self._has_influence_lines = False
+        self._background_image: tuple[tuple[Path, int | None], QPixmap] | None = None
+        self._measured_points: list[tuple[float, float]] = []
         self._beam_lengths: dict[str, float] = {}
         # Load combination and mode, or "" and the number of an influence line.
         self._buckling_choice: tuple[str, int] | None = None
@@ -570,6 +608,7 @@ class MainWindow(QMainWindow):
         self.canvas_2d.node_position_clicked.connect(self._add_canvas_node)
         self.canvas_2d.node_selected.connect(self._canvas_node_selected)
         self.canvas_2d.object_selected.connect(self._canvas_object_selected)
+        self.canvas_2d.point_measured.connect(self._measure_point)
         self.canvas_2d.several_selected.connect(
             lambda nodes, beams: self.statusBar().showMessage(
                 f"Selected {_counted(nodes, beams)}.", 3000
@@ -700,6 +739,7 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_model(model)
+        self._show_background(model)
         self.second_order_action.setChecked(analysis_order(model) == 2)
         self.buckling_action.setChecked(buckling_mode_count(model) > 0)
         self.plastic_action.setChecked(plastic_analysis(model))
@@ -1347,25 +1387,6 @@ class MainWindow(QMainWindow):
         save_action.triggered.connect(lambda: self.save_script())
         save_as_action = file_menu.addAction("Save script &as...")
         save_as_action.triggered.connect(lambda: self.save_script_as())
-        calculate_action = file_menu.addAction("&Calculate")
-        calculate_action.triggered.connect(self.calculate)
-        self.second_order_action = file_menu.addAction(
-            "Second-order analysis (P-Delta)"
-        )
-        self.second_order_action.setCheckable(True)
-        self.second_order_action.triggered.connect(self._set_second_order)
-        self.buckling_action = file_menu.addAction("Buckling analysis")
-        self.buckling_action.setCheckable(True)
-        self.buckling_action.triggered.connect(self._set_buckling)
-        self.plastic_action = file_menu.addAction("Plastic hinge analysis")
-        self.plastic_action.setCheckable(True)
-        self.plastic_action.triggered.connect(self._set_plastic)
-        self.imperfections_action = file_menu.addAction("Imperfections...")
-        self.imperfections_action.triggered.connect(self.manage_imperfections)
-        self.influence_action = file_menu.addAction("Influence lines...")
-        self.influence_action.triggered.connect(self.manage_influence_lines)
-        self.stiffness_action = file_menu.addAction("Stiffness matrix...")
-        self.stiffness_action.triggered.connect(self.show_stiffness_matrix)
         export_teddy_action = file_menu.addAction(
             "Export model as SOFiSTiK TEDDY .dat..."
         )
@@ -1390,6 +1411,40 @@ class MainWindow(QMainWindow):
             action.triggered.connect(
                 lambda _checked=False, kind=kind: self.transform_selection(kind)
             )
+
+        self.scale_action = self.edit_menu.addAction("&Scale...")
+        self.scale_action.triggered.connect(self.scale_selection)
+        self.intersect_action = self.edit_menu.addAction("&Intersect beams")
+        self.intersect_action.setToolTip(
+            "Connect crossing beams by common nodes: the selected or all beams"
+        )
+        self.intersect_action.triggered.connect(self.intersect_selection)
+        self.edit_menu.addSeparator()
+        self.background_action = self.edit_menu.addAction("&Background image...")
+        self.background_action.triggered.connect(self.edit_background)
+
+        self.analysis_menu = self.menuBar().addMenu("&Analysis")
+        calculate_action = self.analysis_menu.addAction("&Calculate")
+        calculate_action.triggered.connect(self.calculate)
+        self.analysis_menu.addSeparator()
+        self.second_order_action = self.analysis_menu.addAction(
+            "Second-order analysis (P-Delta)"
+        )
+        self.second_order_action.setCheckable(True)
+        self.second_order_action.triggered.connect(self._set_second_order)
+        self.buckling_action = self.analysis_menu.addAction("Buckling analysis")
+        self.buckling_action.setCheckable(True)
+        self.buckling_action.triggered.connect(self._set_buckling)
+        self.plastic_action = self.analysis_menu.addAction("Plastic hinge analysis")
+        self.plastic_action.setCheckable(True)
+        self.plastic_action.triggered.connect(self._set_plastic)
+        self.analysis_menu.addSeparator()
+        self.imperfections_action = self.analysis_menu.addAction("Imperfections...")
+        self.imperfections_action.triggered.connect(self.manage_imperfections)
+        self.influence_action = self.analysis_menu.addAction("Influence lines...")
+        self.influence_action.triggered.connect(self.manage_influence_lines)
+        self.stiffness_action = self.analysis_menu.addAction("Stiffness matrix...")
+        self.stiffness_action.triggered.connect(self.show_stiffness_matrix)
 
         self.settings_menu = self.menuBar().addMenu("&Settings")
         self.settings_action = self.settings_menu.addAction("&Preferences...")
@@ -2382,18 +2437,14 @@ class MainWindow(QMainWindow):
         update_fields()
         self._run_command_list(dialog, list_widget, "influence", add_influence)
 
-    def transform_selection(self, kind: Literal["shift", "rotate", "mirror"]) -> None:
-        """Copy, move, rotate, or mirror the selected objects or the whole model."""
-        model = self._model_for_dialog()
-        if model is None:
-            return
+    def _selection_or_model(
+        self, model: dict[str, object]
+    ) -> tuple[list[str], list[str], list[tuple[float, ...]], str]:
+        """Return the selected or else all nodes and beams, their places, and a label."""
         nodes, beams = self.canvas_2d.selected_nodes_and_beams()
         whole = not nodes and not beams
         if whole:
             nodes, beams = _record_ids(model, "nodes"), _record_ids(model, "beams")
-        if not nodes and not beams:
-            self.statusBar().showMessage("The model has no nodes yet.", 5000)
-            return
         ends = {
             beam[key]
             for beam in model["beams"]
@@ -2405,6 +2456,343 @@ class MainWindow(QMainWindow):
             for node in model["nodes"]
             if node["id"] in ends | set(nodes)
         ]
+        if not places:
+            self.statusBar().showMessage("The model has no nodes yet.", 5000)
+        count = _counted(len(places), len(beams))
+        return nodes, beams, places, f"{count}{' (whole model)' if whole else ''}"
+
+    def scale_selection(self) -> None:
+        """Change the size of the selected objects or the whole model."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        nodes, beams, places, label = self._selection_or_model(model)
+        if not places:
+            return
+        dialog = QDialog(self)
+        dialog.setObjectName("scale_dialog")
+        dialog.setWindowTitle("Scale")
+        form = QFormLayout(dialog)
+        form.addRow("Objects", QLabel(label))
+        rows: dict[str, list[QDoubleSpinBox]] = {}
+        for name, title, values in (
+            ("factor", "Factor", (1.0, 1.0, 1.0)),
+            ("centre", "Fixed point (m)", places[0]),
+        ):
+            row = QHBoxLayout()
+            rows[name] = []
+            for axis, value in zip("xyz", values, strict=True):
+                field = _number_field(value, decimals=9)
+                field.setObjectName(f"scale_{name}_{axis}")
+                field.setPrefix(f"{axis}: ")
+                row.addWidget(field)
+                rows[name].append(field)
+            form.addRow(title, row)
+        first, *others = rows["factor"]
+        same = QCheckBox("Same factor in all directions")
+        same.setObjectName("scale_same")
+
+        def follow() -> None:
+            for field in others:
+                field.setDisabled(same.isChecked())
+                if same.isChecked():
+                    field.setValue(first.value())
+
+        same.toggled.connect(follow)
+        first.valueChanged.connect(follow)
+        same.setChecked(True)
+        form.addRow("", same)
+        note = QLabel(
+            "Load values, cross sections, and springs do not change. Loads keep "
+            "their relative position on the beams."
+        )
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        def apply() -> None:
+            factors, centre = (
+                tuple(field.value() for field in rows[name])
+                for name in ("factor", "centre")
+            )
+            try:
+                result = scale_objects(
+                    self.script_editor.toPlainText(), nodes, beams, factors, centre
+                )
+            except (TypeError, ValueError) as error:
+                QMessageBox.warning(dialog, "Scale", str(error))
+                return
+            self._use_result(result, "Scaled")
+            dialog.accept()
+
+        buttons.accepted.connect(apply)
+        dialog.exec()
+
+    def _use_result(self, result: TransformResult, verb: str) -> None:
+        """Show a changed script, select its new objects, and report warnings."""
+        self._replace_script_text(result.text)
+        self.canvas_2d.select_nodes_and_beams(result.nodes, result.beams)
+        count = _counted(len(result.nodes), len(result.beams))
+        self.statusBar().showMessage(f"{verb} {count}.", 5000)
+        if result.warnings:
+            QMessageBox.information(self, "Please check", "\n\n".join(result.warnings))
+
+    def intersect_selection(self) -> None:
+        """Connect the selected beams, or all beams, where they cross."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        _, beams = self.canvas_2d.selected_nodes_and_beams()
+        try:
+            result = intersect_beams(self.script_editor.toPlainText(), beams)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not intersect beams", str(error))
+            return
+        if result.beams:
+            self._use_result(result, "Intersection created")
+            return
+        self.statusBar().showMessage("No beams cross without a common node.", 5000)
+        if result.warnings:
+            QMessageBox.information(self, "Please check", "\n\n".join(result.warnings))
+
+    def _background_path(self, file: str) -> Path:
+        """Return the image path; relative paths start at the script's folder."""
+        folder = self.current_script.parent if self.current_script else Path()
+        return folder / file
+
+    def _show_background(self, model: dict[str, object]) -> None:
+        background = model.get("background")
+        if background is None:
+            self.canvas_2d.set_background_image(None)
+            return
+        path = self._background_path(str(background["file"]))
+        try:
+            key = (path, path.stat().st_mtime_ns)
+        except OSError:
+            key = (path, None)
+        if self._background_image is None or self._background_image[0] != key:
+            self._background_image = (key, QPixmap(str(path)))
+        image = self._background_image[1]
+        if image.isNull():
+            self.statusBar().showMessage(f"Cannot read background image {path}", 8000)
+        vertical = "z" if model["view_plane"] == "xz" else "y"
+        self.canvas_2d.set_background_image(
+            image,
+            float(background["x"]),
+            float(background[vertical]),
+            float(background["width"]),
+            float(background.get("opacity", 1.0)),
+        )
+
+    def _set_background_command(self, command: str | None) -> bool:
+        """Replace, add, or (with None) remove the ``background`` command."""
+        lines = [
+            line
+            for line in self.script_editor.toPlainText().split("\n")
+            if shlex.split(line, comments=True)[:1] != ["background"]
+        ]
+        text = "\n".join(lines)
+        if command is not None:
+            text = f"{text.rstrip()}\n{command}".lstrip("\n")
+        try:
+            compile_commands(text)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Background image", str(error))
+            return False
+        self._replace_script_text(text)
+        return True
+
+    def edit_background(self) -> None:
+        """Choose an image behind the model, for example a plan to draw over."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        vertical = "z" if model["view_plane"] == "xz" else "y"
+        given = model.get("background", {})
+        dialog = QDialog(self)
+        dialog.setObjectName("background_dialog")
+        dialog.setWindowTitle("Background image")
+        form = QFormLayout(dialog)
+        file = QLineEdit(str(given.get("file", "")))
+        file.setObjectName("background_file")
+        browse = QPushButton("Browse...")
+        browse.setObjectName("background_browse")
+        row = QHBoxLayout()
+        row.addWidget(file)
+        row.addWidget(browse)
+        form.addRow("Image", row)
+        numbers: dict[str, QDoubleSpinBox] = {}
+        for key, title, value, minimum in (
+            ("x", "Left edge x (m)", given.get("x", 0.0), -1e6),
+            (vertical, f"Top edge {vertical} (m)", given.get(vertical, 0.0), -1e6),
+            ("width", "Width (m)", given.get("width", 10.0), 1e-6),
+        ):
+            numbers[key] = _number_field(float(value), minimum=minimum, maximum=1e6)
+            numbers[key].setObjectName(f"background_{key}")
+            form.addRow(title, numbers[key])
+        opacity = QSpinBox()
+        opacity.setObjectName("background_opacity")
+        opacity.setRange(1, 100)
+        opacity.setSuffix(" %")
+        opacity.setValue(round(100 * float(given.get("opacity", 0.5))))
+        form.addRow("Opacity", opacity)
+        measure = QCheckBox("Then set the scale by clicking two points of the image")
+        measure.setObjectName("background_measure")
+        measure.setChecked(not given)
+        form.addRow("", measure)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        remove = buttons.addButton(
+            "Remove image", QDialogButtonBox.ButtonRole.DestructiveRole
+        )
+        remove.setObjectName("background_remove")
+        remove.setEnabled(bool(given))
+        form.addRow(buttons)
+
+        def choose_file() -> None:
+            formats = " ".join(
+                f"*.{bytes(name.data()).decode()}"
+                for name in QImageReader.supportedImageFormats()
+            )
+            name, _ = QFileDialog.getOpenFileName(
+                dialog,
+                "Background image",
+                str(self._open_start_directory()),
+                f"Images ({formats});;All files (*)",
+            )
+            if name:
+                file.setText(self._portable_path(Path(name), self.current_script))
+
+        def apply() -> None:
+            name = file.text().strip()
+            if QPixmap(str(self._background_path(name))).isNull():
+                QMessageBox.warning(
+                    dialog, "Background image", f"Cannot read an image from {name!r}"
+                )
+                return
+            values = " ".join(
+                f"{key}={_format_number(field.value())}"
+                for key, field in numbers.items()
+            )
+            command = (
+                f"background {shlex.quote(name)} {values} "
+                f"opacity={_format_number(opacity.value() / 100)}"
+            )
+            if self._set_background_command(command):
+                dialog.accept()
+                if measure.isChecked():
+                    self._start_measuring()
+
+        def remove_image() -> None:
+            if self._set_background_command(None):
+                dialog.accept()
+
+        browse.clicked.connect(choose_file)
+        buttons.accepted.connect(apply)
+        buttons.rejected.connect(dialog.reject)
+        remove.clicked.connect(remove_image)
+        dialog.exec()
+
+    @staticmethod
+    def _portable_path(path: Path, script: Path | None) -> str:
+        """Return a path relative to the script if the image lies below its folder."""
+        path = path.resolve()
+        if script is not None and path.is_relative_to(script.parent.resolve()):
+            path = path.relative_to(script.parent.resolve())
+        return path.as_posix()
+
+    def _with_moved_background(self, text: str, script: Path) -> str:
+        """Keep the background image when a script is saved in another folder."""
+        old = self.current_script
+        if old is not None and old.parent.resolve() == script.parent.resolve():
+            return text
+        lines = text.split("\n")
+        for index, line in enumerate(lines):
+            source, comment = _split_script_comment(line)
+            tokens = shlex.split(source)
+            if len(tokens) > 1 and tokens[0] == "background":
+                image = self._background_path(tokens[1])
+                if image.is_file():
+                    tokens[1] = self._portable_path(image, script)
+                    lines[index] = f"{shlex.join(tokens)} {comment}".rstrip()
+        return "\n".join(lines)
+
+    def _start_measuring(self) -> None:
+        self._measured_points = []
+        self._set_canvas_mode("select")
+        self.canvas_2d.set_mode("measure")
+        self.statusBar().showMessage(
+            "Click the first of two points with a known distance in the image. "
+            "Press Esc to cancel."
+        )
+
+    def _measure_point(self, x: float, coordinate: float) -> None:
+        """Collect two points of the image, then ask for their true distance."""
+        self._measured_points.append((x, coordinate))
+        if len(self._measured_points) == 1:
+            self.statusBar().showMessage("Click the second point.")
+            return
+        first, second = self._measured_points
+        self._set_canvas_mode("select")
+        distance = math.dist(first, second)
+        model = self._model_for_dialog()
+        if model is None or "background" not in model:
+            return
+        if not distance:
+            self.statusBar().showMessage("Both points are the same.", 5000)
+            return
+        vertical = "z" if model["view_plane"] == "xz" else "y"
+        dialog = QDialog(self)
+        dialog.setObjectName("measure_dialog")
+        dialog.setWindowTitle("Scale of the image")
+        form = QFormLayout(dialog)
+        fields = {}
+        for name, title, value, minimum in (
+            ("distance", "True distance (m)", distance, 1e-6),
+            ("x", "First point x (m)", round(first[0], 2), -1e6),
+            (vertical, f"First point {vertical} (m)", round(first[1], 2), -1e6),
+        ):
+            fields[name] = _number_field(value, minimum=minimum, maximum=1e6)
+            fields[name].setObjectName(f"measure_{name}")
+            form.addRow(title, fields[name])
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        background = model["background"]
+        factor = fields["distance"].value() / distance
+        # The first point of the image moves to the given place.
+        values = {
+            key: fields[key].value() - factor * (point - float(background[key]))
+            for key, point in zip(("x", vertical), first, strict=True)
+        }
+        values["width"] = factor * float(background["width"])
+        options = " ".join(f"{k}={format(v, '.9g')}" for k, v in values.items())
+        self._set_background_command(
+            f"background {shlex.quote(str(background['file']))} {options} "
+            f"opacity={_format_number(float(background.get('opacity', 1.0)))}"
+        )
+
+    def transform_selection(self, kind: Literal["shift", "rotate", "mirror"]) -> None:
+        """Copy, move, rotate, or mirror the selected objects or the whole model."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        nodes, beams, places, label = self._selection_or_model(model)
+        if not places:
+            return
         in_xz = model["view_plane"] == "xz"
 
         dialog = QDialog(self)
@@ -2413,8 +2801,7 @@ class MainWindow(QMainWindow):
             {"shift": "Copy or move", "rotate": "Rotate", "mirror": "Mirror"}[kind]
         )
         form = QFormLayout(dialog)
-        count = _counted(len(places), len(beams))
-        form.addRow("Objects", QLabel(f"{count}{' (whole model)' if whole else ''}"))
+        form.addRow("Objects", QLabel(label))
 
         def number_row(names: str, values: tuple[float, ...]) -> list[QDoubleSpinBox]:
             row, fields = QHBoxLayout(), []
@@ -3979,9 +4366,9 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Could not import model", str(error))
                 return False
 
+            self.current_script = script_path
             self.script_editor.setPlainText(text)
             self.script_editor.document().setModified(False)
-            self.current_script = script_path
             self._new_model = False
             self._record_recent_file(path)
             self.statusBar().showMessage(f"Imported {path}", 3000)
@@ -3993,9 +4380,9 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Could not open script", str(error))
             return False
 
+        self.current_script = path
         self.script_editor.setPlainText(text)
         self.script_editor.document().setModified(False)
-        self.current_script = path
         self._new_model = False
         self._record_recent_file(path)
         self.statusBar().showMessage(f"Opened {path}", 3000)
@@ -4033,6 +4420,7 @@ class MainWindow(QMainWindow):
         )
         if text is None:
             return False
+        text = self._with_moved_background(text, path)
         try:
             compile_commands(text, source_name=str(path))
             if self._new_model:

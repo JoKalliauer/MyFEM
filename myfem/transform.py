@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Copies, moves, rotates, and mirrors parts of a script
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Scales objects and turns supports into inclined ones
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -13,6 +14,7 @@ The functions work on the script text, so comments and other commands stay as th
 are, and one undo step reverts the whole change.
 """
 
+import itertools
 import math
 import re
 import shlex
@@ -161,6 +163,35 @@ def local_axes(start: Vector, end: Vector) -> tuple[Vector, Vector, Vector]:
     return x, _unit(_cross(z, x)), z
 
 
+def support_axes(support: dict) -> Matrix:
+    """Return the x, y, and z axes in which a support acts, as rows."""
+    rotation = support.get("rotation", {})
+    vector = tuple(float(rotation.get(dof, 0.0)) for dof in GLOBAL_DOFS[3:])
+    angle = math.sqrt(_dot(vector, vector))
+    if not angle:
+        return _IDENTITY
+    unit = tuple(value / angle for value in vector)
+    cosine, sine = math.cos(angle), math.sin(angle)
+    return tuple(
+        tuple(
+            cosine * a + sine * b + (1 - cosine) * _dot(unit, axis) * c
+            for a, b, c in zip(axis, _cross(unit, axis), unit, strict=True)
+        )
+        for axis in _IDENTITY
+    )
+
+
+def _rotation_vector(axes: Matrix) -> Vector:
+    """Return the rotation that turns the global axes into right-handed ``axes``."""
+    x, y, z = axes
+    double_sine = (y[2] - z[1], z[0] - x[2], x[1] - y[0])
+    length = math.sqrt(_dot(double_sine, double_sine))
+    if not length:
+        return (0.0, 0.0, 0.0)
+    angle = math.atan2(length, x[0] + y[1] + z[2] - 1)
+    return tuple(angle * value / length for value in double_sine)
+
+
 def _number(value: float) -> str:
     return format(value + 0.0, ".12g")
 
@@ -195,7 +226,15 @@ def _diagonal(motion: Transformation, values: list[float]) -> list[float] | None
 def _turned_support(
     tokens: list[str], support: dict, motion: Transformation, required: tuple[str, ...]
 ) -> list[str]:
-    """Return a support command with restraints in the turned directions."""
+    """Return a support command with restraints in the turned directions.
+
+    The support stays in global axes where possible and becomes inclined otherwise.
+    """
+    turned_axes = [motion.turned(axis) for axis in support_axes(support)]
+    motion = Transformation(
+        tuple(zip(*turned_axes, strict=True)),
+        (0.0, 0.0, 0.0),
+    )
     fixed: dict[str, bool] = {}
     springs: dict[str, float] = {}
     displacements: dict[str, float] = {}
@@ -207,10 +246,7 @@ def _turned_support(
         given = [support.get("springs", {}).get(dof, 0.0) for dof in dofs]
         stiffness = _diagonal(motion, given)
         if restraint is None or stiffness is None:
-            raise ValueError(
-                f"The support at node {support['node']} would become inclined, which "
-                "MyFEM cannot represent. Let supports keep their global directions."
-            )
+            return _inclined_support(tokens, support, turned_axes, required)
         moved = turned(support.get("displacements", {}).get(dof, 0.0) for dof in dofs)
         for dof, held, spring, displacement in zip(
             dofs, restraint, stiffness, moved, strict=True
@@ -220,6 +256,60 @@ def _turned_support(
                 springs[dof] = spring
             if abs(displacement) > 1e-12:
                 displacements[dof] = displacement
+    return _support_tokens(tokens, required, fixed, springs, displacements, {})
+
+
+def _inclined_support(
+    tokens: list[str], support: dict, axes: list[Vector], required: tuple[str, ...]
+) -> list[str]:
+    """Return a support command that acts along the given axes.
+
+    An axis may point either way. Of all right-handed choices, the one with the
+    smallest rotation is used; displacements along reversed axes change their sign.
+    """
+    mirrored = _dot(axes[0], _cross(axes[1], axes[2])) < 0
+    signs = max(
+        (
+            choice
+            for choice in itertools.product((1.0, -1.0), repeat=3)
+            if (math.prod(choice) < 0) == mirrored
+        ),
+        key=lambda choice: sum(choice[i] * axes[i][i] for i in range(3)),
+    )
+    vector = _rotation_vector(
+        tuple(
+            tuple(sign * value for value in axis)
+            for sign, axis in zip(signs, axes, strict=True)
+        )
+    )
+    given = support.get("displacements", {})
+    displacements = {}
+    for index, dof in enumerate(GLOBAL_DOFS):
+        if given.get(dof):
+            sign = signs[index % 3] * (-1.0 if mirrored and index > 2 else 1.0)
+            displacements[dof] = sign * given[dof]
+    return _support_tokens(
+        tokens,
+        required,
+        {dof: support[dof] for dof in GLOBAL_DOFS},
+        support.get("springs", {}),
+        displacements,
+        {
+            dof: value
+            for dof, value in zip(GLOBAL_DOFS[3:], vector, strict=True)
+            if abs(value) > 1e-12
+        },
+    )
+
+
+def _support_tokens(
+    tokens: list[str],
+    required: tuple[str, ...],
+    fixed: dict[str, bool],
+    springs: dict[str, float],
+    displacements: dict[str, float],
+    rotation: dict[str, float],
+) -> list[str]:
     return [
         *tokens[:2],
         *(
@@ -229,6 +319,7 @@ def _turned_support(
         ),
         *(f"k_{dof}={_number(value)}" for dof, value in springs.items()),
         *(f"u_{dof}={_number(value)}" for dof, value in displacements.items()),
+        *(f"rotate_{dof}={format(value, '.15g')}" for dof, value in rotation.items()),
     ]
 
 
@@ -485,6 +576,76 @@ def move_objects(
                 _script_line(part, "", comment if index == 0 else "")
                 for index, part in enumerate(changed)
             ]
+    return work.finish("\n".join(lines), work.nodes, work.beams)
+
+
+def scale_objects(
+    text: str,
+    nodes: Iterable[str],
+    beams: Iterable[str],
+    factors: Vector,
+    centre: Vector,
+) -> TransformResult:
+    """Multiply the distances of nodes from ``centre`` by one factor per axis.
+
+    Loads keep their values and their relative positions on beams that change
+    their length. Cross sections, supports, and springs stay as they are.
+    """
+    if any(not math.isfinite(factor) or factor <= 0 for factor in factors):
+        raise ValueError(
+            "Scale factors must be positive; use Mirror to reverse an axis"
+        )
+    work = _Transformer(text, nodes, beams, "keep", "keep")
+    places = dict(work.position)
+    for name in work.nodes:
+        places[name] = tuple(
+            float(_number(round(c + factor * (value - c), _DECIMALS)))
+            for value, c, factor in zip(places[name], centre, factors, strict=True)
+        )
+    moving = set(work.nodes)
+    for name in work.nodes:
+        for other, position in places.items():
+            if other != name and (
+                math.dist(places[name], position) < _SAME_PLACE
+                and (other not in moving or work.position[name] != work.position[other])
+            ):
+                raise ValueError(f"Node {name} would be moved onto node {other}")
+    lengths = {}
+    for name, beam in work.beam.items():
+        ends = (beam["node_start"], beam["node_end"])
+        if moving.intersection(ends):
+            lengths[name] = (
+                math.dist(*(work.position[end] for end in ends)),
+                math.dist(*(places[end] for end in ends)),
+            )
+    lines = []
+    for tokens, comment, line in work.commands:
+        changed = tokens
+        if len(tokens) >= 2 and tokens[0] == "node" and tokens[1] in moving:
+            changed = work.node_command(tokens, tokens[1], places[tokens[1]])
+        elif len(tokens) >= 3 and (
+            (tokens[0] == "load" and tokens[1] in ("point", "distributed"))
+            or tokens[:2] == ["influence", "section"]
+        ):
+            old, new = lengths.get(tokens[2], (1.0, 1.0))
+            if old != new:
+                options = dict(token.split("=", 1) for token in tokens[3:])
+                shares = {
+                    key: float(options[key]) / old
+                    for key in ("position", "position_start", "position_end")
+                    if key in options
+                }
+                changed = _with_options(
+                    tokens,
+                    {
+                        # The beam end must be met exactly, as it may not be exceeded.
+                        key: _number(share * new) if share < 1 - 1e-12 else repr(new)
+                        for key, share in shares.items()
+                    },
+                )
+        elif tokens[:2] == ["imperfection", "bow"] and tokens[2] in lengths:
+            work.warnings.append("Bow imperfections of scaled beams keep their size")
+        lines.append(line if changed == tokens else _script_line(changed, "", comment))
     return work.finish("\n".join(lines), work.nodes, work.beams)
 
 

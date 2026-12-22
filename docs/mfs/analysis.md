@@ -8,6 +8,7 @@ Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented the check for mechanisms
 2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
 2026-12-22 01:09 CET: Claude Opus 5.6: Documented the reduction of plastic moments by axial forces
+2026-12-22 01:49 CET: Claude Opus 5.6: Names the Analysis menu
 )
 
 # `analysis`
@@ -33,7 +34,7 @@ At least one option is required and the command may appear once.
 
 `order=1` (default) is linear analysis. `order=2` runs PyNite's P-Delta
 analysis: equilibrium is formed on the deformed structure, so compression
-increases and tension reduces deflections and moments. In the GUI, use **File > Second-order analysis (P-Delta)**.
+increases and tension reduces deflections and moments. In the GUI, use **Analysis > Second-order analysis (P-Delta)**.
 
 * Every beam needs a defined cross section; the assumed default is rejected.
 * Beams are subdivided internally into eight elements. Where beams cross
@@ -53,7 +54,7 @@ increases and tension reduces deflections and moments. In the GUI, use **File > 
 shapes of every load combination (linear buckling analysis). At a factor of
 2.5, the structure buckles when all loads of the combination are multiplied by
 2.5. A factor of 1 or less means that the loads already exceed the critical
-load; the result then contains a warning. In the GUI, use **File > Buckling
+load; the result then contains a warning. In the GUI, use **Analysis > Buckling
 analysis** and choose the shape in the toolbar.
 
 ```text
@@ -115,7 +116,7 @@ become unstable when they go slack.
 moment reaches the plastic moment `M_pl = f_y * W_pl`, a hinge forms that keeps
 this moment. An axial force lowers the plastic moment, and a beam can also yield
 in pure tension or compression. The analysis ends when enough hinges turn the
-structure into a mechanism. In the GUI, use **File > Plastic hinge analysis**; the
+structure into a mechanism. In the GUI, use **Analysis > Plastic hinge analysis**; the
 toolbar then offers the collapse mechanism with its hinges.
 
 ```text

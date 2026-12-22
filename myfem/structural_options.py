@@ -14,6 +14,7 @@
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Validates the sign convention; names shear forces Vy and Vz
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Validates the plastic hinge analysis
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Validates web areas and shear areas
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Validates support rotations and background images
 
 """Shared validation of optional structural model fields.
 
@@ -92,8 +93,16 @@ def validate_beam_options(beam: dict[str, object]) -> None:
 
 
 def validate_support_options(support: dict[str, object]) -> None:
-    """Check the optional springs and prescribed displacements of one support."""
+    """Check the optional springs, displacements, and rotation of one support."""
     kind = f"Support at node {support.get('node')!r}"
+    rotation = support.get("rotation", {})
+    if not isinstance(rotation, dict):
+        raise TypeError(f"{kind} rotation must be an object")
+    for dof, value in rotation.items():
+        if dof not in GLOBAL_DOFS[3:]:
+            raise ValueError(f"{kind} can only be rotated about RX, RY, and RZ")
+        if not _is_finite_number(value):
+            raise TypeError(f"{kind} rotation {dof} must be a finite number")
     for key in ("springs", "displacements"):
         values = support.get(key, {})
         if not isinstance(values, dict):
@@ -258,6 +267,32 @@ def validate_conventions(data: dict[str, object]) -> None:
             "convention axial= must name the positive axial force: tension or "
             "compression"
         )
+
+
+def validate_background(data: dict[str, object]) -> dict[str, object] | None:
+    """Return the checked background image of the canvas, or None."""
+    background = data.get("background")
+    if background is None:
+        return None
+    if not isinstance(background, dict):
+        raise TypeError("Model background must be an object")
+    vertical = "z" if data.get("view_plane") == "xz" else "y"
+    required = {"file", "x", vertical, "width"}
+    if not required <= set(background) <= required | {"opacity"}:
+        raise ValueError(
+            f"A background needs the fields {', '.join(sorted(required))} and "
+            "optionally opacity"
+        )
+    if not isinstance(background["file"], str) or not background["file"]:
+        raise TypeError("The background file must be a path")
+    for key in set(background) - {"file"}:
+        if not _is_finite_number(background[key]):
+            raise TypeError(f"The background {key} must be a finite number")
+    if background["width"] <= 0:
+        raise ValueError("The background width must be positive")
+    if not 0 < background.get("opacity", 1) <= 1:
+        raise ValueError("The background opacity must be above 0 and at most 1")
+    return background
 
 
 def validate_beddings(data: dict[str, object]) -> None:

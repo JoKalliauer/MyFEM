@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON supports collection
 2026-12-05 19:45 CET: Copilot: Documents six editable restraint directions
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents optional springs and displacements
+2026-12-22 01:49 CET: Claude Opus 5.6: Documents the rotation of inclined supports
 )
 
 # `supports`
@@ -39,4 +40,6 @@ Two optional objects map directions to values:
 
 `springs` (N/m or N·m/rad) requires the direction to be `false`,
 `displacements` (m or rad) requires it to be `true`.
+An optional object `rotation` with `RX`, `RY`, and `RZ` in rad turns all
+directions of the support, for example `"rotation":{"RY":0.5236}`.
 See [`support`](../mfs/support.md) for the rules.

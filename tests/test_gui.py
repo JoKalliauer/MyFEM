@@ -51,8 +51,10 @@
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Tests 2D/3D result buttons and sign preferences
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Tests the plastic hinge menu, drawing, and property fields
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Tests multiple selection, transform dialogs, and formula fields
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Tests the Analysis menu, inclined supports, scaling, intersecting, and background images
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -61,7 +63,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QDesktopServices, QWheelEvent
+from PySide6.QtGui import QColor, QDesktopServices, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -2969,7 +2971,11 @@ def test_transform_dialogs(
     before = window.script_editor.toPlainText()
     window.canvas_2d.select_all()
     window.transform_actions["rotate"].trigger()
-    assert "N9 would become inclined" in messages[0]
+    assert not messages
+    support = compile_commands(window.script_editor.toPlainText())["supports"][1]
+    assert support["node"] == "N9"
+    assert support["rotation"] == pytest.approx({"RY": math.radians(30)})
+    window.script_editor.undo()
     assert window.script_editor.toPlainText() == before
     _close(window)
 
@@ -3000,3 +3006,188 @@ def test_number_fields_accept_formulas(qapp: QApplication) -> None:
     QTest.keyClicks(field, "5000")
     assert "from 0 to 1000" in field.error()
     dialog.close()
+
+
+def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
+    window = MainWindow()
+    titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
+    assert titles == ["File", "Edit", "Analysis", "Settings", "Help"]
+    entries = [
+        action.text().replace("&", "") for action in window.analysis_menu.actions()
+    ]
+    assert [entry for entry in entries if entry] == [
+        "Calculate",
+        "Second-order analysis (P-Delta)",
+        "Buckling analysis",
+        "Plastic hinge analysis",
+        "Imperfections...",
+        "Influence lines...",
+        "Stiffness matrix...",
+    ]
+    _close(window)
+
+
+def _press_ok(dialog: QDialog) -> None:
+    buttons = dialog.findChildren(QPushButton)
+    next(b for b in buttons if b.text().replace("&", "") == "OK").click()
+
+
+def _number(dialog: QDialog, name: str, value: float) -> None:
+    dialog.findChild(QDoubleSpinBox, name).setValue(value)
+
+
+def test_inclined_support_dialog_symbol_and_reactions(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    window.script_editor.setPlainText(
+        "node N1 x=0 z=0\nnode N2 x=4 z=0\nbeam B1 N1 N2\n"
+        "support N1 DX=true DZ=true RY=false\nsupport N2 DX=false DZ=true RY=false"
+    )
+    canvas = window.canvas_2d
+    assert canvas._nearest_support(QPointF(120, 18)) == "N2"
+
+    def turn(dialog: QDialog) -> None:
+        _number(dialog, "edit_support_rotate_ry", 90.0)
+        _press_ok(dialog)
+        dialog.setResult(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(
+        QDialog, "exec", lambda dialog: turn(dialog) or QDialog.DialogCode.Accepted
+    )
+    window.edit_support("N2")
+    support = compile_commands(window.script_editor.toPlainText())["supports"][1]
+    assert support["rotation"] == pytest.approx({"RY": math.radians(90)})
+    # Positive angles turn counterclockwise, so the roller moves to the right.
+    assert canvas._nearest_support(QPointF(120, 18)) is None
+    assert canvas._nearest_support(QPointF(138, 0)) == "N2"
+
+    # An unchanged dialog keeps the exact angle.
+    text = window.script_editor.toPlainText().replace(
+        f"rotate_RY={format(math.radians(90), '.15g')}", "rotate_RY=0.5"
+    )
+    assert "rotate_RY=0.5" in text
+    window.script_editor.setPlainText(text)
+    monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
+    window.edit_support("N2")
+    assert "rotate_RY=0.5" in window.script_editor.toPlainText().split()
+
+    # The free direction DX also gets a reaction in the global x direction.
+    canvas.set_support_reactions({"N2": (3.0, -5.0)})
+    labels = [item.text() for item in canvas.scene().items() if hasattr(item, "text")]
+    assert "Rx = 3.00 kN" in labels and "Rz = -5.00 kN" in labels
+    _close(window)
+
+
+def test_scale_dialog_and_intersect_action(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    script = (
+        "node N1 x=0 z=0\nnode N2 x=4 z=0\nnode N3 x=2 z=-1\nnode N4 x=2 z=1\n"
+        "beam B1 N1 N2\nbeam B2 N3 N4"
+    )
+    window.script_editor.setPlainText(script)
+
+    def fill(dialog: QDialog) -> None:
+        assert dialog.objectName() == "scale_dialog"
+        _number(dialog, "scale_factor_x", 1.5)
+        assert dialog.findChild(QDoubleSpinBox, "scale_factor_z").value() == 1.5
+        _press_ok(dialog)
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.scale_action.trigger()
+    nodes = compile_commands(window.script_editor.toPlainText())["nodes"]
+    assert [(node["x"], node["z"]) for node in nodes] == [
+        (0, 0),
+        (6, 0),
+        (3, -1.5),
+        (3, 1.5),
+    ]
+    window.script_editor.undo()
+    assert window.script_editor.toPlainText() == script
+
+    window.canvas_2d.clear_selection()
+    window.intersect_action.trigger()
+    beams = compile_commands(window.script_editor.toPlainText())["beams"]
+    assert [beam["id"] for beam in beams] == ["B1a", "B1b", "B2a", "B2b"]
+    assert window.canvas_2d.selected_nodes_and_beams()[0] == ["N5"]
+    window.script_editor.undo()
+    assert window.script_editor.toPlainText() == script
+    _close(window)
+
+
+def test_background_image(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "project"
+    folder.mkdir()
+    pixmap = QPixmap(200, 100)
+    pixmap.fill(QColor("#ff0000"))
+    assert pixmap.save(str(folder / "my plan.png"))
+    window = MainWindow(tmp_path / "config.toml")
+    window.resize(1500, 900)
+    window.show()
+    window.script_editor.setPlainText("node N1 x=0 z=0\nnode N2 x=4 z=0")
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text)
+    )
+    file = "missing.png"
+
+    def fill(dialog: QDialog) -> QDialog.DialogCode:
+        if dialog.objectName() == "measure_dialog":
+            _number(dialog, "measure_distance", 5.0)
+            _number(dialog, "measure_x", 1.0)
+            _number(dialog, "measure_z", 0.0)
+            return QDialog.DialogCode.Accepted
+        dialog.findChild(QLineEdit, "background_file").setText(file)
+        _number(dialog, "background_z", -4.0)
+        _press_ok(dialog)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.background_action.trigger()
+    assert "missing.png" in warnings.pop()
+    file = (folder / "my plan.png").as_posix()
+    window.background_action.trigger()
+    assert not warnings
+
+    def image():
+        return next(
+            (i for i in window.canvas_2d.scene().items() if i.data(0) == "background"),
+            None,
+        )
+
+    assert image().sceneBoundingRect().getRect() == pytest.approx((0, -120, 300, 150))
+    # Two clicks 2 m apart are 5 m in reality, and the first one belongs to x=1, z=0.
+    assert window.canvas_2d.mode == "measure"
+    _click(window, 2, -2)
+    _click(window, 4, -2)
+    assert window.canvas_2d.mode == "select"
+    model = compile_commands(window.script_editor.toPlainText())
+    background = model["background"]
+    assert background["width"] == pytest.approx(25, rel=0.03)
+    assert background["x"] == pytest.approx(1 - 2 * 2.5, abs=0.2)
+    assert background["z"] == pytest.approx(-2 * 2.5, abs=0.2)
+    assert len(model["nodes"]) == 2
+
+    # Below the folder of the script, the path becomes portable.
+    assert window._save_to(folder / "model.mfs")
+    text = window.script_editor.toPlainText()
+    assert "background 'my plan.png' x=" in text
+    assert image() is not None
+    assert window._save_to(tmp_path / "copy.mfs")
+    assert "'project/my plan.png'" in window.script_editor.toPlainText()
+    assert window.open_script_path(folder / "model.mfs")
+    assert image() is not None
+
+    monkeypatch.setattr(
+        QDialog,
+        "exec",
+        lambda dialog: dialog.findChild(QPushButton, "background_remove").click(),
+    )
+    window.background_action.trigger()
+    assert image() is None
+    assert "background" not in window.script_editor.toPlainText()
+    _close(window)

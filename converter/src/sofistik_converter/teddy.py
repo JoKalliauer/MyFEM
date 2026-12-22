@@ -21,6 +21,7 @@
 #   influence lines
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Rejects the plastic hinge analysis
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Exports shear areas
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Rejects inclined supports
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -251,7 +252,7 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
             if beam.get(key):
                 found.append(f"{key} on beam {beam.get('id')!r}")
     for support in _records(data, "supports"):
-        for key in ("springs", "displacements"):
+        for key in ("springs", "displacements", "rotation"):
             if support.get(key):
                 found.append(f"{key} at node {support.get('node')!r}")
     if any(load.get("type") == "self_weight" for load in _records(data, "loads")):
