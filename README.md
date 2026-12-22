@@ -28,6 +28,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 09:39 CET: Claude Opus 5.6: Mentions section shapes
 2026-12-22 09:54 CET: Claude Opus 5.6: Shows screenshots; documented the View menu
 2026-12-22 15:55 CET: Claude Opus 5.6: Documented the Windows Start menu entry and file association
+2026-12-22 17:21 CET: Claude Opus 5.6: Documented the ConDim export
 -->
 
 # MyFEM
@@ -335,6 +336,22 @@ ASE); see [converter/README.md](converter/README.md) for the conventions. Check
 units, local axes, supports, and loads in TEDDY, and have all results verified
 independently. The GUI offers the same export under
 **File > Export model as SOFiSTiK TEDDY .dat...**.
+
+## ConDim export
+
+**File > Export largest moment to ConDim...** calculates the model, finds the largest
+absolute bending moment (`My` or `Mz`) of all beams and load combinations, and writes
+that cross section with `M`, `N`, `V`, and `T` at the same place to a text file. Open it
+in [ConDim](https://condim.at) with **Datei > Importieren von Statik-Ergebnissen**.
+
+* The beam needs a [shape](docs/mfs/section.md#shapes): a rectangle, a circle, or a
+  symmetric T-beam of two rectangles.
+* MyFEM asks for the concrete and steel grade (EN 1992), the edge distances, and the
+  load safety factor. Keep 1 if the load combination already contains the factors.
+* "Bottom" (`unten`) is the local +z side for `My` and the local -y side for `Mz`: the
+  lower side of a beam drawn from left to right.
+* Only this one section is exported. Check places with larger shear, torsion, or axial
+  force separately; buckling lengths are 0.
 
 ## Tests
 

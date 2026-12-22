@@ -44,6 +44,7 @@
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Keeps unchanged formulas of the script
 # 2026-12-22 09:38 CET: Claude Opus 5.6: Edits section shapes
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Adds the View menu
+# 2026-12-22 17:21 CET: Claude Opus 5.6: Exports the largest moment to ConDim
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -124,6 +125,15 @@ from myfem.buckling_results import (
     read_influence_lines,
     read_motions,
     read_plastic_results,
+)
+from myfem.condim_export import (
+    CONCRETES,
+    STEELS,
+    ConcreteDesign,
+    DesignForces,
+    condim_text,
+    design_notes,
+    largest_moment,
 )
 from myfem.config import (
     load_user_config,
@@ -1483,6 +1493,8 @@ class MainWindow(QMainWindow):
             "Export model as SOFiSTiK TEDDY .dat..."
         )
         export_teddy_action.triggered.connect(self.export_teddy_dat)
+        export_condim_action = file_menu.addAction("Export largest moment to ConDim...")
+        export_condim_action.triggered.connect(self.export_condim)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
@@ -4829,6 +4841,111 @@ class MainWindow(QMainWindow):
             "qualified person.",
         )
         return True
+
+    def export_condim(self) -> bool:
+        """Export the cross section with the largest moment for ConDim."""
+        title = "Could not export to ConDim"
+        if (
+            self._calculated_script_signature != self.script_editor.toPlainText()
+            and not self.calculate()
+        ):
+            return False
+        try:
+            model = compile_commands(self.script_editor.toPlainText())
+            axial = model.get("conventions", {}).get("axial")
+            results = {
+                name: result
+                for name, result in self._results.items()
+                if name != _ENVELOPE
+            }
+            forces = largest_moment(results, axial == "compression")
+            # Report an unsuitable cross section before asking for the input.
+            condim_text(
+                model, forces, ConcreteDesign(distance_top=1e-6, distance_bottom=1e-6)
+            )
+        except (TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        design = self._ask_concrete_design(forces)
+        if design is None:
+            return False
+        suggested_path = (
+            self.current_script.with_name(f"{self.current_script.stem}_ConDim.txt")
+            if self.current_script is not None
+            else Path("MyFEM_ConDim.txt")
+        )
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Export to ConDim", str(suggested_path), "ConDim import (*.txt)"
+        )
+        if not filename:
+            return False
+        destination = Path(filename)
+        if destination.suffix.lower() != ".txt":
+            destination = destination.with_name(f"{destination.name}.txt")
+        try:
+            text = condim_text(model, forces, design)
+            destination.write_text(text, encoding="ascii", newline="")
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        notes = [
+            (
+                f"Saved {destination}. Open it in ConDim with Datei > Importieren von "
+                "Statik-Ergebnissen."
+            ),
+            *design_notes(forces),
+            "The design must be verified by a qualified person.",
+        ]
+        QMessageBox.warning(self, "ConDim export", "\n\n".join(notes))
+        return True
+
+    def _ask_concrete_design(self, forces: DesignForces) -> ConcreteDesign | None:
+        """Ask for the input that ConDim needs in addition to the model."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Export largest moment to ConDim")
+        form = QFormLayout(dialog)
+        form.addRow(
+            QLabel(
+                f"{forces.axis} = {forces.moment:.2f} kNm in beam {forces.beam} at "
+                f"{forces.position:.3f} of its length, combination {forces.combination}"
+            )
+        )
+        defaults = ConcreteDesign()
+        concrete, steel = QComboBox(dialog), QComboBox(dialog)
+        concrete.addItems(CONCRETES)
+        concrete.setCurrentText(defaults.concrete)
+        steel.addItems(STEELS)
+        steel.setCurrentText(defaults.steel)
+        top = _number_field(defaults.distance_top, 0.001, 10, 3)
+        bottom = _number_field(defaults.distance_bottom, 0.001, 10, 3)
+        for field in (top, bottom):
+            field.setToolTip("From the concrete edge to the centre of the bars")
+        factor = _number_field(defaults.load_factor, 0.01, 100, 2)
+        factor.setObjectName("load_factor")
+        factor.setToolTip(
+            "ConDim multiplies the forces by it. Keep 1 if the load combination "
+            "already contains the partial safety factors."
+        )
+        form.addRow("Concrete:", concrete)
+        form.addRow("Reinforcement:", steel)
+        form.addRow("Edge distance, top [m]:", top)
+        form.addRow("Edge distance, bottom [m]:", bottom)
+        form.addRow("Load safety factor:", factor)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return ConcreteDesign(
+            concrete.currentText(),
+            steel.currentText(),
+            top.value(),
+            bottom.value(),
+            factor.value(),
+        )
 
     def _confirm_discard(self) -> bool:
         if not self.script_editor.document().isModified():
