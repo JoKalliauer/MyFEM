@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Copies, moves, rotates, and mirrors parts of a script
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Scales objects and turns supports into inclined ones
+# 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -22,6 +23,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from myfem.formula import angle_text
 from myfem.script import _script_line, _split_command_comment, compile_commands
 from myfem.structural_options import GLOBAL_DOFS
 
@@ -319,7 +321,7 @@ def _support_tokens(
         ),
         *(f"k_{dof}={_number(value)}" for dof, value in springs.items()),
         *(f"u_{dof}={_number(value)}" for dof, value in displacements.items()),
-        *(f"rotate_{dof}={format(value, '.15g')}" for dof, value in rotation.items()),
+        *(f"rotate_{dof}={angle_text(value)}" for dof, value in rotation.items()),
     ]
 
 

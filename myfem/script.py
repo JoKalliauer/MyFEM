@@ -30,6 +30,7 @@
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Adds f_y, W_pl_y, W_pl_z, A_web, and analysis plastic=true
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Adds inclined supports and background images; splits beams at existing nodes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Writes planar models as 2D
+# 2026-12-22 02:21 CET: Claude Opus 5.6: Accepts formulas such as pi/2 for support angles
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -40,6 +41,7 @@ import shlex
 from pathlib import Path
 from typing import Literal
 
+from myfem.formula import evaluate_formula, pi_text
 from myfem.structural_options import (
     AXIAL_FLAGS,
     GLOBAL_DOFS,
@@ -145,6 +147,16 @@ def _number(value: float | bool | str, key: str) -> float:
     return value
 
 
+def _angle(value: float | bool | str, key: str) -> float:
+    """Return an angle in rad, given as a number or as a formula such as ``pi/2``."""
+    if isinstance(value, str):
+        try:
+            return evaluate_formula(value)
+        except ValueError as error:
+            raise ValueError(f"Option {key!r}: {error}") from error
+    return _number(value, key)
+
+
 def _identifier(value: float | bool | str, key: str) -> str:
     if not isinstance(value, str):
         raise TypeError(f"Option {key!r} must be an identifier")
@@ -170,7 +182,13 @@ def _split_command_comment(line: str) -> tuple[str, str]:
 
 
 def _script_line(tokens: list[str], indentation: str, comment: str = "") -> str:
-    command = " ".join(shlex.quote(token) for token in tokens)
+    # Formulas of angles stay readable: rotate_RY=3*pi/4 needs no quotes.
+    command = " ".join(
+        token
+        if token.startswith("rotate_") and not any(map(str.isspace, token))
+        else shlex.quote(token)
+        for token in tokens
+    )
     comment_suffix = f" {comment.lstrip()}" if comment else ""
     return f"{indentation}{command}{comment_suffix}"
 
@@ -1023,8 +1041,9 @@ class CommandScript:
             raise ValueError("Support options must be true or false")
         support: dict[str, object] = {"node": args[0], **dofs}
         for prefix, field in _SUPPORT_VALUE_OPTIONS.items():
+            read = _angle if prefix == "rotate_" else _number
             values = {
-                dof: _number(options[f"{prefix}{dof}"], f"{prefix}{dof}")
+                dof: read(options[f"{prefix}{dof}"], f"{prefix}{dof}")
                 for dof in GLOBAL_DOFS
                 if f"{prefix}{dof}" in options
             }
@@ -1588,7 +1607,10 @@ def model_to_commands(data: object) -> str:
         for prefix, field in _SUPPORT_VALUE_OPTIONS.items():
             values = support.get(field, {})
             tokens.extend(
-                f"{prefix}{dof}={values[dof]}" for dof in GLOBAL_DOFS if dof in values
+                f"{prefix}{dof}="
+                f"{(prefix == 'rotate_' and pi_text(values[dof], 1e-12)) or values[dof]}"
+                for dof in GLOBAL_DOFS
+                if dof in values
             )
         lines.append(_script_line(tokens, ""))
     for load in records("loads"):

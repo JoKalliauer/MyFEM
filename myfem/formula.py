@@ -7,12 +7,14 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Evaluates formulas in input fields
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Adds tau, π, and τ
+# 2026-12-22 02:21 CET: Claude Opus 5.6: Writes angles as multiples of pi
 
 """Evaluate arithmetic formulas such as ``5*2.5^2/8`` without executing code."""
 
 import ast
 import math
 import operator
+from fractions import Fraction
 
 _OPERATORS = {
     ast.Add: operator.add,
@@ -35,6 +37,7 @@ _FUNCTIONS = {
     "abs": abs,
 }
 _MAX_LENGTH = 200
+_DENOMINATORS = (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24, 36)
 
 
 def evaluate_formula(text: str) -> float:
@@ -88,3 +91,27 @@ def _evaluate(node: ast.expr) -> float:
         "Formulas may contain numbers, + - * / ^, brackets, pi, tau, and "
         + ", ".join(_FUNCTIONS)
     )
+
+
+def multiple_of_pi(angle: float, tolerance: float = 6e-10) -> Fraction | None:
+    """Return angle / pi if it is a simple fraction, else None."""
+    for denominator in _DENOMINATORS:
+        numerator = round(angle / math.pi * denominator)
+        if abs(angle - numerator * math.pi / denominator) <= tolerance:
+            return Fraction(numerator, denominator)
+    return None
+
+
+def pi_text(angle: float, tolerance: float = 6e-10) -> str | None:
+    """Return simple fractions of pi as a formula such as ``3*pi/4``, else None."""
+    fraction = multiple_of_pi(angle, tolerance)
+    if fraction is None:
+        return None
+    factor = {1: "", -1: "-"}.get(fraction.numerator, f"{fraction.numerator}*")
+    below = "" if fraction.denominator == 1 else f"/{fraction.denominator}"
+    return f"{factor}pi{below}"
+
+
+def angle_text(angle: float) -> str:
+    """Return an angle in rad as written into scripts, such as ``pi/2`` or ``0.4``."""
+    return pi_text(angle, 1e-12) or format(angle, ".15g")

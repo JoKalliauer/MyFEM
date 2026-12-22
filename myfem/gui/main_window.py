@@ -40,6 +40,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Adds the Analysis menu, inclined supports, scaling, intersecting, and background images
 # 2026-12-22 01:56 CET: Claude Opus 5.6: Shows only in-plane support directions for 2D models
 # 2026-12-22 02:11 CET: Claude Opus 5.6: 2D by default, angle units, and results per load combination
+# 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -125,6 +126,7 @@ from myfem.config import (
     load_user_config,
     save_user_config,
 )
+from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.editor_2d import ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
@@ -582,7 +584,7 @@ class _SupportFields:
                 options.append(f"u_{dof}={_format_number(displacement.value())}")
         for dof, turn in self._turns.items():
             if turn.radians():
-                options.append(f"rotate_{dof}={_format_number(turn.radians())}")
+                options.append(f"rotate_{dof}={angle_text(turn.radians())}")
         return " ".join(options)
 
 

@@ -6,6 +6,7 @@ Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents springs and prescribed displacements
 2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
 2026-12-22 02:11 CET: Claude Opus 5.6: Documents angle units in the dialog
+2026-12-22 02:21 CET: Claude Opus 5.6: Documents angles such as pi/2
 )
 
 # `support`
@@ -49,10 +50,12 @@ full value in **every** load combination and are not multiplied by factors.
 ## Inclined supports
 
 `rotate_RX`, `rotate_RY`, and `rotate_RZ` turn the directions of a support, in rad.
+They accept numbers and formulas without spaces, such as `pi/2`, `3*pi/4`, or
+`rad(30)`. The GUI writes simple fractions of pi this way.
 All restraints, springs, and prescribed values then act along the turned axes.
 
 ```text
-support N2 DX=false DZ=true RY=false rotate_RY=0.523598775598299
+support N2 DX=false DZ=true RY=false rotate_RY=pi/6
 ```
 
 This roller moves along a slope of 30°. In the x-z view, use `rotate_RY`; in the x-y

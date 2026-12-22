@@ -6,14 +6,15 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Enters angles in rad, degrees, gon, or full turns
+# 2026-12-22 02:21 CET: Claude Opus 5.6: Shares the pi notation with scripts
 
 """Number field for angles with a choice of units."""
 
 import math
-from fractions import Fraction
 
 from PySide6.QtWidgets import QComboBox
 
+from myfem.formula import multiple_of_pi, pi_text
 from myfem.gui.number_field import FormulaSpinBox
 
 # Key in the settings: (name, size in rad, step of the arrow buttons in rad).
@@ -23,17 +24,7 @@ ANGLE_UNITS = {
     "gon": ("gon", math.pi / 200, math.pi / 20),
     "tau": ("τ (full turn)", 2 * math.pi, math.pi / 12),
 }
-_DENOMINATORS = (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24, 36)
 _DECIMALS = 9
-
-
-def multiple_of_pi(angle: float, tolerance: float = 6e-10) -> Fraction | None:
-    """Return angle / pi if it is a simple fraction, else None."""
-    for denominator in _DENOMINATORS:
-        numerator = round(angle / math.pi * denominator)
-        if abs(angle - numerator * math.pi / denominator) <= tolerance:
-            return Fraction(numerator, denominator)
-    return None
 
 
 def snapped(angle: float) -> float:
@@ -104,12 +95,8 @@ class AngleSpinBox(FormulaSpinBox):
 
     def textFromValue(self, value: float) -> str:
         """Return simple fractions of pi such as ``3*pi/4``, else the number."""
-        fraction = multiple_of_pi(value) if self._unit == "rad" else None
-        if fraction is None:
-            return super().textFromValue(value)
-        factor = {1: "", -1: "-"}.get(fraction.numerator, f"{fraction.numerator}*")
-        below = "" if fraction.denominator == 1 else f"/{fraction.denominator}"
-        return f"{factor}pi{below}"
+        text = pi_text(value) if self._unit == "rad" else None
+        return text or super().textFromValue(value)
 
 
 def angle_unit_box(fields: list[AngleSpinBox], unit: str) -> QComboBox:

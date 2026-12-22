@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Checks inclined supports against statics and turned frames
+# 2026-12-22 02:21 CET: Claude Opus 5.6: Covers angles written with pi
 
 """Inclined supports against closed-form solutions and turned structures."""
 
@@ -140,7 +141,7 @@ def test_turned_frame_keeps_its_internal_forces(
 ) -> None:
     commands = FRAME + supports + LOADS + analysis
     turned = _turned(commands)
-    assert "rotate_RY=0.436332312998582" in turned
+    assert "rotate_RY=5*pi/36" in turned.split()
     first = parse_result_log(_run(tmp_path, commands, "first"))["SLS"]["beams"]
     second = parse_result_log(_run(tmp_path, turned, "second"))["SLS"]["beams"]
     # Rounding noise can add a load segment without length at the end of a turned
@@ -274,3 +275,43 @@ def test_turning_back_restores_a_global_support() -> None:
     supports = compile_commands(back)["supports"]
     assert all("rotation" not in support for support in supports)
     assert supports[1]["DX"] is False and supports[1]["DZ"] is True
+
+
+@pytest.mark.parametrize(
+    ("text", "angle", "written"),
+    [
+        ("pi", math.pi, "pi"),
+        ("3.14159265358979", math.pi, "pi"),
+        ("-3*pi/4", -3 * math.pi / 4, "-3*pi/4"),
+        ("rad(30)", math.pi / 6, "pi/6"),
+        ("0.4", 0.4, "0.4"),
+    ],
+)
+def test_angles_in_scripts_can_be_multiples_of_pi(
+    text: str, angle: float, written: str
+) -> None:
+    script = (
+        "model 2D xz x=right z=down\nnode N1 x=0 z=0\n"
+        f"support N1 DX=false DZ=true RY=false rotate_RY={text}"
+    )
+    model = compile_commands(script)
+    assert model["supports"][0]["rotation"]["RY"] == pytest.approx(angle, abs=1e-14)
+    commands = model_to_commands(model)
+    assert f"rotate_RY={written}" in commands.split()
+    assert compile_commands(commands)["supports"][0]["rotation"]["RY"] == pytest.approx(
+        angle, abs=1e-14
+    )
+
+
+def test_turned_supports_are_written_with_pi_and_without_quotes() -> None:
+    script = (
+        "model 2D xz x=right z=down\nnode N1 x=1 z=2\nnode N2 x=5 z=2\n"
+        "beam B1 N1 N2\nsupport N2 DX=false DZ=true RY=false rotate_RY=pi/2"
+    )
+    # A roller acts alike if it is turned by half a turn: 3*pi/4 equals -pi/4.
+    assert "rotate_RY=-pi/4" in _turned(script, 45.0).split()
+
+
+def test_invalid_angle_formula_is_reported() -> None:
+    with pytest.raises(ValueError, match="rotate_RY"):
+        compile_commands(ROLLER_BEAM.replace(str(ANGLE), "2*foo"))

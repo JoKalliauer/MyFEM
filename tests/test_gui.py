@@ -3074,9 +3074,7 @@ def test_inclined_support_dialog_symbol_and_reactions(
     assert canvas._nearest_support(QPointF(138, 0)) == "N2"
 
     # An unchanged dialog keeps the exact angle.
-    text = window.script_editor.toPlainText().replace(
-        f"rotate_RY={format(math.radians(90), '.15g')}", "rotate_RY=0.5"
-    )
+    text = window.script_editor.toPlainText().replace("rotate_RY=pi/2", "rotate_RY=0.5")
     assert "rotate_RY=0.5" in text
     window.script_editor.setPlainText(text)
     monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
