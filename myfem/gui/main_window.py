@@ -45,6 +45,7 @@
 # 2026-12-22 09:38 CET: Claude Opus 5.6: Edits section shapes
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Adds the View menu
 # 2026-12-22 17:21 CET: Claude Opus 5.6: Exports the largest moment to ConDim
+# 2026-12-22 17:50 CET: Claude Opus 5.6: Adds the Export menu, exports all concrete sections to ConDim, and shows unchecked menu boxes on Windows
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -107,6 +108,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStyle,
+    QStyleFactory,
     QTableView,
     QTextBrowser,
     QToolBar,
@@ -130,10 +132,10 @@ from myfem.condim_export import (
     CONCRETES,
     STEELS,
     ConcreteDesign,
-    DesignForces,
+    CondimExport,
     condim_text,
-    design_notes,
-    largest_moment,
+    default_load_factor,
+    prepare_export,
 )
 from myfem.config import (
     load_user_config,
@@ -1489,11 +1491,12 @@ class MainWindow(QMainWindow):
         save_action.triggered.connect(lambda: self.save_script())
         save_as_action = file_menu.addAction("Save script &as...")
         save_as_action.triggered.connect(lambda: self.save_script_as())
-        export_teddy_action = file_menu.addAction(
-            "Export model as SOFiSTiK TEDDY .dat..."
-        )
+        self.export_menu = file_menu.addMenu("&Export")
+        export_teddy_action = self.export_menu.addAction("SOFiSTiK &TEDDY (.dat)...")
         export_teddy_action.triggered.connect(self.export_teddy_dat)
-        export_condim_action = file_menu.addAction("Export largest moment to ConDim...")
+        export_condim_action = self.export_menu.addAction(
+            "&ConDim, concrete sections (.txt)..."
+        )
         export_condim_action.triggered.connect(self.export_condim)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
@@ -1570,6 +1573,12 @@ class MainWindow(QMainWindow):
         self.influence_action.triggered.connect(self.manage_influence_lines)
         self.stiffness_action = self.analysis_menu.addAction("Stiffness matrix...")
         self.stiffness_action.triggered.connect(self.show_stiffness_matrix)
+
+        # The Windows styles draw no box for an unchecked menu entry; Fusion does.
+        self._menu_style = QStyleFactory.create("Fusion")
+        self._menu_style.setParent(self)
+        for menu in (self.view_menu, self.analysis_menu):
+            menu.setStyle(self._menu_style)
 
         self.settings_menu = self.menuBar().addMenu("&Settings")
         self.settings_action = self.settings_menu.addAction("&Preferences...")
@@ -4843,7 +4852,7 @@ class MainWindow(QMainWindow):
         return True
 
     def export_condim(self) -> bool:
-        """Export the cross section with the largest moment for ConDim."""
+        """Export the extreme forces of all concrete sections for ConDim."""
         title = "Could not export to ConDim"
         if (
             self._calculated_script_signature != self.script_editor.toPlainText()
@@ -4852,21 +4861,22 @@ class MainWindow(QMainWindow):
             return False
         try:
             model = compile_commands(self.script_editor.toPlainText())
-            axial = model.get("conventions", {}).get("axial")
             results = {
                 name: result
                 for name, result in self._results.items()
                 if name != _ENVELOPE
             }
-            forces = largest_moment(results, axial == "compression")
-            # Report an unsuitable cross section before asking for the input.
-            condim_text(
-                model, forces, ConcreteDesign(distance_top=1e-6, distance_bottom=1e-6)
-            )
+            export = prepare_export(model, results)
         except (TypeError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
             return False
-        design = self._ask_concrete_design(forces)
+        if not export.members:
+            reasons = "\n".join(export.skipped)
+            QMessageBox.critical(
+                self, title, f"No beam can be exported to ConDim.\n\n{reasons}"
+            )
+            return False
+        design = self._ask_concrete_design(export, default_load_factor(model))
         if design is None:
             return False
         suggested_path = (
@@ -4883,7 +4893,7 @@ class MainWindow(QMainWindow):
         if destination.suffix.lower() != ".txt":
             destination = destination.with_name(f"{destination.name}.txt")
         try:
-            text = condim_text(model, forces, design)
+            text = condim_text(export, design)
             destination.write_text(text, encoding="ascii", newline="")
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
@@ -4893,21 +4903,28 @@ class MainWindow(QMainWindow):
                 f"Saved {destination}. Open it in ConDim with Datei > Importieren von "
                 "Statik-Ergebnissen."
             ),
-            *design_notes(forces),
-            "The design must be verified by a qualified person.",
+            *export.notes,
         ]
+        if export.skipped:
+            notes.append("Not exported:\n" + "\n".join(export.skipped))
+        notes.append(
+            "Buckling lengths are 0. The design must be verified by a qualified person."
+        )
         QMessageBox.warning(self, "ConDim export", "\n\n".join(notes))
         return True
 
-    def _ask_concrete_design(self, forces: DesignForces) -> ConcreteDesign | None:
+    def _ask_concrete_design(
+        self, export: CondimExport, load_factor: float
+    ) -> ConcreteDesign | None:
         """Ask for the input that ConDim needs in addition to the model."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Export largest moment to ConDim")
+        dialog.setWindowTitle("Export to ConDim")
         form = QFormLayout(dialog)
         form.addRow(
             QLabel(
-                f"{forces.axis} = {forces.moment:.2f} kNm in beam {forces.beam} at "
-                f"{forces.position:.3f} of its length, combination {forces.combination}"
+                f"{len(export.members)} cross sections in ConDim, "
+                f"{len(export.skipped)} groups of beams not exported.\n"
+                "Biaxial bending is not covered: ConDim designs each axis alone."
             )
         )
         defaults = ConcreteDesign()
@@ -4920,13 +4937,18 @@ class MainWindow(QMainWindow):
         bottom = _number_field(defaults.distance_bottom, 0.001, 10, 3)
         for field in (top, bottom):
             field.setToolTip("From the concrete edge to the centre of the bars")
-        factor = _number_field(defaults.load_factor, 0.01, 100, 2)
+        factor = _number_field(load_factor, 0.01, 100, 2)
         factor.setObjectName("load_factor")
         factor.setToolTip(
-            "ConDim multiplies the forces by it. Keep 1 if the load combination "
-            "already contains the partial safety factors."
+            "ConDim multiplies the forces by it. MyFEM proposes 1.4 if no load "
+            "combination has a factor above 1, and otherwise 1."
         )
-        form.addRow("Concrete:", concrete)
+        if all(member.concrete for member in export.members):
+            concrete.setEnabled(False)
+        concrete.setToolTip(
+            "Used for materials without a grade such as C30/37 in the name"
+        )
+        form.addRow("Concrete without a grade:", concrete)
         form.addRow("Reinforcement:", steel)
         form.addRow("Edge distance, top [m]:", top)
         form.addRow("Edge distance, bottom [m]:", bottom)

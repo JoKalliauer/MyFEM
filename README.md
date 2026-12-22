@@ -29,6 +29,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 09:54 CET: Claude Opus 5.6: Shows screenshots; documented the View menu
 2026-12-22 15:55 CET: Claude Opus 5.6: Documented the Windows Start menu entry and file association
 2026-12-22 17:21 CET: Claude Opus 5.6: Documented the ConDim export
+2026-12-22 17:51 CET: Claude Opus 5.6: Documented the Export menu and all ConDim positions
 -->
 
 # MyFEM
@@ -335,23 +336,44 @@ load cases, loads, and load combinations (programs AQUA, SOFIMSHA, SOFILOAD, and
 ASE); see [converter/README.md](converter/README.md) for the conventions. Check
 units, local axes, supports, and loads in TEDDY, and have all results verified
 independently. The GUI offers the same export under
-**File > Export model as SOFiSTiK TEDDY .dat...**.
+**File > Export > SOFiSTiK TEDDY**.
 
 ## ConDim export
 
-**File > Export largest moment to ConDim...** calculates the model, finds the largest
-absolute bending moment (`My` or `Mz`) of all beams and load combinations, and writes
-that cross section with `M`, `N`, `V`, and `T` at the same place to a text file. Open it
-in [ConDim](https://condim.at) with **Datei > Importieren von Statik-Ergebnissen**.
+**File > Export > ConDim** calculates the model and writes the extreme internal forces of
+all concrete beams to a text file. Open it in [ConDim](https://condim.at) with
+**Datei > Importieren von Statik-Ergebnissen**, then calculate everything with
+**Berechnung > Details zu Bauteilen / Positionen > Alle aktualisieren**.
 
-* The beam needs a [shape](docs/mfs/section.md#shapes): a rectangle, a circle, or a
-  symmetric T-beam of two rectangles.
-* MyFEM asks for the concrete and steel grade (EN 1992), the edge distances, and the
-  load safety factor. Keep 1 if the load combination already contains the factors.
+**Biaxial bending is not covered.** ConDim designs `My` and `Mz` separately; check their
+combined effect yourself.
+
+Beams with the same section and material form one `Bauteil`, named after all these beams
+(shortened above 220 characters; the message after the export then lists all).
+Its positions are the extremes over all beams and load combinations, each with the other
+forces at the same place. Forces that are zero everywhere are left out.
+
+| Section | Positions |
+|---|---|
+| bending about one axis | `max My`, `min My`, `max \|Vz\|`, `max N`, `min N`, `max \|T\|` (or `Mz`, `Vy`) |
+| bending about both axes | a second, turned `Bauteil` with `max Mz`, `min Mz`, `max \|Vy\|` |
+| circle | the resultants `max sqrt(My^2+Mz^2)` and `max sqrt(Vy^2+Vz^2)`, `max N`, `min N` |
+
+* **Circles** have no torsion in ConDim. MyFEM leaves it out and shows its largest value.
+* **Concrete** is recognized by its stiffness (`E` from 15 to 50 GPa) and weight (`rho`
+  from 10 to 30 kN/m³, or 0), without `f_y`. The grade is read from a material name such
+  as `C30/37`; otherwise MyFEM asks for it.
+* The beams need a [shape](docs/mfs/section.md#shapes). ConDim does not support polygons.
+* **Two rectangles** become a T-beam; sideways offsets are neglected, so an L becomes a T.
+* **More rectangles**, such as I-sections and boxes, become a T-beam: the flange is the
+  width on the compression side, the web is the narrowest width (the sum of all webs).
+  The compression side depends on the sign of the moment. Negative moments therefore get
+  their own `Bauteil` marked `turned`: it is upside down, and `M` and `V` change their sign.
+* **Load safety factor**: MyFEM proposes 1.4 if no load combination has a factor above 1,
+  and otherwise 1.
 * "Bottom" (`unten`) is the local +z side for `My` and the local -y side for `Mz`: the
   lower side of a beam drawn from left to right.
-* Only this one section is exported. Check places with larger shear, torsion, or axial
-  force separately; buckling lengths are 0.
+* Buckling lengths are 0.
 
 ## Tests
 
