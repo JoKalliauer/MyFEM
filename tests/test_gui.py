@@ -50,6 +50,7 @@
 #   and stiffness matrices
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Tests 2D/3D result buttons and sign preferences
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Tests the plastic hinge menu, drawing, and property fields
+# 2026-12-22 01:29 CET: Claude Opus 5.6: Tests multiple selection, transform dialogs, and formula fields
 
 import json
 import os
@@ -92,6 +93,7 @@ from myfem.gui.main_window import (
     _application_version,
     _script_token,
 )
+from myfem.gui.number_field import FormulaSpinBox
 from myfem.script import compile_commands
 
 REFERENCE_SCRIPT = (
@@ -266,48 +268,53 @@ def test_open_dialog_starts_at_recent_file_parent(
     window.close()
 
 
-def test_save_does_not_create_missing_default_directory(
+def test_new_models_are_saved_next_to_the_last_file(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    missing_directory = tmp_path / "missing" / "models"
-    config_path = tmp_path / "config.toml"
-    window = MainWindow(config_path=config_path)
-    window._user_config.user_file_directory_mode = "absolute"
-    window._user_config.user_file_directory = str(missing_directory)
-    suggested_paths: list[str] = []
+    window = MainWindow(config_path=tmp_path / "config.toml")
+    window._user_config.recent_files = [str(tmp_path / "missing" / "old.mfs")]
+    suggested_paths: list[Path] = []
 
     def cancel_save_dialog(*args: object) -> tuple[str, str]:
-        suggested_paths.append(str(args[2]))
+        suggested_paths.append(Path(str(args[2])))
         return "", ""
 
     monkeypatch.setattr(QFileDialog, "getSaveFileName", cancel_save_dialog)
     window.save_script_as()
-
-    assert suggested_paths
-    assert not missing_directory.exists()
+    assert suggested_paths[0].parent == tmp_path
+    assert not (tmp_path / "missing").exists()
     window.close()
 
 
-def test_preferences_can_disable_default_directory(
+def test_preferences_show_the_settings_file(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_path = tmp_path / "config.toml"
+    # The default directory of earlier versions is ignored and then removed.
+    config_path.write_text(
+        '[user_files]\ndirectory_mode = "absolute"\ndirectory = "/old"\n'
+        '[results]\ndimension = "3D"\n',
+        encoding="utf-8",
+    )
     window = MainWindow(config_path=config_path)
+    opened: list[str] = []
+    monkeypatch.setattr(
+        QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile())
+    )
 
     def inspect_preferences(dialog: QDialog) -> QDialog.DialogCode:
-        mode = dialog.findChild(QComboBox)
-        assert mode is not None
-        mode.setCurrentIndex(mode.findData("none"))
-        directory = dialog.findChild(QLineEdit)
-        assert directory is not None
-        assert not directory.isEnabled()
+        location = dialog.findChild(QLineEdit, "settings_path")
+        assert location.text() == str(config_path)
+        assert location.isReadOnly()
+        dialog.findChild(QPushButton, "open_settings_folder").click()
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(QDialog, "exec", inspect_preferences)
     window.show_preferences()
-
-    assert window._user_config.user_file_directory_mode == "none"
-    assert config_path.is_file()
+    assert [Path(path) for path in opened] == [tmp_path]
+    text = config_path.read_text(encoding="utf-8")
+    assert "directory" not in text
+    assert 'dimension = "3D"' in text
     window.close()
 
 
@@ -2840,3 +2847,156 @@ def test_plastic_hinges_are_requested_and_drawn(
     window.plastic_action.trigger()
     assert "analysis" not in window.script_editor.toPlainText()
     _close(window)
+
+
+PORTAL = (
+    "node N1 x=0 z=0\nnode N2 x=0 z=-4\nnode N3 x=6 z=-4\nbeam C1 N1 N2\n"
+    "beam B1 N2 N3\nsupport N1 DX=true DZ=true RY=true\n"
+    "load node N3 direction=FX value=1000 case=default"
+)
+
+
+def _click(window: MainWindow, x: float, z: float, modifier=None) -> None:
+    place = window.canvas_2d.mapFromScene(QPointF(30 * x, 30 * z))
+    QTest.mouseClick(
+        window.canvas_2d.viewport(),
+        Qt.MouseButton.LeftButton,
+        modifier or Qt.KeyboardModifier.NoModifier,
+        place,
+    )
+
+
+def test_selecting_and_deleting_several_objects(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    window.resize(1500, 900)
+    window.show()
+    window.script_editor.setPlainText(PORTAL)
+    canvas = window.canvas_2d
+    control = Qt.KeyboardModifier.ControlModifier
+    _click(window, 0, -2)
+    assert canvas.selected_nodes_and_beams() == ([], ["C1"])
+    _click(window, 6, -4, control)
+    assert canvas.selected_nodes_and_beams() == (["N3"], ["C1"])
+    assert canvas.selected_object() is None
+    _click(window, 0, -2, control)
+    assert canvas.selected_object() == ("node", "N3")
+
+    # A frame around the left column takes its nodes and the whole beam only.
+    start, end = (
+        canvas.mapFromScene(QPointF(30 * x, 30 * z))
+        for x, z in ((-1.5, -5), (1.5, 1.7))
+    )
+    view, left = canvas.viewport(), Qt.MouseButton.LeftButton
+    QTest.mousePress(view, left, pos=start)
+    QTest.mouseMove(view, (start + end) / 2)
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, left, pos=end)
+    assert canvas.selected_nodes_and_beams() == (["N1", "N2"], ["C1"])
+    QTest.keyClick(canvas, Qt.Key.Key_A, control)
+    assert canvas.selected_nodes_and_beams() == (["N1", "N2", "N3"], ["C1", "B1"])
+
+    canvas.select_nodes_and_beams([], ["C1", "B1"])
+    QTest.keyClick(window, Qt.Key.Key_Delete)
+    assert "beam" not in window.script_editor.toPlainText()
+    window.script_editor.undo()
+    assert window.script_editor.toPlainText() == PORTAL
+    _close(window)
+
+
+def test_transform_dialogs(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    window.script_editor.setPlainText(PORTAL)
+    entries: dict[str, str] = {}
+    choices: dict[str, str] = {}
+    messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, _title, text: messages.append(text)
+    )
+
+    def fill(dialog: QDialog) -> None:
+        for name, text in entries.items():
+            field = dialog.findChild(QDoubleSpinBox, name)
+            field.lineEdit().setText(text)
+            field.interpretText()
+        for name, data in choices.items():
+            box = dialog.findChild(QComboBox, name)
+            box.setCurrentIndex(box.findData(data))
+        dialog.findChild(QCheckBox, "transform_copy").setChecked(copy)
+        buttons = dialog.findChildren(QPushButton)
+        next(b for b in buttons if b.text().replace("&", "") == "OK").click()
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+
+    # Mirroring the whole model at its right end is the suggestion.
+    copy = True
+    window.transform_actions["mirror"].trigger()
+    model = compile_commands(window.script_editor.toPlainText())
+    assert [node["x"] for node in model["nodes"]] == [0, 0, 6, 12, 12]
+    assert len(model["supports"]) == 2
+    assert window.canvas_2d.selected_nodes_and_beams() == (["N4", "N5"], ["C2", "B2"])
+    window.script_editor.undo()
+    assert window.script_editor.toPlainText() == PORTAL
+
+    window.canvas_2d.select_nodes_and_beams([], ["C1"])
+    entries = {"transform_by_x": "2*3", "transform_by_z": "0"}
+    choices = {"transform_supports": "none"}
+    window.transform_actions["shift"].trigger()
+    model = compile_commands(window.script_editor.toPlainText())
+    assert [node["x"] for node in model["nodes"]] == [0, 0, 6, 6]
+    assert len(model["supports"]) == 1
+    window.script_editor.undo()
+
+    window.canvas_2d.select_all()
+    entries, choices, copy = {"transform_angle": "180/2"}, {}, False
+    window.transform_actions["rotate"].trigger()
+    model = compile_commands(window.script_editor.toPlainText())
+    assert [(node["x"], node["z"]) for node in model["nodes"]] == [
+        (0, 0),
+        (-4, 0),
+        (-4, -6),
+    ]
+    assert (model["loads"][0]["direction"], model["loads"][0]["value"]) == ("FZ", -1000)
+
+    assert not messages
+    entries = {"transform_angle": "30"}
+    window.script_editor.appendPlainText(
+        "node N9 x=9 z=9\nsupport N9 DX=false DZ=true RY=true"
+    )
+    before = window.script_editor.toPlainText()
+    window.canvas_2d.select_all()
+    window.transform_actions["rotate"].trigger()
+    assert "N9 would become inclined" in messages[0]
+    assert window.script_editor.toPlainText() == before
+    _close(window)
+
+
+def test_number_fields_accept_formulas(qapp: QApplication) -> None:
+    dialog = QDialog()
+    row = QHBoxLayout(dialog)
+    field, other = FormulaSpinBox(), FormulaSpinBox()
+    save, cancel = QPushButton("Save"), QPushButton("Cancel")
+    for widget in (field, other, save, cancel):
+        row.addWidget(widget)
+    field.setRange(0, 1000)
+    field.setDecimals(6)
+    field.setSuffix(" N/m")
+    dialog.show()
+    field.selectAll()
+    QTest.keyClicks(field, "5*2,5^2/8*(1")
+    assert field.error()
+    assert not save.isEnabled()
+    assert cancel.isEnabled()
+    QTest.keyClicks(field, "+1)")
+    assert not field.error()
+    assert save.isEnabled()
+    QTest.keyClick(field, Qt.Key.Key_Return)
+    assert field.value() == pytest.approx(7.8125)
+    assert field.text().replace(",", ".") == "7.8125 N/m"
+    field.selectAll()
+    QTest.keyClicks(field, "5000")
+    assert "from 0 to 1000" in field.error()
+    dialog.close()

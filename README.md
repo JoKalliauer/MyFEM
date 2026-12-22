@@ -20,6 +20,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 00:55 CET: Claude Opus 5.6: Documented result signs and 2D/3D diagrams
 2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
 2026-12-22 01:17 CET: Claude Opus 5.6: Mentions shear deformation
+2026-12-22 01:29 CET: Claude Opus 5.6: Documented copying, rotating, mirroring, and formulas
 -->
 
 # MyFEM
@@ -180,7 +181,27 @@ Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 and **File > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
 
-**Settings > Preferences** switches between the 2D diagrams `N`, `V`, `M` and the 3D
+Ctrl+click nodes and beams, or drag a frame around them, to select several;
+Ctrl+A on the canvas selects all. **Delete** removes the selection. The **Edit**
+menu changes the selection, or the whole model if nothing is selected:
+
+* **Copy or move** by a distance, **Rotate** about an axis, or **Mirror** in a
+  plane. Copies and rotations can be repeated, for example for several bays.
+* A copy uses nodes that already exist at the same place, so it is connected to the
+  rest. Existing beams, supports, and equal loads at shared nodes are not doubled.
+* Supports, bedding, and loads can turn with the objects, keep their global
+  directions, or be left out of the copy. MyFEM has no inclined supports; it
+  reports an error if a rotation would need one.
+* Bow imperfections and influence lines are not copied.
+* Local axes follow from the beam direction. MyFEM warns if a cross section
+  therefore cannot turn with its beam.
+
+Number fields accept formulas such as `5*2.5^2/8`, with `+ - * / ^`, brackets, `pi`,
+`sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `abs`, `rad`, and `deg`. Angles
+are in radians: `3*sin(rad(30))`. Both `.` and `,` are decimal separators. The script
+stores the value, not the formula.
+
+**Settings > Preferences** shows where the settings are stored, switches between the 2D diagrams `N`, `V`, `M` and the 3D
 diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`, and sets how signs are shown. See the
 [conventions](./docs/conventions.md#internal-forces-and-influence-lines).
 

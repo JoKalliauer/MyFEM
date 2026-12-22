@@ -35,6 +35,8 @@
 #   lines; shows stiffness matrices and mechanism motions
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Shows N, V, M or all six internal forces; sets sign preferences
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Requests the plastic hinge analysis and shows collapse mechanisms
+# 2026-12-22 01:29 CET: Claude Opus 5.6: Copies, moves, rotates, and mirrors the selection;
+#   accepts formulas in number fields; shows the settings file instead of a default directory
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -118,6 +120,7 @@ from myfem.config import (
     save_user_config,
 )
 from myfem.gui.editor_2d import ModelCanvas2D
+from myfem.gui.number_field import FormulaSpinBox
 from myfem.pynite_export import (
     CalculationError,
     generate_and_run,
@@ -144,6 +147,7 @@ from myfem.structural_options import (
     buckling_mode_count,
     plastic_analysis,
 )
+from myfem.transform import Transformation, copy_objects, move_objects
 from myfem.updater import (
     ForceableUpdateError,
     UpdateError,
@@ -183,7 +187,9 @@ _GUI_INSTRUCTIONS = (
     "beam endpoints in a dialog.\n\n"
     "Three gray dashes indicate the reference fiber (+local z). Click a node, "
     "beam, or support to select it; double-click to edit. Right-click a node "
-    "for its context menu.\n\n"
+    "for its context menu. Ctrl+click or drag a frame to select several nodes and "
+    "beams; the Edit menu copies, moves, rotates, and mirrors them.\n\n"
+    "Number fields accept formulas such as 5*2.5^2/8.\n\n"
     "Supports expose all six translational and rotational restraints, plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
     "directions. Beams accept end releases (hinges) in local directions and can "
@@ -287,7 +293,7 @@ def _number_field(
     maximum: float = 1_000_000_000_000,
     decimals: int = 6,
 ) -> QDoubleSpinBox:
-    field = QDoubleSpinBox()
+    field = FormulaSpinBox()
     field.setDecimals(decimals)
     field.setRange(minimum, maximum)
     field.setValue(value)
@@ -392,6 +398,14 @@ def _next_identifier(prefix: str, identifiers: list[str]) -> str:
     while f"{prefix}{number}" in existing:
         number += 1
     return f"{prefix}{number}"
+
+
+def _counted(nodes: int, beams: int) -> str:
+    """Return a text such as ``2 nodes and 1 beam``."""
+    return (
+        f"{nodes} node{'' if nodes == 1 else 's'} and "
+        f"{beams} beam{'' if beams == 1 else 's'}"
+    )
 
 
 class _BeamOptionFields:
@@ -540,16 +554,6 @@ class MainWindow(QMainWindow):
             else Path.home() / ".config" / "MyFEM" / "config.toml"
         )
         self._user_config = load_user_config(self._config_path)
-        documents_location = QStandardPaths.writableLocation(
-            QStandardPaths.StandardLocation.DocumentsLocation
-        )
-        default_documents = (
-            Path(documents_location) / "MyFEM"
-            if documents_location
-            else Path.home() / "Documents" / "MyFEM"
-        )
-        if not self._user_config.user_file_directory:
-            self._user_config.user_file_directory = str(default_documents)
         self.setWindowTitle("MyFEM command editor[*]")
         self.resize(900, 600)
 
@@ -566,6 +570,11 @@ class MainWindow(QMainWindow):
         self.canvas_2d.node_position_clicked.connect(self._add_canvas_node)
         self.canvas_2d.node_selected.connect(self._canvas_node_selected)
         self.canvas_2d.object_selected.connect(self._canvas_object_selected)
+        self.canvas_2d.several_selected.connect(
+            lambda nodes, beams: self.statusBar().showMessage(
+                f"Selected {_counted(nodes, beams)}.", 3000
+            )
+        )
         self.canvas_2d.object_double_clicked.connect(self._edit_canvas_object)
         self.canvas_2d.node_context_requested.connect(self._show_node_context_menu)
         self.canvas_2d.load_context_requested.connect(self._show_load_context_menu)
@@ -974,6 +983,11 @@ class MainWindow(QMainWindow):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Delete:
+            nodes, beams = self.canvas_2d.selected_nodes_and_beams()
+            if len(nodes) + len(beams) > 1:
+                self.delete_nodes_and_beams(nodes, beams)
+                event.accept()
+                return
             selected = self.canvas_2d.selected_object()
             if selected is not None:
                 kind, identifier = selected
@@ -992,6 +1006,23 @@ class MainWindow(QMainWindow):
                 event.accept()
                 return
         super().keyPressEvent(event)
+
+    def delete_nodes_and_beams(self, nodes: list[str], beams: list[str]) -> None:
+        """Delete several objects in one undo step."""
+        text = self.script_editor.toPlainText()
+        try:
+            for beam_id in beams:
+                text = delete_beam_from_script(text, beam_id)
+            for node_id in nodes:
+                text = delete_node_from_script(text, node_id)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not delete objects", str(error))
+            return
+        self._replace_script_text(text)
+        self.canvas_2d.clear_selection()
+        self.statusBar().showMessage(
+            f"Deleted {_counted(len(nodes), len(beams))}.", 5000
+        )
 
     def delete_beam(self, beam_id: str) -> None:
         try:
@@ -1343,6 +1374,23 @@ class MainWindow(QMainWindow):
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
 
+        self.edit_menu = self.menuBar().addMenu("&Edit")
+        self.select_all_action = self.edit_menu.addAction("Select &all")
+        self.select_all_action.triggered.connect(self.canvas_2d.select_all)
+        self.edit_menu.addSeparator()
+        self.transform_actions = {
+            kind: self.edit_menu.addAction(text)
+            for kind, text in (
+                ("shift", "&Copy or move..."),
+                ("rotate", "&Rotate..."),
+                ("mirror", "&Mirror..."),
+            )
+        }
+        for kind, action in self.transform_actions.items():
+            action.triggered.connect(
+                lambda _checked=False, kind=kind: self.transform_selection(kind)
+            )
+
         self.settings_menu = self.menuBar().addMenu("&Settings")
         self.settings_action = self.settings_menu.addAction("&Preferences...")
         self.settings_action.triggered.connect(self.show_preferences)
@@ -1490,38 +1538,23 @@ class MainWindow(QMainWindow):
         dialog.resize(560, 180)
         form = QFormLayout(dialog)
 
-        mode = QComboBox(dialog)
-        mode.addItem("Absolute directory", "absolute")
-        mode.addItem("Relative to MyFEM application", "relative")
-        mode.addItem("Do not set a default directory", "none")
-        current_index = mode.findData(self._user_config.user_file_directory_mode)
-        mode.setCurrentIndex(max(current_index, 0))
-
-        directory = QLineEdit(self._user_config.user_file_directory, dialog)
-        browse = QPushButton("Browse...", dialog)
-
-        def update_controls() -> None:
-            selected = mode.currentData()
-            disabled = selected == "none"
-            directory.setEnabled(not disabled)
-            browse.setEnabled(not disabled and selected == "absolute")
-
-        def browse_directory() -> None:
-            selected = QFileDialog.getExistingDirectory(
-                dialog,
-                "Select MyFEM user-file directory",
-                directory.text(),
+        location = QLineEdit(str(self._config_path), dialog)
+        location.setObjectName("settings_path")
+        location.setReadOnly(True)
+        location.setToolTip("MyFEM stores these settings and the recent files here")
+        location.setCursorPosition(0)
+        open_folder = QPushButton("Open folder", dialog)
+        open_folder.setObjectName("open_settings_folder")
+        open_folder.setEnabled(self._config_path.parent.is_dir())
+        open_folder.clicked.connect(
+            lambda: QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(self._config_path.parent))
             )
-            if selected:
-                directory.setText(selected)
-
-        mode.currentIndexChanged.connect(lambda _index: update_controls())
-        browse.clicked.connect(browse_directory)
-        update_controls()
-
-        form.addRow("Default directory:", mode)
-        form.addRow("Path:", directory)
-        form.addRow("", browse)
+        )
+        location_row = QHBoxLayout()
+        location_row.addWidget(location, 1)
+        location_row.addWidget(open_folder)
+        form.addRow("Settings file:", location_row)
 
         dimension = QComboBox(dialog)
         dimension.setObjectName("result_dimension")
@@ -1560,8 +1593,6 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        self._user_config.user_file_directory_mode = mode.currentData()
-        self._user_config.user_file_directory = directory.text().strip()
         self._user_config.result_dimension = dimension.currentData()
         self._user_config.compression_positive = axial.currentData()
         self._user_config.shear_drawing = shear.currentData()
@@ -2350,6 +2381,171 @@ class MainWindow(QMainWindow):
         target.currentTextChanged.connect(update_length)
         update_fields()
         self._run_command_list(dialog, list_widget, "influence", add_influence)
+
+    def transform_selection(self, kind: Literal["shift", "rotate", "mirror"]) -> None:
+        """Copy, move, rotate, or mirror the selected objects or the whole model."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        nodes, beams = self.canvas_2d.selected_nodes_and_beams()
+        whole = not nodes and not beams
+        if whole:
+            nodes, beams = _record_ids(model, "nodes"), _record_ids(model, "beams")
+        if not nodes and not beams:
+            self.statusBar().showMessage("The model has no nodes yet.", 5000)
+            return
+        ends = {
+            beam[key]
+            for beam in model["beams"]
+            if beam["id"] in beams
+            for key in ("node_start", "node_end")
+        }
+        places = [
+            tuple(float(node[axis]) for axis in "xyz")
+            for node in model["nodes"]
+            if node["id"] in ends | set(nodes)
+        ]
+        in_xz = model["view_plane"] == "xz"
+
+        dialog = QDialog(self)
+        dialog.setObjectName("transform_dialog")
+        dialog.setWindowTitle(
+            {"shift": "Copy or move", "rotate": "Rotate", "mirror": "Mirror"}[kind]
+        )
+        form = QFormLayout(dialog)
+        count = _counted(len(places), len(beams))
+        form.addRow("Objects", QLabel(f"{count}{' (whole model)' if whole else ''}"))
+
+        def number_row(names: str, values: tuple[float, ...]) -> list[QDoubleSpinBox]:
+            row, fields = QHBoxLayout(), []
+            for axis, value in zip("xyz", values, strict=True):
+                field = _number_field(value, decimals=9)
+                field.setObjectName(f"transform_{names}_{axis}")
+                field.setPrefix(f"{axis}: ")
+                row.addWidget(field)
+                fields.append(field)
+            form.addRow({"by": "Distance (m)", "centre": "Centre (m)"}[names], row)
+            return fields
+
+        axis = QComboBox()
+        axis.setObjectName("transform_axis")
+        position = _number_field(decimals=9)
+        position.setObjectName("transform_position")
+        angle = _number_field(90.0, decimals=9)
+        angle.setObjectName("transform_angle")
+        fields: list[QDoubleSpinBox] = []
+        if kind == "shift":
+            width = max(p[0] for p in places) - min(p[0] for p in places)
+            fields = number_row("by", (width or 1.0, 0.0, 0.0))
+        elif kind == "rotate":
+            normal = "y" if in_xz else "z"
+            for name in (normal, *("xyz".replace(normal, ""))):
+                plane = " (in the drawing plane)" if name == normal else ""
+                axis.addItem(f"{name}{plane}", name)
+            form.addRow("About axis", axis)
+            fields = number_row("centre", places[0])
+            angle.setToolTip(
+                "Positive angles turn counterclockwise in the drawing plane"
+            )
+            form.addRow("Angle (°)", angle)
+        else:
+            for name in "xzy" if in_xz else "xyz":
+                axis.addItem(f"{name} = constant", name)
+            form.addRow("Mirror plane", axis)
+            form.addRow("Position (m)", position)
+
+            def suggest_position() -> None:
+                index = "xyz".index(axis.currentData())
+                position.setValue(max(place[index] for place in places))
+
+            axis.currentIndexChanged.connect(suggest_position)
+            suggest_position()
+
+        keep = QCheckBox("Keep the original and create a copy")
+        keep.setObjectName("transform_copy")
+        keep.setChecked(True)
+        form.addRow("", keep)
+        copies = QSpinBox()
+        copies.setObjectName("transform_copies")
+        copies.setRange(1, 1000)
+        copies.setToolTip("Each copy repeats the distance or angle once more")
+        if kind != "mirror":
+            form.addRow("Number of copies", copies)
+
+        attached = {}
+        for name, label in (("supports", "Supports, bedding"), ("loads", "Loads")):
+            attached[name] = QComboBox()
+            attached[name].setObjectName(f"transform_{name}")
+            form.addRow(label, attached[name])
+
+        def update_choices() -> None:
+            copies.setEnabled(keep.isChecked())
+            for box in attached.values():
+                chosen = box.currentData()
+                box.clear()
+                if kind == "shift":
+                    box.addItem("Take along", "turn")
+                else:
+                    verb = "Rotate" if kind == "rotate" else "Mirror"
+                    box.addItem(f"{verb} with the objects", "turn")
+                    box.addItem("Take along, keep global directions", "keep")
+                if keep.isChecked():
+                    box.addItem("Do not copy", "none")
+                box.setCurrentIndex(max(box.findData(chosen), 0))
+
+        keep.toggled.connect(update_choices)
+        update_choices()
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        def apply() -> None:
+            if kind == "shift":
+                motion = Transformation.translation(
+                    *(field.value() for field in fields)
+                )
+            elif kind == "rotate":
+                centre = tuple(field.value() for field in fields)
+                motion = Transformation.rotation(
+                    axis.currentData(), angle.value(), centre
+                )
+            else:
+                motion = Transformation.reflection(axis.currentData(), position.value())
+            choices = {name: box.currentData() for name, box in attached.items()}
+            text = self.script_editor.toPlainText()
+            try:
+                if keep.isChecked():
+                    result = copy_objects(
+                        text, nodes, beams, motion, copies=copies.value(), **choices
+                    )
+                else:
+                    result = move_objects(text, nodes, beams, motion, **choices)
+            except (TypeError, ValueError) as error:
+                QMessageBox.warning(dialog, dialog.windowTitle(), str(error))
+                return
+            if result.warnings:
+                answer = QMessageBox.question(
+                    dialog,
+                    dialog.windowTitle(),
+                    "\n\n".join(result.warnings) + "\n\nContinue anyway?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            self._replace_script_text(result.text)
+            self.canvas_2d.select_nodes_and_beams(result.nodes, result.beams)
+            verb = "Created" if keep.isChecked() else "Changed"
+            self.statusBar().showMessage(
+                f"{verb} {_counted(len(result.nodes), len(result.beams))}.", 5000
+            )
+            dialog.accept()
+
+        buttons.accepted.connect(apply)
+        dialog.exec()
 
     def show_stiffness_matrix(self) -> None:
         """Show the 12x12 stiffness matrix of a beam."""
@@ -3700,26 +3896,19 @@ class MainWindow(QMainWindow):
                 return None
             candidate = candidate.parent
 
-    def _configured_user_directory(self) -> Path | None:
-        mode = self._user_config.user_file_directory_mode
-        configured = self._user_config.user_file_directory.strip()
-        if mode == "none" or not configured:
-            return None
-        if mode == "relative":
-            return self._nearest_existing_directory(_PROJECT_ROOT / configured)
-        return self._nearest_existing_directory(Path(configured).expanduser())
-
     def _open_start_directory(self) -> Path:
         for recent in self._user_config.recent_files:
             recent_path = Path(recent).expanduser()
             nearest = self._nearest_existing_directory(recent_path.parent)
             if nearest is not None:
                 return nearest
-        configured = self._configured_user_directory()
-        if configured is not None:
-            return configured
-        fallback = Path.home()
-        return fallback if fallback.is_dir() else _PROJECT_ROOT
+        documents = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation
+        )
+        for fallback in (Path(documents) if documents else Path.home(), Path.home()):
+            if fallback.is_dir():
+                return fallback
+        return _PROJECT_ROOT
 
     def _record_recent_file(self, path: Path) -> None:
         absolute = str(path.expanduser().resolve())
@@ -3824,10 +4013,7 @@ class MainWindow(QMainWindow):
             filename = (
                 datetime.now().astimezone().strftime("MyFEM-Model-%Y-%m-%d_%H_%M.mfs")
             )
-            directory = self._configured_user_directory()
-            suggested_path = (
-                directory / filename if directory is not None else Path(filename)
-            )
+            suggested_path = self._open_start_directory() / filename
         filename, _ = QFileDialog.getSaveFileName(
             self,
             "Save MyFEM script",

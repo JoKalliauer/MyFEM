@@ -30,6 +30,7 @@
 #   labels of temperature and prestress loads
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Draws six internal forces on the side given by the local axes
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Draws collapse mechanisms with their plastic hinges
+# 2026-12-22 01:29 CET: Claude Opus 5.6: Selects several nodes and beams by Ctrl+click or a frame
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -37,10 +38,12 @@ import itertools
 import math
 from typing import Literal
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QKeyEvent,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -48,7 +51,7 @@ from PySide6.QtGui import (
     QPolygonF,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
+from PySide6.QtWidgets import QApplication, QGraphicsScene, QGraphicsView, QRubberBand
 
 from myfem.buckling_results import BucklingShape
 from myfem.structural_options import STRAIN_LOADS
@@ -73,6 +76,9 @@ _REACTION_COLOR = "#2e7d32"
 _REACTION_ARROW_LENGTH = 42.0
 _BUCKLING_COLOR = "#d84315"
 _BUCKLING_AMPLITUDE = 45.0
+_EXTEND_SELECTION = (
+    Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+)
 
 
 class ModelCanvas2D(QGraphicsView):
@@ -81,6 +87,7 @@ class ModelCanvas2D(QGraphicsView):
     node_position_clicked = Signal(float, float)
     node_selected = Signal(str)
     object_selected = Signal(str, str)
+    several_selected = Signal(int, int)  # numbers of nodes and beams
     object_double_clicked = Signal(str, str)
     node_context_requested = Signal(str, QPoint)
     load_context_requested = Signal(str, QPoint)
@@ -116,6 +123,10 @@ class ModelCanvas2D(QGraphicsView):
         self._shape_hinges: list[tuple[str, float]] | None = None
         self._buckling_caption = ""
         self._selected_object: tuple[str, str] | None = None
+        # Two or more nodes and beams, or empty if at most one object is selected.
+        self._selected_group: list[tuple[str, str]] = []
+        self._frame_origin: QPoint | None = None
+        self._frame = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
         self._pending_node_id: str | None = None
         self.setMinimumSize(360, 300)
         self.set_model(None)
@@ -173,6 +184,7 @@ class ModelCanvas2D(QGraphicsView):
         self._scene.clear()
         if model is None:
             self._selected_object = None
+            self._selected_group = []
             self._draw_grid()
             return
         view_plane = model.get("view_plane", "xz")
@@ -333,6 +345,8 @@ class ModelCanvas2D(QGraphicsView):
             }
             if identifier not in available_ids.get(kind, set()):
                 self._selected_object = None
+        present = set(self._all_objects())
+        self._set_group([item for item in self._selected_group if item in present])
         self._redraw_model()
 
     def set_support_reactions(self, reactions: dict[str, tuple[float, float]]) -> None:
@@ -452,9 +466,7 @@ class ModelCanvas2D(QGraphicsView):
         for beam_id, start_id, end_id in self._beam_endpoints:
             start = self._node_positions[start_id]
             end = self._node_positions[end_id]
-            pen = (
-                selected_pen if self._selected_object == ("beam", beam_id) else beam_pen
-            )
+            pen = selected_pen if self._is_selected(("beam", beam_id)) else beam_pen
             self._scene.addLine(start.x(), start.y(), end.x(), end.y(), pen)
             dx = end.x() - start.x()
             dz = end.y() - start.y()
@@ -569,8 +581,8 @@ class ModelCanvas2D(QGraphicsView):
         }
         node_pen = QPen(QColor(_NODE_PEN_COLOR), 1.5)
         for identifier, position in self._node_positions.items():
-            is_pending = identifier == self._pending_node_id or (
-                self._selected_object == ("node", identifier)
+            is_pending = identifier == self._pending_node_id or self._is_selected(
+                ("node", identifier)
             )
             self._scene.addEllipse(
                 QRectF(position.x() - 5, position.y() - 5, 10, 10),
@@ -1489,7 +1501,83 @@ class ModelCanvas2D(QGraphicsView):
             )[1:]
         return None
 
+    def _all_objects(self) -> list[tuple[str, str]]:
+        return [("node", node_id) for node_id in self._node_positions] + [
+            ("beam", beam_id) for beam_id, _, _ in self._beam_endpoints
+        ]
+
+    def _is_selected(self, item: tuple[str, str]) -> bool:
+        return item == self._selected_object or item in self._selected_group
+
+    def _set_group(self, items: list[tuple[str, str]]) -> None:
+        """Store a selection as a group or, for a single object, as that object."""
+        if len(items) > 1:
+            self._selected_group, self._selected_object = items, None
+        elif self._selected_group:
+            self._selected_group = []
+            self._selected_object = items[0] if items else None
+
+    def selected_nodes_and_beams(self) -> tuple[list[str], list[str]]:
+        """Return the identifiers of all selected nodes and beams."""
+        items = [item for item in self._all_objects() if self._is_selected(item)]
+        return (
+            [name for kind, name in items if kind == "node"],
+            [name for kind, name in items if kind == "beam"],
+        )
+
+    def select_nodes_and_beams(self, nodes: list[str], beams: list[str]) -> None:
+        """Select the named nodes and beams instead of the current selection."""
+        wanted = {("node", name) for name in nodes} | {("beam", name) for name in beams}
+        items = [item for item in self._all_objects() if item in wanted]
+        if len(items) < 2:
+            self._select_object(items[0] if items else None)
+            return
+        self._set_group(items)
+        self._redraw_model()
+        self.several_selected.emit(
+            sum(kind == "node" for kind, _ in items),
+            sum(kind == "beam" for kind, _ in items),
+        )
+
+    def select_all(self) -> None:
+        """Select all nodes and beams."""
+        self.select_nodes_and_beams(
+            list(self._node_positions),
+            [beam_id for beam_id, _, _ in self._beam_endpoints],
+        )
+
+    def _toggle_object(self, item: tuple[str, str]) -> None:
+        nodes, beams = self.selected_nodes_and_beams()
+        names = nodes if item[0] == "node" else beams
+        if item[1] in names:
+            names.remove(item[1])
+        else:
+            names.append(item[1])
+        self.select_nodes_and_beams(nodes, beams)
+
+    def _select_in_frame(self, area: QRect, extend: bool) -> None:
+        """Select the nodes in a frame and the beams that lie in it completely."""
+        frame = QRectF(
+            self.mapToScene(area.topLeft()), self.mapToScene(area.bottomRight())
+        )
+        inside = {
+            name
+            for name, place in self._node_positions.items()
+            if frame.contains(place)
+        }
+        beams = {
+            beam_id
+            for beam_id, start, end in self._beam_endpoints
+            if start in inside and end in inside
+        }
+        if extend:
+            old_nodes, old_beams = self.selected_nodes_and_beams()
+            inside.update(old_nodes)
+            beams.update(old_beams)
+        self.select_nodes_and_beams(list(inside), list(beams))
+
     def _select_object(self, selected: tuple[str, str] | None) -> None:
+        self._selected_group = []
         self._selected_object = selected
         self._redraw_model()
         self.object_selected.emit(*(selected or ("", "")))
@@ -1508,7 +1596,8 @@ class ModelCanvas2D(QGraphicsView):
             selected = self._object_at(position)
             if selected is not None:
                 kind, identifier = selected
-                self._select_object(selected)
+                if selected not in self._selected_group:
+                    self._select_object(selected)
                 global_position = self.viewport().mapToGlobal(
                     event.position().toPoint()
                 )
@@ -1551,8 +1640,46 @@ class ModelCanvas2D(QGraphicsView):
                 )
                 self.node_position_clicked.emit(x, coordinate)
         elif self._mode == "select":
-            self._select_object(self._object_at(position))
+            selected = self._object_at(position)
+            extend = bool(event.modifiers() & _EXTEND_SELECTION)
+            if selected is None:
+                self._frame_origin = event.position().toPoint()
+                if not extend:
+                    self._select_object(None)
+            elif extend and selected[0] in ("node", "beam"):
+                self._toggle_object(selected)
+            else:
+                self._select_object(selected)
         event.accept()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._frame_origin is None:
+            super().mouseMoveEvent(event)
+            return
+        position = event.position().toPoint()
+        distance = (position - self._frame_origin).manhattanLength()
+        if self._frame.isVisible() or distance >= QApplication.startDragDistance():
+            self._frame.setGeometry(QRect(self._frame_origin, position).normalized())
+            self._frame.show()
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._frame_origin is None or event.button() != Qt.MouseButton.LeftButton:
+            super().mouseReleaseEvent(event)
+            return
+        if self._frame.isVisible():
+            self._frame.hide()
+            area = QRect(self._frame_origin, event.position().toPoint()).normalized()
+            self._select_in_frame(area, bool(event.modifiers() & _EXTEND_SELECTION))
+        self._frame_origin = None
+        event.accept()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.matches(QKeySequence.StandardKey.SelectAll):
+            self.select_all()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._mode == "select":
