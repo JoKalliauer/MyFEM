@@ -6,6 +6,7 @@ Last Changes:
 2026-12-05 19:45 CET: Copilot: Documents 3D x-z and x-y projections
 2026-12-05 22:04 CET: Copilot: Documents legacy 2D x-z declaration support
 2026-12-22 00:55 CET: Claude Opus 5.6: Documents the 2D x-y declaration
+2026-12-22 01:56 CET: Claude Opus 5.6: Documents the support dialog of 2D models
 )
 
 # `model`
@@ -20,8 +21,13 @@ model 3D xy x=right y=up
 ```
 
 The declaration is optional and defaults to the x-z projection. It must appear
-before node and beam commands and may appear only once. `2D` and
-`3D` mean the same: both create a 3D model with all three node coordinates.
+before node and beam commands and may appear only once. `2D` and `3D` give the
+same results: both create a 3D model with all three node coordinates.
+
+With `2D`, the support dialog of the GUI only shows the directions in the drawing
+plane: `DX`, `DZ`, `RY` (x-z) or `DX`, `DY`, `RZ` (x-y), and one angle for inclined
+supports. The other directions stay fixed. If a support already has other values
+there, the dialog shows all six directions.
 
 Both planes belong to a right-handed system. The third axis (`y` in the x-z
 view, `z` in the x-y view) points towards the viewer.

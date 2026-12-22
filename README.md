@@ -22,6 +22,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 01:17 CET: Claude Opus 5.6: Mentions shear deformation
 2026-12-22 01:29 CET: Claude Opus 5.6: Documented copying, rotating, mirroring, and formulas
 2026-12-22 01:49 CET: Claude Opus 5.6: Documented the Analysis menu, inclined supports, scaling, intersecting, and background images
+2026-12-22 01:56 CET: Claude Opus 5.6: Documented the support dialog of 2D models
 -->
 
 # MyFEM
@@ -148,7 +149,8 @@ dialog. Press
 Click a node, beam, or support to select it;
 the selected object is highlighted. Double-click to edit it. Node coordinates,
 beam endpoints and material/section references, and support restraints can be
-edited; support dialogs expose all six translational and rotational restraints.
+edited; support dialogs expose all six translational and rotational restraints, or only
+the three in the drawing plane if the script declares [`model 2D`](./docs/mfs/model.md).
 Changes remain recorded in the `.mfs` script. Choose the x-z or x-y
 canvas projection with the `.mfs` model declaration. Off-plane node coordinates
 remain editable in the node dialog. On WSLg, Qt may require `libxcb-cursor0`.

@@ -52,6 +52,7 @@
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Tests the plastic hinge menu, drawing, and property fields
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Tests multiple selection, transform dialogs, and formula fields
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Tests the Analysis menu, inclined supports, scaling, intersecting, and background images
+# 2026-12-22 01:56 CET: Claude Opus 5.6: Tests the support dialog of 2D models
 
 import json
 import math
@@ -3190,4 +3191,60 @@ def test_background_image(
     window.background_action.trigger()
     assert image() is None
     assert "background" not in window.script_editor.toPlainText()
+    _close(window)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "shown"),
+    [
+        ("model 2D xz x=right z=down", {"dx", "dz", "ry"}),
+        ("model 2D xy x=right y=up", {"dx", "dy", "rz"}),
+        ("model 3D xz x=right z=down", {"dx", "dy", "dz", "rx", "ry", "rz"}),
+    ],
+)
+def test_2d_support_dialog_shows_only_the_drawing_plane(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    declaration: str,
+    shown: set[str],
+) -> None:
+    window = MainWindow()
+    vertical = "z" if " xz " in declaration else "y"
+    window.script_editor.setPlainText(f"{declaration}\nnode N1 x=0 {vertical}=0")
+    seen: list[set[str]] = []
+    turns: list[int] = []
+
+    def accept(dialog: QDialog) -> QDialog.DialogCode:
+        prefix = (
+            "edit_support_" if dialog.objectName().startswith("edit") else "support_"
+        )
+        boxes = {box.objectName() for box in dialog.findChildren(QCheckBox)}
+        seen.append({name.removeprefix(prefix) for name in boxes})
+        fields = dialog.findChildren(QDoubleSpinBox)
+        turns.append(sum("_rotate_" in field.objectName() for field in fields))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", accept)
+    window.add_support("N1")
+    window.edit_support("N1")
+    assert seen == [shown, shown]
+    assert turns == [3 if len(shown) == 6 else 1] * 2
+    support = compile_commands(window.script_editor.toPlainText())["supports"][0]
+    rotation = "RY" if vertical == "z" else "RZ"
+    assert [
+        dof for dof in ("DX", "DY", "DZ", "RX", "RY", "RZ") if not support[dof]
+    ] == [rotation]
+    if len(shown) == 3:
+        last = window.script_editor.toPlainText().splitlines()[-1]
+        assert last == f"support N1 DX=true D{vertical.upper()}=true {rotation}=false"
+
+        # Values outside the drawing plane must not be hidden or lost.
+        hidden = "RX"
+        window.script_editor.setPlainText(
+            window.script_editor.toPlainText() + f" {hidden}=false"
+        )
+        window.edit_support("N1")
+        assert len(seen[-1]) == 6
+        support = compile_commands(window.script_editor.toPlainText())["supports"][0]
+        assert support[hidden] is False
     _close(window)

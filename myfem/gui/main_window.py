@@ -38,6 +38,7 @@
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Copies, moves, rotates, and mirrors the selection;
 #   accepts formulas in number fields; shows the settings file instead of a default directory
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Adds the Analysis menu, inclined supports, scaling, intersecting, and background images
+# 2026-12-22 01:56 CET: Claude Opus 5.6: Shows only in-plane support directions for 2D models
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -202,7 +203,8 @@ _GUI_INSTRUCTIONS = (
     "and connects crossing beams. Edit > Background image shows a plan to draw "
     "over.\n\n"
     "Number fields accept formulas such as 5*2.5^2/8.\n\n"
-    "Supports expose all six translational and rotational restraints, plus a "
+    "Supports expose all six translational and rotational restraints, or only the "
+    "three in the drawing plane if the script declares 'model 2D', plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
     "directions, and can be inclined. Beams accept end releases (hinges) in local directions and can "
     "act in tension or compression only. Analysis > Second-order analysis switches "
@@ -483,12 +485,29 @@ class _SupportFields:
     """Dialog rows with restraint, spring, and displacement per direction."""
 
     def __init__(
-        self, form: QFormLayout, prefix: str, support: dict[str, object]
+        self,
+        form: QFormLayout,
+        prefix: str,
+        support: dict[str, object],
+        plane: str | None = None,
     ) -> None:
+        """Create the rows; with the ``plane`` of a 2D model, only those in it."""
         springs = support.get("springs", {})
         displacements = support.get("displacements", {})
+        self._given = support.get("rotation", {})
+        dofs = GLOBAL_DOFS
+        if plane is not None:
+            in_plane = ("DX", "DZ", "RY") if plane == "xz" else ("DX", "DY", "RZ")
+            values = {**springs, **displacements, **self._given}
+            # Never hide a value that differs from the default "fixed".
+            if all(
+                support[dof] and not values.get(dof)
+                for dof in GLOBAL_DOFS
+                if dof not in in_plane
+            ):
+                dofs = in_plane
         self._rows: dict[str, tuple[QCheckBox, QDoubleSpinBox, QDoubleSpinBox]] = {}
-        for dof in GLOBAL_DOFS:
+        for dof in dofs:
             name = f"{prefix}_{dof.lower()}"
             translation = dof.startswith("D")
             restraint = QCheckBox("fixed")
@@ -515,13 +534,13 @@ class _SupportFields:
             form.addRow(dof, row)
             self._rows[dof] = (restraint, spring, displacement)
         # The script stores rad, the dialog shows degrees.
-        self._given = support.get("rotation", {})
         self._turns: dict[str, QDoubleSpinBox] = {}
         row = QHBoxLayout()
-        for dof in GLOBAL_DOFS[3:]:
+        for dof in (dof for dof in dofs if dof.startswith("R")):
             turn = _number_field(self._degrees(dof), decimals=9)
             turn.setObjectName(f"{prefix}_rotate_{dof.lower()}")
-            turn.setPrefix(f"about {dof[1].lower()}: ")
+            if len(dofs) > 3:
+                turn.setPrefix(f"about {dof[1].lower()}: ")
             turn.setSuffix(" °")
             turn.setToolTip(
                 "Turns the directions of an inclined support. Positive angles about "
@@ -1772,6 +1791,16 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError) as error:
             QMessageBox.warning(self, "Cannot add model object", str(error))
             return None
+
+    def _plane_if_2d(self, model: dict[str, object]) -> str | None:
+        """Return the view plane if the script declares ``model 2D``, else None.
+
+        The solver treats 2D and 3D declarations alike, so only the script tells.
+        """
+        for line in self.script_editor.toPlainText().splitlines():
+            if shlex.split(line, comments=True)[:2] == ["model", "2D"]:
+                return str(model["view_plane"])
+        return None
 
     def _resolve_duplicate_model_definitions(self, text: str) -> str | None:
         lines = text.splitlines()
@@ -3161,7 +3190,7 @@ class MainWindow(QMainWindow):
         dialog.setWindowTitle(f"Edit support at {node_id}")
         form = QFormLayout(dialog)
         form.addRow("Node", QLabel(node_id))
-        fields = _SupportFields(form, "edit_support", support)
+        fields = _SupportFields(form, "edit_support", support, self._plane_if_2d(model))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -3312,7 +3341,9 @@ class MainWindow(QMainWindow):
         dialog.setWindowTitle("Add support")
         form = QFormLayout(dialog)
         form.addRow("Node", node)
-        fields = _SupportFields(form, "support", restraint_defaults)
+        fields = _SupportFields(
+            form, "support", restraint_defaults, self._plane_if_2d(model)
+        )
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
