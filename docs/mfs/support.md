@@ -50,8 +50,7 @@ full value in **every** load combination and are not multiplied by factors.
 ## Inclined supports
 
 `rotate_RX`, `rotate_RY`, and `rotate_RZ` turn the directions of a support, in rad.
-They accept numbers and formulas without spaces, such as `pi/2`, `3*pi/4`, or
-`rad(30)`. The GUI writes simple fractions of pi this way.
+The GUI writes simple fractions of pi as formulas, such as `pi/2` or `3*pi/4`.
 All restraints, springs, and prescribed values then act along the turned axes.
 
 ```text

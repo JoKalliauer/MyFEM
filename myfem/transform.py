@@ -8,6 +8,7 @@
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Copies, moves, rotates, and mirrors parts of a script
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Scales objects and turns supports into inclined ones
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
+# 2026-12-22 02:26 CET: Claude Opus 5.6: Understands formulas in scripts
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -24,7 +25,12 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from myfem.formula import angle_text
-from myfem.script import _script_line, _split_command_comment, compile_commands
+from myfem.script import (
+    _script_line,
+    _split_command_comment,
+    compile_commands,
+    option_number,
+)
 from myfem.structural_options import GLOBAL_DOFS
 
 Vector = tuple[float, float, float]
@@ -338,7 +344,7 @@ def _turned_loads(
         for axis, factor in zip(_AXES, turned, strict=True)
         if abs(factor) > 1e-12
     ]
-    if len(parts) > 1 and float(options.get("height", 0)):
+    if len(parts) > 1 and option_number(options.get("height", "0"), "height"):
         raise ValueError(
             f"A load with height on beam {tokens[2]} would become inclined, which "
             "MyFEM cannot represent. Let loads keep their global directions."
@@ -346,7 +352,7 @@ def _turned_loads(
     result = []
     for name, factor in parts:
         values = {
-            key: _number(factor * float(options[key]))
+            key: _number(factor * option_number(options[key], key))
             for key in ("value", "value_start", "value_end")
             if key in options
         }
@@ -464,7 +470,7 @@ class _Transformer:
             keys = ("gradient_y", "gradient_z")
             _, old_y, old_z = self.axes(tokens[2])
             _, new_y, new_z = self.axes(tokens[2], motion)
-            given = [float(options.pop(key, 0)) for key in keys]
+            given = [option_number(options.pop(key, "0"), key) for key in keys]
             gradient = motion.turned(
                 given[0] * y + given[1] * z for y, z in zip(old_y, old_z, strict=True)
             )
@@ -633,7 +639,7 @@ def scale_objects(
             if old != new:
                 options = dict(token.split("=", 1) for token in tokens[3:])
                 shares = {
-                    key: float(options[key]) / old
+                    key: option_number(options[key], key) / old
                     for key in ("position", "position_start", "position_end")
                     if key in options
                 }

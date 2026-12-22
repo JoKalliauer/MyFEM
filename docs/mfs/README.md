@@ -11,11 +11,22 @@ Last Changes:
 2026-12-22 00:59 CET: Claude Opus 5.6: Lists the plastic hinge analysis
 2026-12-22 01:49 CET: Claude Opus 5.6: Lists background images and inclined supports
 2026-12-22 02:11 CET: Claude Opus 5.6: Declares the example as 2D
+2026-12-22 02:26 CET: Claude Opus 5.6: Documents formulas in scripts
 )
 
 # MyFEM `.mfs` Command Manual
 
 An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per line. Comments start with `#`. Commands and identifiers are case-sensitive. String identifiers must not contain whitespace unless quoted.
+
+Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
+
+* `+ - * / ^`, brackets, `pi`, `tau`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`,
+  `atan`, `abs`, `rad`, and `deg` are available. Angles are in radians, so 30° is
+  `rad(30)`.
+* Write formulas without spaces, or put the option in quotes: `"x=1 + 2"`.
+* The script keeps the formula; the generated JSON contains its value. GUI dialogs
+  keep it as long as the value is not changed. Moving, scaling, or splitting objects
+  writes numbers for the values that change.
 
 ## Command overview
 

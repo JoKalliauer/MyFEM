@@ -24,6 +24,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 01:49 CET: Claude Opus 5.6: Documented the Analysis menu, inclined supports, scaling, intersecting, and background images
 2026-12-22 01:56 CET: Claude Opus 5.6: Documented the support dialog of 2D models
 2026-12-22 02:11 CET: Claude Opus 5.6: Documented angle units, combinations, deflections, and values
+2026-12-22 02:26 CET: Claude Opus 5.6: Mentions formulas in scripts
 -->
 
 # MyFEM
@@ -212,7 +213,8 @@ two clicks on points with a known distance set its scale.
 Number fields accept formulas such as `5*2.5^2/8`, with `+ - * / ^`, brackets, `pi`, `tau`,
 `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `abs`, `rad`, and `deg`. Angles
 are in radians: `3*sin(rad(30))`. Both `.` and `,` are decimal separators. The script
-stores the value, not the formula.
+stores the value, not the formula. Formulas written directly in a script are kept, for
+example `node N1 x=sin(pi/4) z=sqrt(2)/2`.
 
 Angle fields start in rad; choose `°`, `gon`, or `τ` (full turns, so 0.25 τ = 100 gon)
 next to the field, or another start unit in the preferences. In rad, two decimals are

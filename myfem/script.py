@@ -31,12 +31,14 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Adds inclined supports and background images; splits beams at existing nodes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Writes planar models as 2D
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Accepts formulas such as pi/2 for support angles
+# 2026-12-22 02:26 CET: Claude Opus 5.6: Accepts formulas for all numbers
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
 import argparse
 import json
 import math
+import re
 import shlex
 from pathlib import Path
 from typing import Literal
@@ -142,19 +144,45 @@ def _required(
 
 
 def _number(value: float | bool | str, key: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, float):
+    """Return a number, which may be given as a formula such as ``sqrt(2)/2``."""
+    if isinstance(value, bool):
         raise TypeError(f"Option {key!r} must be a number")
-    return value
-
-
-def _angle(value: float | bool | str, key: str) -> float:
-    """Return an angle in rad, given as a number or as a formula such as ``pi/2``."""
     if isinstance(value, str):
         try:
             return evaluate_formula(value)
         except ValueError as error:
-            raise ValueError(f"Option {key!r}: {error}") from error
-    return _number(value, key)
+            raise ValueError(f"Option {key!r} must be a number: {error}") from error
+    return value
+
+
+def option_number(text: str, key: str) -> float:
+    """Return the value of a number or formula in a command."""
+    return _number(_parse_value(text), key)
+
+
+def keep_formulas(tokens: list[str], command: str) -> str:
+    """Return a new command with the formulas of the old one where they still hold.
+
+    Dialogs show and return rounded numbers, so an unchanged value may differ slightly.
+    """
+    for token in tokens:
+        key, _, formula = token.partition("=")
+        written = re.search(rf"(?<=\s){re.escape(key)}=(\S+)", command)
+        if written is None or isinstance(_parse_value(formula), (bool, float)):
+            continue
+        try:
+            old, new = option_number(formula, key), option_number(written[1], key)
+        except ValueError, TypeError:
+            continue  # An identifier
+        if math.isclose(old, new, rel_tol=1e-14, abs_tol=5.1e-7):
+            text = f"{key}={''.join(formula.split())}"
+            command = command[: written.start()] + text + command[written.end() :]
+    return command
+
+
+def _within_beam(position: float, length: float) -> float:
+    """Return the beam end for a position that only exceeds it by rounding."""
+    return length if 0 < position - length <= 1e-9 * length else position
 
 
 def _identifier(value: float | bool | str, key: str) -> str:
@@ -182,10 +210,10 @@ def _split_command_comment(line: str) -> tuple[str, str]:
 
 
 def _script_line(tokens: list[str], indentation: str, comment: str = "") -> str:
-    # Formulas of angles stay readable: rotate_RY=3*pi/4 needs no quotes.
+    # Formulas stay readable: x=3*sin(pi/4) needs no quotes.
     command = " ".join(
         token
-        if token.startswith("rotate_") and not any(map(str.isspace, token))
+        if re.fullmatch(r"[A-Za-z0-9_]+=[A-Za-z0-9_.,+*/^()πτ-]+", token)
         else shlex.quote(token)
         for token in tokens
     )
@@ -336,7 +364,7 @@ def _split_influence_line(
             result[index] = f"path={','.join(parts)}"
         elif key == "position" and measured is not None:
             _, right_id, split_position, _ = measured
-            position = float(value)
+            position = option_number(value, key)
             if position > split_position:
                 result[2] = right_id
                 result[index] = f"position={format(position - split_position, '.15g')}"
@@ -1041,9 +1069,8 @@ class CommandScript:
             raise ValueError("Support options must be true or false")
         support: dict[str, object] = {"node": args[0], **dofs}
         for prefix, field in _SUPPORT_VALUE_OPTIONS.items():
-            read = _angle if prefix == "rotate_" else _number
             values = {
-                dof: read(options[f"{prefix}{dof}"], f"{prefix}{dof}")
+                dof: _number(options[f"{prefix}{dof}"], f"{prefix}{dof}")
                 for dof in GLOBAL_DOFS
                 if f"{prefix}{dof}" in options
             }
@@ -1189,8 +1216,9 @@ class CommandScript:
             direction = _identifier(options["direction"], "direction")
             if direction not in ("FX", "FY", "FZ", "MX", "MY", "MZ"):
                 raise ValueError("Point load direction must be a force or moment axis")
-            position = _number(options["position"], "position")
-            if position < 0 or position > float(beam["length"]):
+            length = float(beam["length"])
+            position = _within_beam(_number(options["position"], "position"), length)
+            if position < 0 or position > length:
                 raise ValueError(
                     f"Point load position on beam {args[1]!r} must be between "
                     f"0 and {beam['length']} m"
@@ -1231,8 +1259,9 @@ class CommandScript:
         load["position_start"] = _number(
             options.get("position_start", 0.0), "position_start"
         )
-        load["position_end"] = _number(
-            options.get("position_end", float(beam["length"])), "position_end"
+        length = float(beam["length"])
+        load["position_end"] = _within_beam(
+            _number(options.get("position_end", length), "position_end"), length
         )
         load["case"] = case
         if "height" in options:
@@ -1274,9 +1303,8 @@ class CommandScript:
         cases = _parse_options(args[1:])
         if not cases:
             raise ValueError("combination requires at least one load case factor")
-        if any(not isinstance(value, float) for value in cases.values()):
-            raise ValueError("Load combination factors must be numbers")
-        combination = {"id": args[0], "cases": cases}
+        factors = {case: _number(value, case) for case, value in cases.items()}
+        combination = {"id": args[0], "cases": factors}
         _record(self._load_combinations, combination)
 
     def _set_precision(self, args: list[str]) -> None:

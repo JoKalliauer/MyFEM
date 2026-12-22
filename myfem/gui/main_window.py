@@ -41,6 +41,7 @@
 # 2026-12-22 01:56 CET: Claude Opus 5.6: Shows only in-plane support directions for 2D models
 # 2026-12-22 02:11 CET: Claude Opus 5.6: 2D by default, angle units, and results per load combination
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
+# 2026-12-22 02:26 CET: Claude Opus 5.6: Keeps unchanged formulas of the script
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -137,13 +138,16 @@ from myfem.pynite_export import (
     generate_python_script,
 )
 from myfem.script import (
+    _script_line,
     beams_at_point,
     compile_commands,
     delete_beam_from_script,
     delete_node_from_script,
     delete_support_from_script,
     is_planar,
+    keep_formulas,
     model_to_commands,
+    option_number,
     split_beams_at_node,
     write_model,
 )
@@ -1913,9 +1917,10 @@ class MainWindow(QMainWindow):
                     return None
                 try:
                     coordinates = tuple(
-                        float(options.get(axis, "0")) for axis in ("x", "y", "z")
+                        option_number(options.get(axis, "0"), axis)
+                        for axis in ("x", "y", "z")
                     )
-                except ValueError:
+                except TypeError, ValueError:
                     return None
                 if not all(math.isfinite(value) for value in coordinates):
                     return None
@@ -2182,7 +2187,8 @@ class MainWindow(QMainWindow):
             ):
                 indentation = source[: len(source) - len(source.lstrip())]
                 comment_suffix = f" {comment.lstrip()}" if comment else ""
-                lines[index] = f"{indentation}{replacement}{comment_suffix}"
+                kept = keep_formulas(tokens, replacement)
+                lines[index] = f"{indentation}{kept}{comment_suffix}"
                 matched_line = index
                 break
         if matched_line is None:
@@ -2833,7 +2839,7 @@ class MainWindow(QMainWindow):
                 image = self._background_path(tokens[1])
                 if image.is_file():
                     tokens[1] = self._portable_path(image, script)
-                    lines[index] = f"{shlex.join(tokens)} {comment}".rstrip()
+                    lines[index] = f"{_script_line(tokens, '')} {comment}".rstrip()
         return "\n".join(lines)
 
     def _start_measuring(self) -> None:
@@ -3580,7 +3586,7 @@ class MainWindow(QMainWindow):
                                     tokens[option_index] = (
                                         f"material={_script_token(new_id)}"
                                     )
-                                    lines[index] = shlex.join(tokens)
+                                    lines[index] = _script_line(tokens, "")
                                 break
             lines.append(command)
             candidate = "\n".join(lines)
@@ -3767,7 +3773,7 @@ class MainWindow(QMainWindow):
                                     tokens[option_index] = (
                                         f"section={_script_token(new_id)}"
                                     )
-                                    lines[index] = shlex.join(tokens)
+                                    lines[index] = _script_line(tokens, "")
                                 break
             command = (
                 f"section {_script_token(new_id)} "
@@ -4129,7 +4135,7 @@ class MainWindow(QMainWindow):
                 continue
             if len(tokens) >= 2 and tokens[0] == "load":
                 if matched == load_index:
-                    lines[index] = replacement
+                    lines[index] = keep_formulas(tokens, replacement)
                     candidate = "\n".join(lines)
                     try:
                         compile_commands(candidate)

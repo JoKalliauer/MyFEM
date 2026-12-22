@@ -8,12 +8,14 @@
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Evaluates formulas in input fields
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Adds tau, π, and τ
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Writes angles as multiples of pi
+# 2026-12-22 02:26 CET: Claude Opus 5.6: Makes zeros such as sin(pi) exact
 
 """Evaluate arithmetic formulas such as ``5*2.5^2/8`` without executing code."""
 
 import ast
 import math
 import operator
+from collections.abc import Callable
 from fractions import Fraction
 
 _OPERATORS = {
@@ -23,12 +25,24 @@ _OPERATORS = {
     ast.Div: operator.truediv,
 }
 _CONSTANTS = {"pi": math.pi, "π": math.pi, "tau": math.tau, "τ": math.tau}
+
+
+def _without_noise(function: Callable[[float], float]) -> Callable[[float], float]:
+    """Return a function whose zeros are exact, such as ``sin(pi)``."""
+
+    def rounded(angle: float) -> float:
+        value = function(angle)
+        return 0.0 if abs(value) < 1e-14 else value
+
+    return rounded
+
+
 # Angles are in radians, as everywhere in MyFEM; rad(30) converts degrees.
 _FUNCTIONS = {
     "sqrt": math.sqrt,
-    "sin": math.sin,
-    "cos": math.cos,
-    "tan": math.tan,
+    "sin": _without_noise(math.sin),
+    "cos": _without_noise(math.cos),
+    "tan": _without_noise(math.tan),
     "asin": math.asin,
     "acos": math.acos,
     "atan": math.atan,
