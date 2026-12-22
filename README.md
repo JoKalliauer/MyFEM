@@ -32,6 +32,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 17:51 CET: Claude Opus 5.6: Documented the Export menu and all ConDim positions
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
+2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
 -->
 
 # MyFEM
@@ -406,6 +407,30 @@ so it appears mirrored compared to the drawing in MyFEM.
 
 Shear and torsion are not exported. Circles become polygons with 72 corners and the same
 area. Polygons with more than 99 corners are left out, because INCA2 rejects them.
+
+## IQ 100 export
+
+**File > Export > IQ 100** writes the frame as one `.esw` file for each load combination.
+Open it in IQ 100 (TU Wien) with **Datei > Öffnen**. IQ 100 is plane, so the model must lie
+in the x-z or x-y plane.
+
+* Exported are nodes, beams with `E`, `A`, and the moment of inertia of the plane, hinges,
+  supports with springs and prescribed displacements, nodal, point, and distributed loads,
+  and self-weight. Beams with a shear area get their shear stiffness.
+* The loads already contain the factors of the combination. **Lastkombinationen** is empty.
+* With `analysis order=2`, the beams use second-order theory. IQ 100 needs their axial forces
+  for this, so MyFEM calculates first and writes the mean value of each beam. These forces do
+  not follow later changes in IQ 100.
+* Names longer than 8 characters are replaced by `#` and the number of the node or beam.
+* Frames with negative coordinates are moved, because the sheet of IQ 100 starts at 0.
+
+MyFEM refuses to export what would be lost: loads out of the plane, inclined supports, other
+releases than hinges, beams that act in tension or compression only, bedding, temperature,
+prestress, and imperfections.
+
+The layout of the files is not documented by IQ 100. In a test frame, both programs gave the
+same first-order results. With second-order theory, moments and displacements differed by
+about 1 %; `Q` in IQ 100 is normal to the deformed beam and can differ more.
 
 ## Tests
 

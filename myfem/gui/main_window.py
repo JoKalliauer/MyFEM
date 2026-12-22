@@ -49,6 +49,7 @@
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Shows the model-format version as the MyFEM version
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Exports cross sections to INCA2
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Exports forces to INCA2 and edits the bars of circles
+# 2026-12-23 00:55 CET: Claude Opus 5.6: Exports plane frames to IQ 100
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -156,6 +157,8 @@ from myfem.inca2_export import (
     prepare_sections,
 )
 from myfem.intersect import intersect_beams
+from myfem.iq100_export import file_names as iq100_file_names
+from myfem.iq100_export import iq100_file
 from myfem.pynite_export import (
     CalculationError,
     generate_and_run,
@@ -1503,6 +1506,8 @@ class MainWindow(QMainWindow):
             "&INCA2, cross sections (.inc)..."
         )
         export_inca2_action.triggered.connect(self.export_inca2)
+        export_iq100_action = self.export_menu.addAction("I&Q 100, frame (.esw)...")
+        export_iq100_action.triggered.connect(self.export_iq100)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
@@ -4985,6 +4990,74 @@ class MainWindow(QMainWindow):
             "by a qualified person."
         )
         QMessageBox.warning(self, "INCA2 export", "\n\n".join(notes))
+        return True
+
+    def export_iq100(self) -> bool:
+        """Export the frame as one IQ 100 file for each load combination."""
+        title = "Could not export to IQ 100"
+        try:
+            model = compile_commands(self.script_editor.toPlainText())
+            second_order = analysis_order(model) == 2
+        except (TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        # Second-order theory of IQ 100 starts from the axial forces of MyFEM.
+        if (
+            second_order
+            and self._calculated_script_signature != self.script_editor.toPlainText()
+            and not self.calculate()
+        ):
+            return False
+        combinations = model["load_combinations"]
+        if not combinations:
+            QMessageBox.critical(self, title, "The model has no load combination.")
+            return False
+        try:
+            files = [
+                iq100_file(
+                    model, item, self._results[item["id"]] if second_order else None
+                )
+                for item in combinations
+            ]
+        except (KeyError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        script = self.current_script
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Folder for the IQ 100 files",
+            str(script.parent if script is not None else Path.home()),
+        )
+        if not folder:
+            return False
+        names = iq100_file_names(
+            script.stem if script is not None else "MyFEM", combinations
+        )
+        existing = [name for name in names if (Path(folder) / name).exists()]
+        if existing and (
+            QMessageBox.question(
+                self, "Replace files?", "Replace these files?\n\n" + "\n".join(existing)
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return False
+        try:
+            for name, data in zip(names, files, strict=True):
+                (Path(folder) / name).write_bytes(data)
+        except OSError as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        notes = [f"Saved in {folder}:\n" + "\n".join(names)]
+        if second_order:
+            notes.append(
+                "The axial forces for second-order theory come from MyFEM. They do not "
+                "change with the loads in IQ 100."
+            )
+        notes.append(
+            "The loads contain the factors of the combination. Results must be verified "
+            "by a qualified person."
+        )
+        QMessageBox.warning(self, "IQ 100 export", "\n\n".join(notes))
         return True
 
     def _ask_inca2_design(
