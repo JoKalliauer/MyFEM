@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Checks inclined supports against statics and turned frames
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Covers angles written with pi
+# 2026-12-22 23:58 CET: Claude Opus 5.6: Tests sloping beams with the default section
 
 """Inclined supports against closed-form solutions and turned structures."""
 
@@ -84,6 +85,23 @@ def test_roller_on_a_slope_causes_the_axial_force_of_statics(tmp_path: Path) -> 
         -vertical / math.cos(ANGLE) / 1000, abs=0.006
     )
     assert values["fx"] == "0.00 kN"
+
+
+@pytest.mark.parametrize("degrees", (10, 30, 45, 77))
+def test_default_section_works_in_sloping_beams(tmp_path: Path, degrees: int) -> None:
+    # An area of 1e12 m² made the stiffness matrix numerically singular.
+    angle = math.radians(degrees)
+    output = _run(
+        tmp_path,
+        "node N1 x=0 z=0\n"
+        f"node N2 x={SPAN * math.cos(angle)} z={-SPAN * math.sin(angle)}\n"
+        "beam B1 N1 N2\nsupport N1 DX=true DZ=true RY=true\n"
+        f"load node N2 direction=FZ value={LOAD} case=default\n",
+    )
+    support = parse_result_log(output)["SLS"]["reactions"]["N1"]
+    moment = LOAD * SPAN * math.cos(angle)
+    assert support["FZ"] == pytest.approx(-LOAD, abs=FORCE_TOLERANCE)
+    assert abs(support["MY"]) == pytest.approx(moment, abs=FORCE_TOLERANCE)
 
 
 def test_inclined_spring_and_settlement(tmp_path: Path) -> None:

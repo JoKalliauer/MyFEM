@@ -33,6 +33,7 @@
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Accepts formulas such as pi/2 for support angles
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Accepts formulas for all numbers
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Adds section shapes
+# 2026-12-22 23:58 CET: Claude Opus 5.6: Reduces the area of the default section to 1e4 m²
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -84,9 +85,9 @@ _DEFAULT_MATERIAL = {
     "rho": 78_500,
 }
 _DEFAULT_SECTION = {
-    # Numerically infinite stiffness approximation for axial and shear actions.
-    # The moments of inertia remain finite, so EI stays constant.
-    "A": 1.0e12,
+    # Practically rigid for axial forces, while EI stays finite. A much larger area
+    # makes sloping beams and inclined supports numerically singular.
+    "A": 1.0e4,
     "I_yy": 0.0002517,
     "I_zz": 0.00008563,
     "I_T": 0.00000185,

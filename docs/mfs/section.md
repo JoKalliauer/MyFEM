@@ -8,6 +8,7 @@ Last Changes:
 2026-12-22 01:09 CET: Claude Opus 5.6: Documented the web area
 2026-12-22 01:17 CET: Claude Opus 5.6: Documented shear areas
 2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
+2026-12-22 23:58 CET: Claude Opus 5.6: Documented the smaller area of the fallback section
 )
 
 # `section`
@@ -115,4 +116,4 @@ hinges, influence lines, and the stiffness matrix. Buckling loads drop to
 Lateral-torsional buckling uses the bending curvature of the cross sections, an
 approximation for beams that are very soft in shear.
 
-With `section=default`, MyFEM uses an explicitly named `default` section if present; otherwise, it uses the first named section declared in the script. If no section is declared, MyFEM generates a fallback section with `A=1000000000000 m²` for numerically infinite axial/shear stiffness, `I_yy=0.0002517 m⁴`, `I_zz=0.00008563 m⁴`, and `I_T=0.00000185 m⁴`.
+With `section=default`, MyFEM uses an explicitly named `default` section if present; otherwise, it uses the first named section declared in the script. If no section is declared, MyFEM generates a fallback section with `A=10000 m²` for a practically rigid axial stiffness, `I_yy=0.0002517 m⁴`, `I_zz=0.00008563 m⁴`, and `I_T=0.00000185 m⁴`.

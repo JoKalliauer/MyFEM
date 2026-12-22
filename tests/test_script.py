@@ -562,7 +562,7 @@ def test_missing_default_properties_are_added_with_provenance() -> None:
     assert model["sections"] == [
         {
             "id": "default",
-            "A": 1.0e12,
+            "A": 1.0e4,
             "I_yy": 0.0002517,
             "I_zz": 0.00008563,
             "I_T": 0.00000185,
