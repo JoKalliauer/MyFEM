@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Reads buckling modes from solver output
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Reads mechanism motions and influence lines
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Reads plastic hinges and collapse loads
 
 """Read buckling shapes, mechanism motions, and influence lines from ``.out``."""
 
@@ -17,7 +18,9 @@ from pathlib import Path
 # Beam ID -> points (relative position, DX, DY, DZ) in global axes.
 BucklingShape = dict[str, list[tuple[float, float, float, float]]]
 
-_SECTION = re.compile(r"=== (?P<kind>RESULTS|BUCKLING): (?P<combination>.+) ===")
+_SECTION = re.compile(
+    r"=== (?P<kind>RESULTS|BUCKLING|PLASTIC ANALYSIS): (?P<combination>.+) ==="
+)
 _MODE = re.compile(
     r"Mode (?P<number>\d+): critical load factor (?P<factor>\S+), mainly (?P<place>.+)"
 )
@@ -87,6 +90,58 @@ class InfluenceLine:
                 ordinates[axis] = self.sign * value / largest
                 result[beam_id].append((position, *ordinates))
         return result
+
+
+_HINGE = re.compile(r"Hinge \d+: load factor (?P<factor>\S+), (?P<place>.+)")
+_COLLAPSE = re.compile(r"Collapse: load factor (?P<factor>\S+), mainly (?P<place>.+)")
+_HINGE_PLACE = re.compile(r"M[yz] of beam (?P<beam>.+) at (?P<position>\S+) m")
+
+
+@dataclass
+class PlasticResult:
+    """Plastic hinges and collapse of one load combination.
+
+    ``factor`` is None if the structure does not collapse. ``hinges`` lists beam
+    and position in m of the hinges at collapse.
+    """
+
+    combination: str
+    history: list[tuple[float, str]] = field(default_factory=list)
+    factor: float | None = None
+    place: str = ""
+    hinges: list[tuple[str, float]] = field(default_factory=list)
+    shape: BucklingShape = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+
+def read_plastic_results(output_path: Path) -> list[PlasticResult]:
+    """Return the plastic results of all combinations; empty if none exist."""
+    results: list[PlasticResult] = []
+    active = False
+    for line in output_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("=== "):
+            match = _SECTION.fullmatch(line)
+            active = match is not None and match["kind"] == "PLASTIC ANALYSIS"
+            if active:
+                results.append(PlasticResult(match["combination"]))
+        elif not active:
+            continue
+        elif match := _HINGE.fullmatch(line):
+            results[-1].history.append((float(match["factor"]), match["place"]))
+        elif match := _COLLAPSE.fullmatch(line):
+            results[-1].factor = float(match["factor"])
+            results[-1].place = match["place"]
+        elif line.startswith("Hinges at collapse: "):
+            for text in line.removeprefix("Hinges at collapse: ").split("; "):
+                match = _HINGE_PLACE.fullmatch(text)
+                if match is None:
+                    raise ValueError(f"Could not parse result line: {line}")
+                results[-1].hinges.append((match["beam"], float(match["position"])))
+        elif match := _SHAPE.fullmatch(line):
+            results[-1].shape[match["beam"]] = _points(line, match["points"], 4)
+        elif line.startswith(_WARNING):
+            results[-1].warnings.append(line.removeprefix(_WARNING))
+    return results
 
 
 def _points(line: str, text: str, size: int) -> list[tuple[float, ...]]:

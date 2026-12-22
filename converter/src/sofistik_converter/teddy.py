@@ -19,6 +19,7 @@
 #   imperfections
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Rejects temperature, prestress, bedding, and
 #   influence lines
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Rejects the plastic hinge analysis
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -270,6 +271,8 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
             found.append("second-order analysis")
         if analysis.get("buckling_modes"):
             found.append("buckling analysis")
+        if analysis.get("plastic"):
+            found.append("plastic hinge analysis")
     if found:
         raise ValueError(
             "The SOFiSTiK export does not support these options yet: "

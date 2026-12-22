@@ -12,6 +12,7 @@
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Validates thermal expansion, imposed strains,
 #   bedding, and influence lines
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Validates the sign convention; names shear forces Vy and Vz
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Validates the plastic hinge analysis
 
 """Shared validation of optional structural model fields.
 
@@ -160,6 +161,52 @@ def buckling_mode_count(data: dict[str, object]) -> int:
             data.get("beams", []), data.get("sections", []), "Buckling analysis"
         )
     return count
+
+
+def plastic_analysis(data: dict[str, object]) -> bool:
+    """Return whether a valid plastic hinge analysis is requested."""
+    requested = _analysis_options(data).get("plastic", False)
+    if not isinstance(requested, bool):
+        raise TypeError("The analysis option plastic must be true or false")
+    if not requested:
+        return False
+    if analysis_order(data) == 2 or data.get("imperfections"):
+        raise ValueError(
+            "The plastic hinge analysis needs a first-order analysis (order=1) "
+            "without imperfections"
+        )
+    beams = data.get("beams", [])
+    if any(beam.get(flag) for beam in beams for flag in AXIAL_FLAGS):
+        raise ValueError(
+            "The plastic hinge analysis does not support beams that act in tension "
+            "or compression only"
+        )
+    _require_explicit_sections(
+        beams, data.get("sections", []), "The plastic hinge analysis"
+    )
+    materials = {item.get("id"): item for item in data.get("materials", [])}
+    sections = {item.get("id"): item for item in data.get("sections", [])}
+    for beam in beams:
+        if "f_y" not in materials.get(beam.get("material"), {}):
+            raise ValueError(
+                f"The plastic hinge analysis needs f_y= in material "
+                f"{beam.get('material')!r}"
+            )
+        if not {"W_pl_y", "W_pl_z"} & set(sections.get(beam.get("section"), {})):
+            raise ValueError(
+                f"The plastic hinge analysis needs W_pl_y= or W_pl_z= in section "
+                f"{beam.get('section')!r}"
+            )
+    return True
+
+
+def validate_strength(
+    record: dict[str, object], kind: str, keys: tuple[str, ...]
+) -> None:
+    """Check optional yield strengths and plastic section moduli."""
+    for key in keys:
+        if key in record and (not _is_finite_number(record[key]) or record[key] <= 0):
+            raise ValueError(f"{kind} {record.get('id')!r}: {key} must be positive")
 
 
 def validate_warping_constant(section: dict[str, object]) -> None:
@@ -420,11 +467,11 @@ def _analysis_options(data: dict[str, object]) -> dict[str, object]:
     if (
         not isinstance(analysis, dict)
         or "order" not in analysis
-        or not set(analysis) <= {"order", "buckling_modes"}
+        or not set(analysis) <= {"order", "buckling_modes", "plastic"}
     ):
         raise TypeError(
             "Model analysis must be an object with the field 'order' and "
-            "optionally 'buckling_modes'"
+            "optionally 'buckling_modes' and 'plastic'"
         )
     return analysis
 

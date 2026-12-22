@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 
 import pytest
-from result_log import FORCE_TOLERANCE, MOMENT_TOLERANCE, parse_result_log
+from result_log import FORCE_TOLERANCE, MOMENT_TOLERANCE, parse_result_log, read_diagram
 
 from myfem.buckling_results import (
     read_buckling_results,
@@ -66,21 +66,14 @@ def _run(tmp_path: Path, commands: str) -> Path:
     return output
 
 
-def _diagram(output: Path, beam: str, name: str) -> list[float]:
-    text = output.read_text(encoding="utf-8").split(f"\n{beam}:\n")[1]
-    values = re.search(rf"  {name} diagram: (.+) kN", text)
-    assert values is not None
-    return [1000 * float(value) for value in values[1].split(",")]
-
-
 def test_restrained_temperature_gives_constant_force_and_moment(tmp_path: Path) -> None:
     output = _run(tmp_path, f"{CLAMPED}load temperature B1 uniform=30 gradient_z=50\n")
     # Heating a clamped beam compresses it.
-    assert _diagram(output, "B1", "N") == pytest.approx(
+    assert read_diagram(output, "B1", "N") == pytest.approx(
         [-E * A * ALPHA * 30] * 11, abs=FORCE_TOLERANCE
     )
     # The warmer +z side is compressed, which is a negative moment.
-    assert _diagram(output, "B1", "My") == pytest.approx(
+    assert read_diagram(output, "B1", "My") == pytest.approx(
         [-E * I_YY * ALPHA * 50] * 11, abs=MOMENT_TOLERANCE
     )
 
@@ -88,8 +81,8 @@ def test_restrained_temperature_gives_constant_force_and_moment(tmp_path: Path) 
 def test_free_temperature_strain_causes_no_forces(tmp_path: Path) -> None:
     output = _run(tmp_path, f"{SIMPLE}load temperature B1 uniform=30 gradient_z=50\n")
     beam = parse_result_log(output)["SLS"]["beams"]["B1"]
-    assert _diagram(output, "B1", "N") == pytest.approx([0] * 11, abs=1)
-    assert _diagram(output, "B1", "My") == pytest.approx([0] * 11, abs=1)
+    assert read_diagram(output, "B1", "N") == pytest.approx([0] * 11, abs=1)
+    assert read_diagram(output, "B1", "My") == pytest.approx([0] * 11, abs=1)
     assert (beam["My_max"], beam["My_min"]) == pytest.approx((0, 0), abs=1)
     assert beam["dz_max"] == pytest.approx(ALPHA * 50 * LENGTH**2 / 8, abs=6e-6)
 
@@ -106,9 +99,9 @@ def test_temperature_scales_with_the_combination(tmp_path: Path) -> None:
 
 def test_prestress_is_the_tension_of_a_rigidly_held_beam(tmp_path: Path) -> None:
     held = _run(tmp_path, f"{CLAMPED}load prestress B1 value=100000\n")
-    assert _diagram(held, "B1", "N") == pytest.approx([1e5] * 11, abs=1)
+    assert read_diagram(held, "B1", "N") == pytest.approx([1e5] * 11, abs=1)
     released = _run(tmp_path, f"{SIMPLE}load prestress B1 value=100000\n")
-    assert _diagram(released, "B1", "N") == pytest.approx([0] * 11, abs=1)
+    assert read_diagram(released, "B1", "N") == pytest.approx([0] * 11, abs=1)
 
 
 def test_restrained_heating_causes_buckling(tmp_path: Path) -> None:
@@ -240,11 +233,11 @@ def test_influence_lines_equal_the_effect_of_a_real_load(
     )
     reactions = parse_result_log(output)["SLS"]["reactions"]
     expected = [
-        _diagram(output, "B1", "My")[3],
-        _diagram(output, "B1", "Vz")[3],
-        _diagram(output, "B1", "N")[3],
-        _diagram(output, "C1", "My")[0],
-        _diagram(output, "C2", "My")[10],
+        read_diagram(output, "B1", "My")[3],
+        read_diagram(output, "B1", "Vz")[3],
+        read_diagram(output, "B1", "N")[3],
+        read_diagram(output, "C1", "My")[0],
+        read_diagram(output, "C2", "My")[10],
         reactions["N1"]["MY"],
         reactions["N5"]["FX"],
         reactions["N4"]["FZ"],

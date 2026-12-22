@@ -29,6 +29,7 @@
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Draws influence lines, mechanism motions, and
 #   labels of temperature and prestress loads
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Draws six internal forces on the side given by the local axes
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Draws collapse mechanisms with their plastic hinges
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -112,6 +113,7 @@ class ModelCanvas2D(QGraphicsView):
         self._shear_drawing: Literal["axes", "forces"] = "axes"
         self._buckling_shape: BucklingShape | None = None
         self._shape_is_influence_line = False
+        self._shape_hinges: list[tuple[str, float]] | None = None
         self._buckling_caption = ""
         self._selected_object: tuple[str, str] | None = None
         self._pending_node_id: str | None = None
@@ -406,12 +408,15 @@ class ModelCanvas2D(QGraphicsView):
         shape: BucklingShape | None,
         caption: str = "",
         influence_line: bool = False,
+        hinges: list[tuple[str, float]] | None = None,
     ) -> None:
         """Draw a shape with values up to 1 over the undeformed beams, or hide it.
 
         An influence line may jump, so it is not smoothed, and it is closed
-        with the beam axis.
+        with the beam axis. ``hinges`` (beam, relative position) marks plastic
+        hinges of a collapse mechanism, which has kinks and is not smoothed.
         """
+        self._shape_hinges = hinges
         self._buckling_shape = shape
         self._shape_is_influence_line = influence_line
         self._buckling_caption = caption
@@ -685,6 +690,26 @@ class ModelCanvas2D(QGraphicsView):
                 for point in (*points, end, start):
                     path.lineTo(point)
                 self._scene.addPath(path, pen).setData(0, "influence")
+                continue
+            if self._shape_hinges is not None:
+                path = QPainterPath(points[0])
+                for point in points[1:]:
+                    path.lineTo(point)
+                self._scene.addPath(path, pen).setData(0, "buckling")
+                fractions = [entry[0] for entry in self._buckling_shape[beam_id]]
+                for hinge_beam, fraction in self._shape_hinges:
+                    if hinge_beam != beam_id:
+                        continue
+                    index = min(
+                        range(len(points)),
+                        key=lambda number: abs(fractions[number] - fraction),
+                    )
+                    marker = self._scene.addEllipse(
+                        QRectF(points[index].x() - 5, points[index].y() - 5, 10, 10),
+                        pen,
+                        QBrush(QColor(_BUCKLING_COLOR)),
+                    )
+                    marker.setData(0, "plastic_hinge")
                 continue
             path = QPainterPath(points[0])
             for index, (tail, tip) in enumerate(itertools.pairwise(points)):

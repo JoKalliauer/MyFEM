@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from result_log import read_diagram
 
 from myfem.buckling_results import read_influence_lines
 from myfem.pynite_export import generate_and_run
@@ -35,13 +36,6 @@ def _run(tmp_path: Path, commands: str) -> Path:
     output = tmp_path / "model.out"
     generate_and_run(tmp_path / "model.json", tmp_path / "model.py", output)
     return output
-
-
-def _diagram(output: Path, name: str) -> list[float]:
-    text = output.read_text(encoding="utf-8")
-    match = re.search(rf"  {name} diagram: (.+) kN", text)
-    assert match is not None
-    return [1000 * float(value) for value in match[1].split(",")]
 
 
 @pytest.mark.parametrize(
@@ -70,7 +64,7 @@ def test_forces_at_the_beam_end_equal_the_load_there(
     axes = np.array([[float(value) for value in row.split()] for row in match.groups()])
     assert np.linalg.det(axes) == pytest.approx(1)  # right-handed
     expected = [*(axes @ load[:3]), *(axes @ load[3:])]
-    assert [_diagram(output, name)[-1] for name in NAMES] == pytest.approx(
+    assert [read_diagram(output, "B1", name)[-1] for name in NAMES] == pytest.approx(
         expected, abs=5.1
     )
 
@@ -93,8 +87,8 @@ def test_span_moment_is_positive_in_both_planes(
         f"load point B1 direction=F{vertical.upper()} value={down * 10000} position=2\n"
         f"influence section B1 component={moment} position=2\n",
     )
-    assert _diagram(output, moment)[5] == pytest.approx(10000 * 4 / 4)
-    assert _diagram(output, shear)[0] == pytest.approx(at_start)
+    assert read_diagram(output, "B1", moment)[5] == pytest.approx(10000 * 4 / 4)
+    assert read_diagram(output, "B1", shear)[0] == pytest.approx(at_start)
     [line] = read_influence_lines(output)
     assert line.maximum == pytest.approx(1)
 
@@ -111,7 +105,7 @@ def test_file_selects_the_sign_of_the_axial_force(
         "combination SLS default=1\n"
     )
     output = _run(tmp_path, commands)
-    assert _diagram(output, "N") == pytest.approx([sign * 7000] * 11)
+    assert read_diagram(output, "B1", "N") == pytest.approx([sign * 7000] * 11)
     assert f"N is positive in {axial}" in output.read_text(encoding="utf-8")
     [line] = read_influence_lines(output)
     assert line.values["B1"][-1][1] == pytest.approx(sign)
@@ -131,3 +125,23 @@ def test_former_shear_names_are_translated() -> None:
         "influence section B1 component=Fz position=1\n"
     )
     assert model["influence_lines"][0]["component"] == "Vz"
+
+
+def test_forces_are_listed_on_both_sides_of_a_point_load(tmp_path: Path) -> None:
+    output = _run(
+        tmp_path,
+        f"{PROPERTIES}node N1 x=0 z=0\nnode N2 x=8 z=0\nbeam B1 N1 N2\n"
+        "support N1 DX=true DZ=true RY=false\nsupport N2 DX=false DZ=true RY=false\n"
+        "load point B1 direction=FZ value=8000 position=3\n",
+    )
+    text = output.read_text(encoding="utf-8")
+
+    def row(name: str) -> list[float]:
+        match = re.search(rf"  {name}: ([-\d., ]+)", text)
+        assert match is not None
+        return [float(value) for value in match[1].split(",")]
+
+    at = row("Positions").index(0.375)
+    assert row("Positions")[at + 1] == 0.375
+    assert row("Vz diagram")[at : at + 2] == [5, -3]
+    assert row("My diagram")[at : at + 2] == [15, 15]

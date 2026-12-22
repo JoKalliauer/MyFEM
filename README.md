@@ -18,6 +18,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling and imperfections
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented influence lines, strains, bedding, mechanisms, and stiffness matrices
 2026-12-22 00:55 CET: Claude Opus 5.6: Documented result signs and 2D/3D diagrams
+2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
 -->
 
 # MyFEM
@@ -171,6 +172,8 @@ adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). S
 
 Loads can also be [temperature changes and prestress](./docs/mfs/load.md#load-temperature),
 and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding).
+**File > Plastic hinge analysis** calculates
+[plastic hinges and the collapse load](./docs/mfs/analysis.md#plastic-hinges-and-collapse-load).
 **File > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
 and **File > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.

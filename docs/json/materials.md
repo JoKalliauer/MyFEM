@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON materials collection
 2026-12-21 23:27 CET: Claude Opus 5.6: Corrects the unit of rho to N/m³, as used by the solver and exports
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents alpha
+2026-12-22 00:59 CET: Claude Opus 5.6: Documents f_y
 )
 
 # `materials`
@@ -25,4 +26,5 @@ Contains named material records.
 | `nu` | dimensionless | yes | none |
 | `rho` | N/m³ (weight per volume) | yes | none |
 | `alpha` | 1/K | for temperature loads | none |
+| `f_y` | Pa | for the plastic hinge analysis | none |
 | `auto_generated` | Boolean | no | `false` |

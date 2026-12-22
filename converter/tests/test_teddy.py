@@ -363,6 +363,7 @@ def test_unsupported_options_are_rejected_instead_of_dropped(
     (
         ({"order": 2}, "second-order analysis"),
         ({"order": 1, "buckling_modes": 3}, "buckling analysis"),
+        ({"order": 1, "plastic": True}, "plastic hinge analysis"),
     ),
 )
 def test_other_analysis_types_are_not_exported(

@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the material command, implicit first-declared default, and explicit defaults needed to avoid ambiguity when adding materials
 2026-12-21 23:27 CET: Claude Opus 5.6: Corrects the unit of rho to N/m³, as used by the solver and exports
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents alpha
+2026-12-22 00:59 CET: Claude Opus 5.6: Documents f_y
 )
 
 # `material`
@@ -12,7 +13,7 @@ Last Changes:
 Defines an elastic material.
 
 ```text
-material ID E=210E9 G=80770e9 nu=0.3 rho=78500 [alpha=1.2E-5]
+material ID E=210E9 G=80770e9 nu=0.3 rho=78500 [alpha=1.2E-5] [f_y=235E6]
 ```
 
 The first four properties are required for an explicitly named material. Duplicate IDs are rejected, including using `"default"` more than once.
@@ -24,5 +25,6 @@ The first four properties are required for an explicitly named material. Duplica
 | `nu` | dimensionless | yes | none |
 | `rho` | N/m³ (weight per volume) | yes | none |
 | `alpha` (thermal expansion) | 1/K | for temperature loads | none |
+| `f_y` (yield strength) | Pa | for the plastic hinge analysis | none |
 
 If a beam selects `default`, MyFEM uses an explicitly named `default` material if present. Otherwise, it uses the first named material declared in the script. If no material is declared, MyFEM generates the fallback material automatically. Adding further named materials does not change which material acts as the implicit default.

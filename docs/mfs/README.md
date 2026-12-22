@@ -8,6 +8,7 @@ Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Lists the imperfection command
 2026-12-22 00:38 CET: Claude Opus 5.6: Lists influence lines, temperature, prestress, and bedding
 2026-12-22 00:55 CET: Claude Opus 5.6: Lists the convention command
+2026-12-22 00:59 CET: Claude Opus 5.6: Lists the plastic hinge analysis
 )
 
 # MyFEM `.mfs` Command Manual
@@ -29,7 +30,7 @@ An `.mfs` file is a UTF-8 text file containing MyFEM commands, one command per l
 | [`imperfection`](imperfection.md) | Adds sway, bow, or buckling-shape imperfections |
 | [`influence`](influence.md) | Requests an influence line for a moving load |
 | [`convention`](convention.md) | Selects the sign of the axial force |
-| [`analysis`](analysis.md) | Selects first- or second-order analysis and requests buckling modes |
+| [`analysis`](analysis.md) | Selects first- or second-order analysis and requests buckling modes or plastic hinges |
 | [`precision`](precision.md) | Configures output precision suppression |
 
 ## Minimal example

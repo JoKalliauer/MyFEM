@@ -25,6 +25,7 @@
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, mechanism detection,
 #   and influence lines
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Prints all six internal forces with right-handed signs
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Adds the plastic hinge analysis
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -41,6 +42,7 @@ from myfem.structural_options import (
     STRAIN_LOADS,
     analysis_order,
     buckling_mode_count,
+    plastic_analysis,
     validate_beam_options,
     validate_beddings,
     validate_conventions,
@@ -49,6 +51,7 @@ from myfem.structural_options import (
     validate_load_height,
     validate_self_weight,
     validate_strain_loads,
+    validate_strength,
     validate_support_options,
     validate_thermal_expansion,
     validate_warping_constant,
@@ -87,6 +90,10 @@ BUCKLING_MODES = MODEL_DATA.get("analysis", {}).get("buckling_modes", 0)
 # (see _add_inner_nodes).
 BEAM_SEGMENTS = 8
 MAX_EIGENVALUES = 300
+PLASTIC = MODEL_DATA.get("analysis", {}).get("plastic", False)
+# A hinge between two nodes is only found at a node, so loaded beams need many.
+PLASTIC_SEGMENTS = 40
+MAX_PLASTIC_STEPS = 2000
 MAX_MOTIONS = 6
 COMPRESSION_IS_POSITIVE = (
     MODEL_DATA.get("conventions", {}).get("axial", "tension") == "compression"
@@ -113,11 +120,14 @@ def _segment_count(beam: dict, length: float) -> int:
     return 2 * min(max(halves, BEAM_SEGMENTS // 2), 100)
 
 
-def _add_inner_nodes(model: FEModel3D, beam_ids: set[str]) -> None:
+def _add_inner_nodes(
+    model: FEModel3D, beam_ids: set[str], fractions: dict[str, list[float]]
+) -> None:
     """Subdivide beams, because one element per beam overestimates buckling loads.
 
     PyNite splits a member at every node on its axis. Points that also lie on
     another beam are skipped, so that crossing beams do not become connected.
+    ``fractions`` lists relative positions to use instead of equal elements.
     """
     position = {
         node["id"]: np.array([node["x"], node["y"], node["z"]], dtype=float)
@@ -139,8 +149,9 @@ def _add_inner_nodes(model: FEModel3D, beam_ids: set[str]) -> None:
             continue
         start, end = axes[beam["id"]]
         segments = _segment_count(beam, float(np.linalg.norm(end - start)))
-        for index in range(1, segments):
-            point = start + (end - start) * index / segments
+        equal = [index / segments for index in range(1, segments)]
+        for index, fraction in enumerate(fractions.get(beam["id"], equal), 1):
+            point = start + (end - start) * fraction
             if any(np.linalg.norm(point - other) <= 1e-6 for other in position.values()):
                 continue
             if any(
@@ -289,7 +300,10 @@ def _bedding_springs(model: FEModel3D) -> dict[str, dict[str, float]]:
     return springs
 
 
-def build_model(subdivided: set[str] | None = None) -> FEModel3D:
+def build_model(
+    subdivided: set[str] | None = None,
+    fractions: dict[str, list[float]] | None = None,
+) -> FEModel3D:
     """Build the model; beams named in ``subdivided`` get inner nodes.
 
     A one-sided beam goes slack as a whole, which would leave inner nodes
@@ -357,7 +371,7 @@ def build_model(subdivided: set[str] | None = None) -> FEModel3D:
         for direction, value in support.get("displacements", {}).items():
             model.def_node_disp(support["node"], direction, value)
 
-    _add_inner_nodes(model, subdivided)
+    _add_inner_nodes(model, subdivided, fractions or {})
     for node_name, springs in _node_springs(model).items():
         for direction, stiffness in springs.items():
             model.def_support_spring(node_name, direction, stiffness)
@@ -809,7 +823,7 @@ def _describe_motion(names: list[str], shape: np.ndarray) -> str:
     node, axis = np.unravel_index(
         np.argmax(values > 0.999 * values.max()), values.shape
     )
-    return f"{GLOBAL_DOFS[part + axis]} at node {names[node]}"
+    return f"{GLOBAL_DOFS[part + axis]} at {_place(names[node])}"
 
 
 def find_mechanisms() -> list[tuple[str, dict[str, list[tuple]]]]:
@@ -1031,6 +1045,303 @@ def print_influence_lines() -> None:
         ):
             print(f"  {name}: {value:.6g} with the load on {beam_id} at {position:.6g} m")
     print()
+
+
+class _PlasticStructure:
+    """Elastic response of a structure to loads and to rotations of hinges.
+
+    All end forces are collected in one vector with 12 local values per element.
+    """
+
+    def __init__(self, combination: dict) -> None:
+        self.combination_id = combination["id"]
+        fractions = _plastic_fractions()
+        self.model = build_model(set(fractions), fractions)
+        self.model.analyze(check_statics=False)
+        springs = _spring_unknowns(self.model)
+        self.elements, self.count, self.free = _elements(self.model)
+        self.matrices = [_element_elastic(part, beam) for beam, part, *_ in self.elements]
+        stiffness = _assemble(self.elements, self.matrices, self.count, springs)
+        self.solver = splu(stiffness[self.free][:, self.free].tocsc())
+        self.elastic = np.concatenate(
+            [self._end_forces(*element[:3]) for element in self.elements]
+        )
+        self.capacity = np.full(len(self.elastic), np.inf)
+        self.reference = np.ones(len(self.elastic))
+        for index, (beam, part, *_) in enumerate(self.elements):
+            section = next(
+                s for s in MODEL_DATA["sections"] if s["id"] == beam["section"]
+            )
+            material = next(
+                m for m in MODEL_DATA["materials"] if m["id"] == beam["material"]
+            )
+            for key, inertia, ends in (
+                ("W_pl_y", "I_yy", (4, 10)),
+                ("W_pl_z", "I_zz", (5, 11)),
+            ):
+                for end in ends:
+                    place = 12 * index + end
+                    if key in section:
+                        self.capacity[place] = material["f_y"] * section[key]
+                    self.reference[place] = (
+                        material["E"] * section[inertia] / beam["length"]
+                    )
+        self.responses: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+
+    def _end_forces(self, beam: dict, part, offset: float) -> np.ndarray:
+        """Return elastic end forces without the forces of imposed free strains.
+
+        The equivalent loads of temperature and prestress act at the beam ends and
+        correct the forces only there, not at inner nodes.
+        """
+        forces = part.f(self.combination_id)[:, 0].copy()
+        normal, moment_y, moment_z = _imposed(beam["id"], self.combination_id)
+        length = beam["length"]
+        if offset > 1e-9 * length:
+            forces[[0, 4, 5]] += normal, moment_y, moment_z
+        if offset + part.L() < (1 - 1e-9) * length:
+            forces[[6, 10, 11]] -= normal, moment_y, moment_z
+        return forces
+
+    def response(self, hinge: int) -> tuple[np.ndarray, np.ndarray]:
+        """Return end forces and displacements due to a unit hinge rotation."""
+        if hinge not in self.responses:
+            index, end = divmod(hinge, 12)
+            rotation = np.zeros(14)
+            rotation[end] = 1.0
+            *_, transformation, unknowns = self.elements[index]
+            force = np.zeros(self.count)
+            np.add.at(
+                force, unknowns, -transformation.T @ self.matrices[index] @ rotation
+            )
+            moved = np.zeros(self.count)
+            moved[self.free] = self.solver.solve(force[self.free])
+            ends = []
+            for number, (*_, change, places) in enumerate(self.elements):
+                local = change @ moved[places] + (rotation if number == index else 0.0)
+                ends.append((self.matrices[number] @ local)[:12])
+            self.responses[hinge] = np.concatenate(ends), moved
+        return self.responses[hinge]
+
+    def describe(self, hinge: int) -> str:
+        index, end = divmod(hinge, 12)
+        beam, part, offset, *_ = self.elements[index]
+        position = offset + (part.L() if end > 5 else 0.0)
+        name = "My" if end in (4, 10) else "Mz"
+        return f"{name} of beam {beam['id']} at {round(position, 6) + 0.0:g} m"
+
+
+def _plastic_fractions() -> dict[str, list[float]]:
+    """Return relative node positions: point loads and dense where loads spread."""
+    result = {}
+    for beam in MODEL_DATA["beams"]:
+        length = beam["length"]
+        positions = set()
+        count = _segment_count(beam, length) if beam.get("bedding") else 1
+        for load in MODEL_DATA["loads"]:
+            if load["type"] == "self_weight":
+                count = max(count, PLASTIC_SEGMENTS)
+            elif load.get("beam") != beam["id"]:
+                continue
+            elif load["type"] == "beam_point":
+                positions.add(load["position"])
+            elif load["type"] == "beam_distributed":
+                positions |= {load["position_start"], load["position_end"]}
+                count = max(count, PLASTIC_SEGMENTS)
+        kept: list[float] = []
+        for position in sorted(positions):
+            if all(abs(position - other) > 1e-4 * length for other in (0, length, *kept)):
+                kept.append(position)
+        kept += [
+            position
+            for position in (length * index / count for index in range(1, count))
+            if all(abs(position - other) > 1e-4 * length for other in kept)
+        ]
+        if kept:
+            result[beam["id"]] = [position / length for position in sorted(kept)]
+    return result
+
+
+def _hinge_rates(
+    structure: _PlasticStructure, hinges: list[int], moments: np.ndarray
+) -> tuple[list[int], np.ndarray, bool]:
+    """Return acting hinges, their rotations per load factor, and if they collapse.
+
+    A hinge that would turn against its moment is elastic again. At collapse, the
+    rotations describe the mechanism instead.
+    """
+    hinges = list(hinges)
+    while hinges:
+        scale = 1 / np.sqrt(structure.reference[hinges])
+        stiffness = np.array(
+            [structure.response(hinge)[0][hinges] for hinge in hinges]
+        ).T
+        stiffness = scale[:, None] * stiffness * scale
+        values, vectors = eigh((stiffness + stiffness.T) / 2)
+        load = scale * structure.elastic[hinges]
+        parts = vectors.T @ load
+        resisting = values > 1e-6
+        rotations = -scale * (
+            vectors[:, resisting] @ (parts[resisting] / values[resisting])
+        )
+        work = np.where(resisting, 0.0, parts)
+        collapse = bool(np.linalg.norm(work) > 1e-6 * np.linalg.norm(load))
+        if collapse:
+            # Without resistance, the loads drive this mechanism.
+            rotations = -scale * (vectors @ work)
+        turning = moments[hinges] * rotations
+        worst = int(np.argmax(turning))
+        if turning[worst] <= 1e-6 * np.abs(turning).max():
+            return hinges, rotations, collapse
+        del hinges[worst]
+    return hinges, np.zeros(0), False
+
+
+def _plastic_analysis(structure: _PlasticStructure) -> tuple:
+    """Follow the loads from hinge to hinge until the structure is a mechanism."""
+    capacity = structure.capacity
+    limited = np.isfinite(capacity)
+    moments = np.zeros(len(capacity))
+    factor, hinges, history = 0.0, [], []
+    for _ in range(MAX_PLASTIC_STEPS):
+        hinges, rotations, collapse = _hinge_rates(structure, hinges, moments)
+        if collapse:
+            return factor, moments, hinges, rotations, history
+        rates = structure.elastic.copy()
+        for hinge, rotation in zip(hinges, rotations):
+            rates += rotation * structure.response(hinge)[0]
+        # Compare moments only with moments, relative to their capacity.
+        relative = np.where(limited, np.abs(rates) / capacity, 0.0)
+        relative[hinges] = 0.0
+        growing = relative > 1e-7 * np.max(
+            np.abs(structure.elastic[limited]) / capacity[limited], initial=0.0
+        )
+        if not growing.any():
+            return None, moments, hinges, rotations, history
+        steps = np.full(len(capacity), np.inf)
+        steps[growing] = np.maximum(
+            (capacity - np.sign(rates) * moments)[growing] / np.abs(rates[growing]), 0.0
+        )
+        # At equal steps, take the first place to keep the result reproducible.
+        step = steps.min()
+        new = int(np.argmax(steps <= step * (1 + 1e-9) + 1e-12))
+        factor += step
+        moments += step * rates
+        hinges.append(new)
+        history.append((factor, new))
+    raise RuntimeError("The plastic hinge analysis did not converge")
+
+
+def _plastic_warnings(structure: _PlasticStructure, moments: np.ndarray) -> list[str]:
+    """Name effects that the plastic moments neglect but that matter here."""
+    warnings = []
+    ends = moments.reshape(-1, 12)
+    capacity = structure.capacity.reshape(-1, 12)
+    largest: dict[str, float] = {}
+    combined, elastic = set(), set()
+    for (beam, *_), force, limit in zip(structure.elements, ends, capacity):
+        section = next(s for s in MODEL_DATA["sections"] if s["id"] == beam["section"])
+        material = next(
+            m for m in MODEL_DATA["materials"] if m["id"] == beam["material"]
+        )
+        ratio = max(abs(force[0]), abs(force[6])) / (section["A"] * material["f_y"])
+        largest[beam["id"]] = max(largest.get(beam["id"], 0.0), ratio)
+        for y, z in ((4, 5), (10, 11)):
+            finite = min(limit[y], limit[z])
+            shares = [abs(force[place]) / limit[place] for place in (y, z)]
+            if min(shares) > 0.05 and sum(shares) > 1.001:
+                combined.add(beam["id"])
+            for place in (y, z):
+                if np.isinf(limit[place]) and abs(force[place]) > 0.01 * finite:
+                    elastic.add(
+                        f"{beam['id']} (W_pl_{'y' if place == y else 'z'} missing)"
+                    )
+    beam_id = max(largest, key=largest.get)
+    print(
+        f"Largest axial force: {largest[beam_id]:.3g} of the plastic axial force, "
+        f"in beam {beam_id}"
+    )
+    if largest[beam_id] > 0.1:
+        warnings.append(
+            "The axial force reduces the plastic moment, which is not considered: "
+            "the load factor is too high"
+        )
+    if combined:
+        warnings.append(
+            "Bending about both axes acts together, which is not considered: the load "
+            f"factor is too high. Beams: {', '.join(sorted(combined))}"
+        )
+    if elastic:
+        warnings.append(
+            f"Bending without a plastic limit in beams: {', '.join(sorted(elastic))}"
+        )
+    return warnings
+
+
+def print_plastic_analysis() -> None:
+    """Print plastic hinges and collapse loads of all combinations."""
+    for combination in MODEL_DATA["load_combinations"]:
+        structure = _PlasticStructure(combination)
+        factor, moments, hinges, rotations, history = _plastic_analysis(structure)
+        print(f"=== PLASTIC ANALYSIS: {combination['id']} ===")
+        for number, (at_factor, hinge) in enumerate(history, 1):
+            print(
+                f"Hinge {number}: load factor {at_factor:.5g}, {structure.describe(hinge)}"
+            )
+        if factor is None:
+            print(
+                "No collapse: the structure can carry any load factor, because "
+                + ("no plastic moment is reached" if not history else "supports resist")
+            )
+        else:
+            moved = sum(
+                rotation * structure.response(hinge)[1]
+                for hinge, rotation in zip(hinges, rotations)
+            )
+            nodes = list(structure.model.nodes.values())
+            shape = moved[: len(nodes) * 6].reshape(-1, 6)
+            translation = np.abs(shape[:, :3]).max()
+            if translation > 0:
+                shape = shape / translation
+            shape[np.abs(shape) < 1e-6] = 0.0
+            place = _describe_motion([node.name for node in nodes], shape)
+            print(f"Collapse: load factor {factor:.5g}, mainly {place}")
+            print(
+                "Hinges at collapse: "
+                + "; ".join(structure.describe(hinge) for hinge in sorted(hinges))
+            )
+            _print_shapes(
+                {
+                    beam["id"]: [
+                        (position, *shape[node.ID, :3])
+                        for position, node in _nodes_along(structure.model, beam["id"])
+                    ]
+                    for beam in MODEL_DATA["beams"]
+                }
+            )
+            ends = moments.reshape(-1, 12)
+            for beam in MODEL_DATA["beams"]:
+                points = []
+                for (owner, part, offset, *_), force in zip(structure.elements, ends):
+                    if owner["id"] != beam["id"]:
+                        continue
+                    for position, y, z in (
+                        (offset, -force[4], -force[5]),
+                        (offset + part.L(), force[10], force[11]),
+                    ):
+                        points.append(
+                            f"{position / beam['length']:.6g} "
+                            f"{round(y / 1000, 2) + 0.0:.2f} {round(z / 1000, 2) + 0.0:.2f}"
+                        )
+                print(f"  My Mz in kNm {beam['id']}: " + "; ".join(points))
+        for text in _plastic_warnings(structure, moments):
+            print(f"WARNING: {combination['id']}: {text}")
+        if factor is not None and factor < 1:
+            print(
+                f"WARNING: {combination['id']}: the loads exceed the plastic collapse "
+                "load, so the elastic results above are not valid"
+            )
+        print()
 
 
 def _compression(model: FEModel3D, combination_id: str) -> dict[str, float]:
@@ -1434,6 +1745,29 @@ def _normalize_statics_output(
     return "".join(lines)
 
 
+def _sample_positions(model: FEModel3D, beam: dict) -> list[float]:
+    """Return 11 equal steps plus both sides of every place where forces jump."""
+    jumps = {
+        load["position"] / beam["length"]
+        for load in MODEL_DATA["loads"]
+        if load["type"] == "beam_point" and load["beam"] == beam["id"]
+    }
+    jumps |= {
+        position
+        for position, node in _nodes_along(model, beam["id"])
+        if not node.name.startswith(INNER_NODE_PREFIX)
+    }
+    jumps = {jump for jump in jumps if 1e-6 < jump < 1 - 1e-6}
+    positions = [
+        index / 10
+        for index in range(11)
+        if all(abs(index / 10 - jump) > 1e-6 for jump in jumps)
+    ]
+    return sorted(
+        [*positions, *(jump + side for jump in jumps for side in (-1e-7, 1e-7))]
+    )
+
+
 def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
     auto_materials = {
         material["id"]
@@ -1486,14 +1820,16 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                 )
             )
             length = pynite_beam.L()
+            positions = _sample_positions(model, beam_data)
+            print("  Positions: " + ", ".join(f"{position:.6g}" for position in positions))
             for name in ("N", "Vy", "Vz", "T", "My", "Mz"):
                 scale = scales["force" if name[0] in "NV" else "moment"]
                 unit = "kN" if name[0] in "NV" else "kNm"
                 values = [
                     _internal_force(
-                        pynite_beam, beam_id, name, length * index / 10, combination_id
+                        pynite_beam, beam_id, name, length * position, combination_id
                     )
-                    for index in range(11)
+                    for position in positions
                 ]
                 extremes = _internal_extremes(
                     pynite_beam, beam_id, name, combination_id
@@ -1573,6 +1909,15 @@ def main() -> None:
                 log_file.write(f"CALCULATION FAILED: Buckling analysis: {error}\\n")
                 raise
             log_file.write(buckling_output.getvalue())
+        if PLASTIC:
+            plastic_output = StringIO()
+            try:
+                with redirect_stdout(plastic_output):
+                    print_plastic_analysis()
+            except Exception as error:
+                log_file.write(f"CALCULATION FAILED: Plastic analysis: {error}\\n")
+                raise
+            log_file.write(plastic_output.getvalue())
         influence_output = StringIO()
         try:
             with redirect_stdout(influence_output):
@@ -1700,13 +2045,16 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
 
     for section in data.get("sections", []):
         validate_warping_constant(section)
+        validate_strength(section, "Section", ("W_pl_y", "W_pl_z"))
     for material in data.get("materials", []):
         validate_thermal_expansion(material)
+        validate_strength(material, "Material", ("f_y",))
     validate_imperfections(data)
     validate_beddings(data)
     validate_strain_loads(data)
     validate_influence_lines(data)
     validate_conventions(data)
+    plastic_analysis(data)
 
     normalized = dict(data)
     defaults = {

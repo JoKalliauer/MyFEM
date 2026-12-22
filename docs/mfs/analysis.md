@@ -6,6 +6,7 @@ Last Changes:
 2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented the check for mechanisms
+2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
 )
 
 # `analysis`
@@ -23,6 +24,7 @@ analysis order=2 buckling=3
 |---|---|---|
 | `order` | `1` or `2` | `1` |
 | `buckling` | number of buckling modes, `0` to `20` | `0` |
+| `plastic` | `true` to calculate plastic hinges and the collapse load | `false` |
 
 At least one option is required and the command may appear once.
 
@@ -105,3 +107,50 @@ The GUI draws the first motion after **Calculate**; choose others in the
 toolbar. The check depends on the geometry only. Beams that act in tension or
 compression only count as acting in both directions, so a structure can still
 become unstable when they go slack.
+
+## Plastic hinges and collapse load
+
+`plastic=true` increases all loads of a combination together. Where the bending
+moment reaches the plastic moment `M_pl = f_y * W_pl`, a hinge forms that keeps
+this moment. The analysis ends when enough hinges turn the structure into a
+mechanism. In the GUI, use **File > Plastic hinge analysis**; the toolbar then
+offers the collapse mechanism with its hinges.
+
+```text
+material steel E=210E9 G=80.77E9 nu=0.3 rho=78500 f_y=235E6
+section HEB300 A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 W_pl_y=0.001869
+analysis plastic=true
+```
+
+```text
+=== PLASTIC ANALYSIS: ULS ===
+Hinge 1: load factor 1.2533, My of beam B1 at 0 m
+Hinge 2: load factor 1.41, My of beam B1 at 3 m
+Collapse: load factor 1.41, mainly DZ at beam B1
+Hinges at collapse: My of beam B1 at 0 m; My of beam B1 at 3 m
+```
+
+The file then lists the shape of the mechanism and the moments `My` and `Mz` at
+collapse. A hinge that turns back becomes elastic again. The other results in
+the file stay elastic.
+
+Every material needs `f_y`, and every section `W_pl_y`, `W_pl_z`, or both. In the
+x-z view, bending is about local y; in the x-y view, about local z. MyFEM uses
+the values as given; include partial safety factors yourself.
+
+These points are **not** considered. The first four make the load factor too high:
+
+* Axial forces reduce the plastic moment. The result names the largest ratio to
+  `A * f_y`, with a warning above 0.1.
+* Shear forces and torsion reduce the plastic moment as well.
+* Bending about both axes at one place is checked separately for each axis; a
+  warning names the beams.
+* Buckling and second-order effects are not included. Use the
+  [buckling analysis](#buckling-loads-and-shapes) in addition.
+* The rotation capacity is not checked. The cross sections must be able to form
+  plastic hinges (class 1 in Eurocode 3).
+
+Under distributed loads, a hinge can form at 39 equally spaced places of the
+beam. This raises the load factor by less than about 0.2 %. The analysis is not
+possible with `order=2`, imperfections, or beams that act in tension or
+compression only.

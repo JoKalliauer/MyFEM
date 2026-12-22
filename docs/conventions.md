@@ -100,6 +100,8 @@ In **Settings > Preferences**, choose between the 2D diagrams `N`, `V`, `M` of t
 displayed plane and the 3D diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`. In 2D, a
 message names internal forces that are not shown.
 
+* The result file lists each diagram at the relative `Positions`: 11 equal steps,
+  plus both sides of point loads and connected nodes, where forces can jump.
 * Moments are drawn on the tension side.
 * Shear forces are drawn along the local axis (TU Graz), so a positive `Vz` is
   drawn towards +z. The alternative follows the forces from the beam start to

@@ -34,6 +34,7 @@
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Edits bedding, temperature, prestress, and influence
 #   lines; shows stiffness matrices and mechanism motions
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Shows N, V, M or all six internal forces; sets sign preferences
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Requests the plastic hinge analysis and shows collapse mechanisms
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -106,9 +107,11 @@ from myfem.buckling_results import (
     BucklingResult,
     InfluenceLine,
     Motion,
+    PlasticResult,
     read_buckling_results,
     read_influence_lines,
     read_motions,
+    read_plastic_results,
 )
 from myfem.config import (
     load_user_config,
@@ -138,6 +141,7 @@ from myfem.structural_options import (
     MAX_BUCKLING_MODES,
     analysis_order,
     buckling_mode_count,
+    plastic_analysis,
 )
 from myfem.updater import (
     ForceableUpdateError,
@@ -166,6 +170,7 @@ _RESULT_BUTTONS = {
     "My": "Bending moment about local y",
     "Mz": "Bending moment about local z",
 }
+_COLLAPSE = "\0collapse "
 _MOTION = "\0motion"  # Shape list key that no load combination can have.
 _AXES = ("DX", "DY", "DZ")
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
@@ -184,7 +189,8 @@ _GUI_INSTRUCTIONS = (
     "act in tension or compression only. File > Second-order analysis switches "
     "to P-Delta theory. File > Buckling analysis calculates critical load factors; "
     "choose the displayed buckling shape in the toolbar. File > Imperfections adds "
-    "sway, bow, or buckling-shape imperfections. File > Influence lines shows the "
+    "sway, bow, or buckling-shape imperfections. File > Plastic hinge analysis "
+    "calculates the collapse load. File > Influence lines shows the "
     "effect of a moving load. File > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script. Press Esc to return to Select mode."
@@ -514,6 +520,7 @@ class MainWindow(QMainWindow):
         self._calculated_script_signature: str | None = None
         self._active_result_diagram: str | None = None
         self._has_influence_lines = False
+        self._beam_lengths: dict[str, float] = {}
         # Load combination and mode, or "" and the number of an influence line.
         self._buckling_choice: tuple[str, int] | None = None
         self._live_calculation_timer = QTimer(self)
@@ -685,7 +692,11 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_model(model)
         self.second_order_action.setChecked(analysis_order(model) == 2)
         self.buckling_action.setChecked(buckling_mode_count(model) > 0)
+        self.plastic_action.setChecked(plastic_analysis(model))
         self._has_influence_lines = bool(model.get("influence_lines"))
+        self._beam_lengths = {
+            str(beam["id"]): float(beam["length"]) for beam in model["beams"]
+        }
         self._set_buckling_results([])
         if self.isVisible():
             self._live_signature_pending = self.script_editor.toPlainText()
@@ -785,6 +796,7 @@ class MainWindow(QMainWindow):
             axes = self._read_beam_axes(output_path)
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
+            plastic = read_plastic_results(output_path)
         except OSError, ValueError:
             self.statusBar().showMessage(
                 "Live calculation output was incomplete.", 5000
@@ -793,8 +805,10 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_support_reactions(reactions)
         self.canvas_2d.set_beam_diagrams(diagrams, axes)
         self._calculated_script_signature = signature
-        self._set_buckling_results(buckling, influence)
-        warnings = [text for result in buckling for text in result.warnings]
+        self._set_buckling_results(buckling, influence, plastic=plastic)
+        warnings = [
+            text for result in (*buckling, *plastic) for text in result.warnings
+        ]
         if warnings:
             self.statusBar().showMessage("Warning: " + " ".join(warnings))
         else:
@@ -1073,6 +1087,7 @@ class MainWindow(QMainWindow):
         results: list[BucklingResult],
         influence_lines: list[InfluenceLine] | None = None,
         motions: list[Motion] | None = None,
+        plastic: list[PlasticResult] | None = None,
     ) -> None:
         """List all calculated shapes and show the previously chosen one again.
 
@@ -1082,10 +1097,11 @@ class MainWindow(QMainWindow):
         box.clear()
         self._buckling_box_action.setVisible(
             self.buckling_action.isChecked()
+            or self.plastic_action.isChecked()
             or self._has_influence_lines
             or bool(motions)
         )
-        if not (results or influence_lines or motions):
+        if not (results or influence_lines or motions or plastic):
             box.addItem("Shapes: not calculated")
             self.canvas_2d.set_buckling_shape(None)
             return
@@ -1103,6 +1119,25 @@ class MainWindow(QMainWindow):
                     f"factor {mode.factor:.4g}",
                     ((result.combination, mode.number), mode.shape, caption, False),
                 )
+        for result in plastic or []:
+            key = (f"{_COLLAPSE}{result.combination}", 1)
+            if result.factor is None:
+                box.addItem(f"{result.combination}: no plastic collapse")
+                continue
+            steps = "\n".join(
+                f"Hinge {number}: load factor {factor:.4g}, {place}"
+                for number, (factor, place) in enumerate(result.history, 1)
+            )
+            caption = (
+                f"{result.combination}, plastic collapse: load factor "
+                f"{result.factor:.4g}\n{steps}"
+            )
+            lengths = self._beam_lengths
+            hinges = [(beam, place / lengths[beam]) for beam, place in result.hinges]
+            box.addItem(
+                f"{result.combination} collapse: factor {result.factor:.4g}",
+                (key, result.shape, caption, False, hinges),
+            )
         for number, line in enumerate(influence_lines or [], 1):
             caption = (
                 f"Influence line, {line.title}: "
@@ -1290,6 +1325,9 @@ class MainWindow(QMainWindow):
         self.buckling_action = file_menu.addAction("Buckling analysis")
         self.buckling_action.setCheckable(True)
         self.buckling_action.triggered.connect(self._set_buckling)
+        self.plastic_action = file_menu.addAction("Plastic hinge analysis")
+        self.plastic_action.setCheckable(True)
+        self.plastic_action.triggered.connect(self._set_plastic)
         self.imperfections_action = file_menu.addAction("Imperfections...")
         self.imperfections_action.triggered.connect(self.manage_imperfections)
         self.influence_action = file_menu.addAction("Influence lines...")
@@ -2035,19 +2073,37 @@ class MainWindow(QMainWindow):
         if self._set_analysis(None, _DEFAULT_BUCKLING_MODES if enabled else 0):
             self._buckling_choice = first_combination
 
-    def _set_analysis(self, order: int | None, modes: int | None) -> bool:
+    def _set_plastic(self, enabled: bool) -> None:
+        """Record or remove ``plastic=true`` in the ``analysis`` command."""
+        first_combination = None
+        if enabled:
+            model = self._model_for_dialog()
+            if model is None:
+                self.plastic_action.setChecked(False)
+                return
+            identifier = model["load_combinations"][0]["id"]
+            first_combination = (f"{_COLLAPSE}{identifier}", 1)
+        if self._set_analysis(None, None, enabled):
+            self._buckling_choice = first_combination
+
+    def _set_analysis(
+        self, order: int | None, modes: int | None, plastic: bool | None = None
+    ) -> bool:
         """Rewrite the ``analysis`` command; None keeps the current value."""
         try:
             model = compile_commands(self.script_editor.toPlainText())
             order = analysis_order(model) if order is None else order
             modes = buckling_mode_count(model) if modes is None else modes
+            plastic = plastic_analysis(model) if plastic is None else plastic
         except (TypeError, ValueError) as error:
             self.second_order_action.setChecked(False)
             self.buckling_action.setChecked(False)
+            self.plastic_action.setChecked(False)
             QMessageBox.warning(self, "Could not change the analysis", str(error))
             return False
         options = ["order=2"] if order == 2 else []
         options += [f"buckling={modes}"] if modes else []
+        options += ["plastic=true"] if plastic else []
         kept = []
         for line in self.script_editor.toPlainText().split("\n"):
             source, _ = _split_script_comment(line)
@@ -2061,6 +2117,7 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError) as error:
             self.second_order_action.setChecked(analysis_order(model) == 2)
             self.buckling_action.setChecked(buckling_mode_count(model) > 0)
+            self.plastic_action.setChecked(plastic_analysis(model))
             QMessageBox.warning(self, "Could not change the analysis", str(error))
             return False
         self._replace_script_text(candidate)
@@ -2732,6 +2789,10 @@ class MainWindow(QMainWindow):
         expansion.setObjectName("material_alpha")
         expansion.setToolTip("Needed for temperature loads; 0 means not defined")
         form.addRow("Thermal expansion (1/K)", expansion)
+        strength = _number_field(0, minimum=0)
+        strength.setObjectName("material_f_y")
+        strength.setToolTip("Needed for the plastic hinge analysis; 0: not defined")
+        form.addRow("Yield strength (Pa)", strength)
         layout.addLayout(form)
 
         def load_selected() -> None:
@@ -2754,6 +2815,7 @@ class MainWindow(QMainWindow):
             poisson_ratio.setValue(float(record["nu"]))
             density.setValue(float(record["rho"]))
             expansion.setValue(float(record.get("alpha", 0)))
+            strength.setValue(float(record.get("f_y", 0)))
 
         list_widget.currentItemChanged.connect(
             lambda _current, _previous: load_selected()
@@ -2781,6 +2843,8 @@ class MainWindow(QMainWindow):
             )
             if expansion.value():
                 command += f" alpha={_format_number(expansion.value())}"
+            if strength.value():
+                command += f" f_y={_format_modulus(strength.value())}"
             lines = self.script_editor.toPlainText().splitlines()
             if old_id is not None:
                 lines = [
@@ -2859,6 +2923,7 @@ class MainWindow(QMainWindow):
             poisson_ratio.setValue(0.3)
             density.setValue(78_500)
             expansion.setValue(0)
+            strength.setValue(0)
 
         new_button.clicked.connect(create_new_material)
         save_button.clicked.connect(save_material)
@@ -2906,6 +2971,14 @@ class MainWindow(QMainWindow):
         form.addRow("I_zz (m⁴)", i_zz)
         form.addRow("I_T (m⁴)", i_t)
         form.addRow("Warping constant I_w (m⁶)", i_w)
+        moduli = {}
+        for key in ("W_pl_y", "W_pl_z"):
+            moduli[key] = _number_field(0, minimum=0, decimals=12)
+            moduli[key].setObjectName(f"section_{key}")
+            moduli[key].setToolTip(
+                "Needed for the plastic hinge analysis; 0: not defined"
+            )
+            form.addRow(f"Plastic modulus {key} (m³)", moduli[key])
         layout.addLayout(form)
 
         def load_selected() -> None:
@@ -2928,6 +3001,8 @@ class MainWindow(QMainWindow):
             i_zz.setValue(float(record["I_zz"]))
             i_t.setValue(float(record["I_T"]))
             i_w.setValue(float(record.get("I_w", 0.0)))
+            for key, field in moduli.items():
+                field.setValue(float(record.get(key, 0.0)))
 
         list_widget.currentItemChanged.connect(
             lambda _current, _previous: load_selected()
@@ -2977,6 +3052,9 @@ class MainWindow(QMainWindow):
             )
             if i_w.value():
                 command += f" I_w={_format_number(i_w.value())}"
+            for key, field in moduli.items():
+                if field.value():
+                    command += f" {key}={_format_number(field.value())}"
             lines.append(command)
             candidate = "\n".join(lines)
             try:
@@ -3033,6 +3111,8 @@ class MainWindow(QMainWindow):
             i_zz.setValue(0.00008563)
             i_t.setValue(0.00000185)
             i_w.setValue(0)
+            for field in moduli.values():
+                field.setValue(0)
 
         new_button.clicked.connect(create_new_section)
         save_button.clicked.connect(save_section)
@@ -3854,6 +3934,7 @@ class MainWindow(QMainWindow):
             axes = self._read_beam_axes(output_path)
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
+            plastic = read_plastic_results(output_path)
         except (OSError, ValueError) as error:
             QMessageBox.critical(
                 self,
@@ -3864,10 +3945,12 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_support_reactions(reactions)
         self.canvas_2d.set_beam_diagrams(diagrams, axes)
         self._calculated_script_signature = self.script_editor.toPlainText()
-        self._set_buckling_results(buckling, influence)
-        warnings = [text for result in buckling for text in result.warnings]
+        self._set_buckling_results(buckling, influence, plastic=plastic)
+        warnings = [
+            text for result in (*buckling, *plastic) for text in result.warnings
+        ]
         if warnings:
-            QMessageBox.warning(self, "Buckling", "\n\n".join(warnings))
+            QMessageBox.warning(self, "Check the results", "\n\n".join(warnings))
         self.statusBar().showMessage(
             f"{self._hidden_forces_note(diagrams)} "
             f"Calculation complete. Results saved to {output_path}".lstrip(),
@@ -3958,12 +4041,20 @@ class MainWindow(QMainWindow):
         output_path: Path,
     ) -> dict[str, dict[str, list[tuple[float, float]]]]:
         diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
+        positions: dict[str, list[float]] = {}
         current_beam: str | None = None
         for raw_line in output_path.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
             if line.endswith(":") and not line.startswith(("  ", "-")):
                 current_beam = line[:-1]
                 diagrams.setdefault(current_beam, {})
+                continue
+            if current_beam is not None and line.startswith("Positions: "):
+                # The canvas counts in tenths of the beam length.
+                positions[current_beam] = [
+                    10 * float(value)
+                    for value in line.removeprefix("Positions: ").split(",")
+                ]
                 continue
             if current_beam is None or " diagram: " not in line:
                 continue
@@ -3977,7 +4068,10 @@ class MainWindow(QMainWindow):
                 ) from error
             key = label.strip().split()[0]
             diagrams[current_beam][key] = [
-                (float(index), value) for index, value in enumerate(values)
+                (position, value)
+                for position, value in zip(
+                    positions.get(current_beam, map(float, range(len(values)))), values
+                )
             ]
         return diagrams
 

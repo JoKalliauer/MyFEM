@@ -8,6 +8,7 @@ Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Adds the optional imperfections field
 2026-12-22 00:38 CET: Claude Opus 5.6: Adds the optional influence_lines field
 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the optional conventions field
+2026-12-22 00:59 CET: Claude Opus 5.6: Adds plastic to the analysis field
 )
 
 # MyFEM JSON Manual
@@ -30,7 +31,7 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `loads` | array | yes | [loads](loads.md) |
 | `load_combinations` | array | yes | [load_combinations](load_combinations.md) |
 | `precision` | object | no | [precision](precision.md) |
-| `analysis` | object `{"order": 1, "buckling_modes": 3}` | no, default first order without buckling | [analysis](../mfs/analysis.md) |
+| `analysis` | object `{"order": 1, "buckling_modes": 3, "plastic": true}` | no, default first order without buckling and plastic hinges | [analysis](../mfs/analysis.md) |
 | `imperfections` | array | no | [imperfections](imperfections.md) |
 | `influence_lines` | array | no | [influence_lines](influence_lines.md) |
 | `conventions` | object `{"axial": "tension"}` or `"compression"` | no, default tension is positive | [convention](../mfs/convention.md) |

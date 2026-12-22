@@ -65,3 +65,23 @@ def parse_result_log(path: Path) -> dict[str, dict[str, dict[str, dict[str, floa
         elif beam is not None and (match := _DEFLECTION.match(line)):
             beam["dz_max"] = float(match["value"]) / 1000.0
     return results
+
+
+def read_diagram(path: Path, beam: str, name: str) -> list[float]:
+    """Return an internal force in SI units at 11 equally spaced positions.
+
+    At a jump, this is the value on the side of the beam start.
+    """
+    text = path.read_text(encoding="utf-8").split(f"\n{beam}:\n")[1]
+    rows = {}
+    for key, pattern in (("x", "Positions"), ("y", f"{name} diagram")):
+        match = re.search(rf"  {pattern}: ([-\d.e, ]+)", text)
+        assert match is not None
+        rows[key] = [float(value) for value in match[1].split(",")]
+    assert len(rows["x"]) == len(rows["y"])
+    result = []
+    for index in range(11):
+        nearest = min(rows["x"], key=lambda x: abs(x - index / 10))
+        assert abs(nearest - index / 10) < 1e-6
+        result.append(1000 * rows["y"][rows["x"].index(nearest)])
+    return result

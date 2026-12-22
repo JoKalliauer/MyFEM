@@ -49,6 +49,7 @@
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Tests strains, bedding, influence lines, mechanisms,
 #   and stiffness matrices
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Tests 2D/3D result buttons and sign preferences
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Tests the plastic hinge menu, drawing, and property fields
 
 import json
 import os
@@ -2791,4 +2792,45 @@ def test_moments_in_the_xy_view_are_drawn_on_the_tension_side(
     ]
     assert max(points) == pytest.approx(60)  # downwards on the screen
     assert min(points) == pytest.approx(0, abs=1)
+    _close(window)
+
+
+def test_plastic_hinges_are_requested_and_drawn(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1)
+    messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, _title, text: messages.append(text)
+    )
+    window.plastic_action.trigger()
+    assert "needs f_y=" in messages.pop()
+    assert not window.plastic_action.isChecked()
+
+    def set_strength(dialog: QDialog) -> QDialog.DialogCode:
+        values = {"material_f_y": 235e6, "section_W_pl_y": 0.001}
+        for name, value in values.items():
+            if field := dialog.findChild(QDoubleSpinBox, name):
+                field.setValue(value)
+        buttons = dialog.findChildren(QPushButton)
+        next(button for button in buttons if button.text() == "Save").click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", set_strength)
+    window.manage_materials()
+    window.manage_sections()
+    window.script_editor.appendPlainText(
+        "load point B1 direction=FZ value=100000 position=2"
+    )
+    window.plastic_action.trigger()
+    assert window.script_editor.toPlainText().endswith("\nanalysis plastic=true")
+    assert window.calculate()
+    # M_pl * L / (a * b) / P = 235 * 6 / (2 * 4) / 100
+    assert window.buckling_box.currentText() == "SLS collapse: factor 1.762"
+    names = [item.data(0) for item in window.canvas_2d.scene().items()]
+    assert names.count("plastic_hinge") == 1
+    assert names.count("buckling") == 1
+    assert not messages
+    window.plastic_action.trigger()
+    assert "analysis" not in window.script_editor.toPlainText()
     _close(window)

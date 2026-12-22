@@ -27,6 +27,7 @@
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Adds imperfections, warping constants, and load heights
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, and influence lines
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the convention command and the 2D x-y model declaration
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Adds f_y, W_pl_y, W_pl_z, and analysis plastic=true
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -44,6 +45,7 @@ from myfem.structural_options import (
     STRAIN_LOADS,
     analysis_order,
     buckling_mode_count,
+    plastic_analysis,
     validate_beam_options,
     validate_beddings,
     validate_conventions,
@@ -52,6 +54,7 @@ from myfem.structural_options import (
     validate_load_height,
     validate_self_weight,
     validate_strain_loads,
+    validate_strength,
     validate_support_options,
     validate_thermal_expansion,
     validate_warping_constant,
@@ -77,6 +80,7 @@ _RELEASE_OPTIONS = {
     "release_start": "releases_start",
     "release_end": "releases_end",
 }
+_PLASTIC_MODULI = ("W_pl_y", "W_pl_z")
 _SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
 _BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in GLOBAL_DOFS[:3])
 _LOAD_SYNTAX = (
@@ -805,30 +809,36 @@ class CommandScript:
         if not args:
             raise ValueError("material requires an identifier")
         options = _required(
-            _parse_options(args[1:]), ("E", "G", "nu", "rho"), ("alpha",)
+            _parse_options(args[1:]), ("E", "G", "nu", "rho"), ("alpha", "f_y")
         )
         material: dict[str, object] = {"id": args[0]}
         material.update(
             {key: _number(options[key], key) for key in ("E", "G", "nu", "rho")}
         )
-        if "alpha" in options:
-            material["alpha"] = _number(options["alpha"], "alpha")
+        for key in ("alpha", "f_y"):
+            if key in options:
+                material[key] = _number(options[key], key)
         validate_thermal_expansion(material)
+        validate_strength(material, "Material", ("f_y",))
         _record(self._materials, material)
 
     def _section(self, args: list[str]) -> None:
         if not args:
             raise ValueError("section requires an identifier")
         options = _required(
-            _parse_options(args[1:]), ("A", "I_yy", "I_zz", "I_T"), ("I_w",)
+            _parse_options(args[1:]),
+            ("A", "I_yy", "I_zz", "I_T"),
+            ("I_w", *_PLASTIC_MODULI),
         )
         section: dict[str, object] = {"id": args[0]}
         section.update(
             {key: _number(options[key], key) for key in ("A", "I_yy", "I_zz", "I_T")}
         )
-        if "I_w" in options:
-            section["I_w"] = _number(options["I_w"], "I_w")
+        for key in ("I_w", *_PLASTIC_MODULI):
+            if key in options:
+                section[key] = _number(options[key], key)
         validate_warping_constant(section)
+        validate_strength(section, "Section", _PLASTIC_MODULI)
         _record(self._sections, section)
 
     def _node(self, args: list[str]) -> None:
@@ -1224,9 +1234,11 @@ class CommandScript:
     def _set_analysis(self, args: list[str]) -> None:
         if self._analysis is not None:
             raise ValueError("The analysis command may only appear once")
-        options = _required(_parse_options(args), (), ("order", "buckling"))
+        options = _required(_parse_options(args), (), ("order", "buckling", "plastic"))
         if not options:
-            raise ValueError("The analysis command needs order=1|2 or buckling=<modes>")
+            raise ValueError(
+                "The analysis command needs order=1|2, buckling=<modes>, or plastic=true"
+            )
         order = _number(options.get("order", 1.0), "order")
         modes = _number(options.get("buckling", 0.0), "buckling")
         if order not in (1, 2):
@@ -1236,6 +1248,11 @@ class CommandScript:
         self._analysis = {"order": int(order)}
         if modes:
             self._analysis["buckling_modes"] = int(modes)
+        plastic = options.get("plastic", False)
+        if not isinstance(plastic, bool):
+            raise TypeError("Option 'plastic' must be true or false")
+        if plastic:
+            self._analysis["plastic"] = True
 
     @classmethod
     def _resolve_property(
@@ -1322,6 +1339,7 @@ class CommandScript:
                 for line in self._influence_lines
             ]
         validate_influence_lines(model)
+        plastic_analysis(model)
         return model
 
 
@@ -1405,8 +1423,9 @@ def model_to_commands(data: object) -> str:
         kind = f"Material {material.get('id', '')!r}"
         tokens = ["material", identifier(material, "id", kind)]
         tokens.extend(option(material, key, kind) for key in ("E", "G", "nu", "rho"))
-        if "alpha" in material:
-            tokens.append(option(material, "alpha", kind))
+        tokens.extend(
+            option(material, key, kind) for key in ("alpha", "f_y") if key in material
+        )
         lines.append(_script_line(tokens, ""))
     for section in records("sections"):
         if section.get("auto_generated"):
@@ -1415,8 +1434,8 @@ def model_to_commands(data: object) -> str:
         tokens = ["section", identifier(section, "id", kind)]
         tokens.extend(
             option(section, key, kind)
-            for key in ("A", "I_yy", "I_zz", "I_T", "I_w")
-            if key != "I_w" or key in section
+            for key in ("A", "I_yy", "I_zz", "I_T", "I_w", *_PLASTIC_MODULI)
+            if key in ("A", "I_yy", "I_zz", "I_T") or key in section
         )
         lines.append(_script_line(tokens, ""))
     for node in records("nodes"):
@@ -1573,9 +1592,12 @@ def model_to_commands(data: object) -> str:
         tokens.append(f"path={','.join(item['path'])}")
         lines.append(_script_line(tokens, ""))
     order, modes = analysis_order(data), buckling_mode_count(data)
-    if order == 2 or modes:
+    plastic = plastic_analysis(data)
+    if order == 2 or modes or plastic:
         lines.append(
-            f"analysis order={order}" + (f" buckling={modes}" if modes else "")
+            f"analysis order={order}"
+            + (f" buckling={modes}" if modes else "")
+            + (" plastic=true" if plastic else "")
         )
 
     commands = "\n".join(lines) + "\n"
