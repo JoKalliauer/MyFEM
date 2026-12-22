@@ -1540,8 +1540,8 @@ class MainWindow(QMainWindow):
         )
         shear = QComboBox(dialog)
         shear.setObjectName("shear_drawing")
-        shear.addItem("Along the local axis (TU Graz)", "axes")
         shear.addItem("Following the forces from start to end (TU Wien)", "forces")
+        shear.addItem("Along the local axis (TU Graz)", "axes")
         shear.setCurrentIndex(shear.findData(self._user_config.shear_drawing))
         form.addRow("Result diagrams:", dimension)
         form.addRow("N in new models:", axial)
@@ -2972,13 +2972,20 @@ class MainWindow(QMainWindow):
         form.addRow("I_T (m⁴)", i_t)
         form.addRow("Warping constant I_w (m⁶)", i_w)
         moduli = {}
-        for key in ("W_pl_y", "W_pl_z"):
+        for key, label in (
+            ("W_pl_y", "Plastic modulus W_pl_y (m³)"),
+            ("W_pl_z", "Plastic modulus W_pl_z (m³)"),
+            ("A_web", "Web area A_web (m²)"),
+        ):
             moduli[key] = _number_field(0, minimum=0, decimals=12)
             moduli[key].setObjectName(f"section_{key}")
             moduli[key].setToolTip(
-                "Needed for the plastic hinge analysis; 0: not defined"
+                "Web area for a precise reduction by axial forces; equal to A for a "
+                "solid rectangle; 0: safe linear reduction"
+                if key == "A_web"
+                else "Needed for the plastic hinge analysis; 0: not defined"
             )
-            form.addRow(f"Plastic modulus {key} (m³)", moduli[key])
+            form.addRow(label, moduli[key])
         layout.addLayout(form)
 
         def load_selected() -> None:

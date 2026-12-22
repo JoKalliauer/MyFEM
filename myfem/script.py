@@ -27,7 +27,7 @@
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Adds imperfections, warping constants, and load heights
 # 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, and influence lines
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the convention command and the 2D x-y model declaration
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Adds f_y, W_pl_y, W_pl_z, and analysis plastic=true
+# 2026-12-22 00:59 CET: Claude Opus 5.6: Adds f_y, W_pl_y, W_pl_z, A_web, and analysis plastic=true
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -80,7 +80,7 @@ _RELEASE_OPTIONS = {
     "release_start": "releases_start",
     "release_end": "releases_end",
 }
-_PLASTIC_MODULI = ("W_pl_y", "W_pl_z")
+_PLASTIC_OPTIONS = ("W_pl_y", "W_pl_z", "A_web")
 _SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
 _BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in GLOBAL_DOFS[:3])
 _LOAD_SYNTAX = (
@@ -828,17 +828,17 @@ class CommandScript:
         options = _required(
             _parse_options(args[1:]),
             ("A", "I_yy", "I_zz", "I_T"),
-            ("I_w", *_PLASTIC_MODULI),
+            ("I_w", *_PLASTIC_OPTIONS),
         )
         section: dict[str, object] = {"id": args[0]}
         section.update(
             {key: _number(options[key], key) for key in ("A", "I_yy", "I_zz", "I_T")}
         )
-        for key in ("I_w", *_PLASTIC_MODULI):
+        for key in ("I_w", *_PLASTIC_OPTIONS):
             if key in options:
                 section[key] = _number(options[key], key)
         validate_warping_constant(section)
-        validate_strength(section, "Section", _PLASTIC_MODULI)
+        validate_strength(section, "Section", _PLASTIC_OPTIONS)
         _record(self._sections, section)
 
     def _node(self, args: list[str]) -> None:
@@ -1434,7 +1434,7 @@ def model_to_commands(data: object) -> str:
         tokens = ["section", identifier(section, "id", kind)]
         tokens.extend(
             option(section, key, kind)
-            for key in ("A", "I_yy", "I_zz", "I_T", "I_w", *_PLASTIC_MODULI)
+            for key in ("A", "I_yy", "I_zz", "I_T", "I_w", *_PLASTIC_OPTIONS)
             if key in ("A", "I_yy", "I_zz", "I_T") or key in section
         )
         lines.append(_script_line(tokens, ""))

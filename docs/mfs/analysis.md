@@ -7,6 +7,7 @@ Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented the check for mechanisms
 2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
+2026-12-22 01:09 CET: Claude Opus 5.6: Documented the reduction of plastic moments by axial forces
 )
 
 # `analysis`
@@ -112,37 +113,57 @@ become unstable when they go slack.
 
 `plastic=true` increases all loads of a combination together. Where the bending
 moment reaches the plastic moment `M_pl = f_y * W_pl`, a hinge forms that keeps
-this moment. The analysis ends when enough hinges turn the structure into a
-mechanism. In the GUI, use **File > Plastic hinge analysis**; the toolbar then
-offers the collapse mechanism with its hinges.
+this moment. An axial force lowers the plastic moment, and a beam can also yield
+in pure tension or compression. The analysis ends when enough hinges turn the
+structure into a mechanism. In the GUI, use **File > Plastic hinge analysis**; the
+toolbar then offers the collapse mechanism with its hinges.
 
 ```text
 material steel E=210E9 G=80.77E9 nu=0.3 rho=78500 f_y=235E6
-section HEB300 A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 W_pl_y=0.001869
+section HEB300 A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 W_pl_y=0.001869 A_web=0.00351
 analysis plastic=true
 ```
 
 ```text
 === PLASTIC ANALYSIS: ULS ===
-Hinge 1: load factor 1.2533, My of beam B1 at 0 m
-Hinge 2: load factor 1.41, My of beam B1 at 3 m
+Hinge 1: load factor 1.2533, My of beam B1 at 0 m (1 of M_pl)
+Hinge 2: load factor 1.41, My of beam B1 at 3 m (1 of M_pl)
 Collapse: load factor 1.41, mainly DZ at beam B1
 Hinges at collapse: My of beam B1 at 0 m; My of beam B1 at 3 m
 ```
 
-The file then lists the shape of the mechanism and the moments `My` and `Mz` at
-collapse. A hinge that turns back becomes elastic again. The other results in
-the file stay elastic.
+The file then lists the shape of the mechanism and `N`, `My`, and `Mz` at
+collapse. MyFEM confirms the load factor by both limit theorems: the forces are in
+equilibrium within all limits, and the work of the loads equals the plastic work. The other results in the file stay
+elastic.
+
+A hinge that turns back becomes elastic again.
 
 Every material needs `f_y`, and every section `W_pl_y`, `W_pl_z`, or both. In the
 x-z view, bending is about local y; in the x-y view, about local z. MyFEM uses
 the values as given; include partial safety factors yourself.
 
-These points are **not** considered. The first four make the load factor too high:
+### Axial force and plastic moment
 
-* Axial forces reduce the plastic moment. The result names the largest ratio to
-  `A * f_y`, with a warning above 0.1.
-* Shear forces and torsion reduce the plastic moment as well.
+With `n = |N| / (f_y * A)` and `a = A_web / A`, the plastic moment is multiplied by:
+
+| Section | Bending about local y | Bending about local z |
+|---|---|---|
+| without `A_web` | `1 - n` | `1 - n` |
+| I-section, `n <= a` | `1 - n² / (a * (2 - a))` | `1` |
+| I-section, `n > a` | `(1 - n) / (1 - a / 2)` | `1 - ((n - a) / (1 - a))²` |
+| solid rectangle (`A_web = A`) | `1 - n²` | `1 - n²` |
+
+`1 - n` is on the safe side. The formulas for I-sections treat the flanges as thin
+and assume that local y is the strong axis; for an HEB300, they differ from the
+exact values by up to 2 % of `M_pl`. MyFEM replaces the curves by straight lines
+inside them, which lowers the moment by less than 0.5 %.
+
+### Limits of the plastic hinge analysis
+
+These points are **not** considered. The first three make the load factor too high:
+
+* Shear forces and torsion also reduce the plastic moment.
 * Bending about both axes at one place is checked separately for each axis; a
   warning names the beams.
 * Buckling and second-order effects are not included. Use the

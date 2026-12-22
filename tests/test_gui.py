@@ -2733,12 +2733,11 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
     window.result_v_button.click()
     assert window.canvas_2d._result_diagram == "Vz"
     assert "Not shown in 2D: Mz, Vy" in window.statusBar().currentMessage()
-    # Vz is positive in the first half, and local z points down.
+    # The support force at the start is drawn upwards by default.
     samples = window.canvas_2d._beam_diagrams["B1"]["Vz"]
     assert samples[0][1] == pytest.approx(0.5)
-    assert window.canvas_2d._diagram_side("B1", "Vz") == 1
+    assert window.canvas_2d._diagram_side("B1", "Vz") == -1
     assert window.canvas_2d._diagram_side("B1", "My") == 1
-    assert lowest() > 0
 
     def choose(dialog: QDialog) -> QDialog.DialogCode:
         dialog.findChild(QComboBox, "result_dimension").setCurrentIndex(1)
@@ -2751,8 +2750,9 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
     assert visible() == ["N", "Vy", "Vz", "T", "My", "Mz"]
     assert window._active_result_diagram is None
     window.result_buttons["Vz"].click()
-    # The support force at the start is drawn upwards.
-    assert window.canvas_2d._diagram_side("B1", "Vz") == -1
+    # Vz is positive in the first half, and local z points down.
+    assert window.canvas_2d._diagram_side("B1", "Vz") == 1
+    assert lowest() > 0
     window.result_buttons["Mz"].click()
     assert window.canvas_2d._result_diagram == "Mz"
     # An existing model keeps its convention; a new one records the preference.
@@ -2763,7 +2763,7 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
     _close(window)
     reopened = MainWindow(tmp_path / "config.toml")
     assert reopened._user_config.result_dimension == "3D"
-    assert reopened._user_config.shear_drawing == "forces"
+    assert reopened._user_config.shear_drawing == "axes"
     assert reopened.script_editor.toPlainText() == "convention axial=compression"
     _close(reopened)
 
@@ -2808,7 +2808,11 @@ def test_plastic_hinges_are_requested_and_drawn(
     assert not window.plastic_action.isChecked()
 
     def set_strength(dialog: QDialog) -> QDialog.DialogCode:
-        values = {"material_f_y": 235e6, "section_W_pl_y": 0.001}
+        values = {
+            "material_f_y": 235e6,
+            "section_W_pl_y": 0.001,
+            "section_A_web": 0.0035,
+        }
         for name, value in values.items():
             if field := dialog.findChild(QDoubleSpinBox, name):
                 field.setValue(value)

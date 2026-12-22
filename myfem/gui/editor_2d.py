@@ -110,7 +110,7 @@ class ModelCanvas2D(QGraphicsView):
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
         self._result_diagram: str | None = None
         self._beam_axes: dict[str, dict[str, tuple[float, float, float]]] = {}
-        self._shear_drawing: Literal["axes", "forces"] = "axes"
+        self._shear_drawing: Literal["axes", "forces"] = "forces"
         self._buckling_shape: BucklingShape | None = None
         self._shape_is_influence_line = False
         self._shape_hinges: list[tuple[str, float]] | None = None

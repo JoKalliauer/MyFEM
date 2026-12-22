@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-11-28 06:32 CET: Copilot: Added TOML user configuration and recent files
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Adds result dimension, sign, and shear drawing preferences
+# 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
 
 """Load and save MyFEM user configuration."""
 
@@ -32,7 +33,7 @@ class UserConfig:
     compression_positive: bool = False
     # "axes": positive shear along the positive local axis (TU Graz).
     # "forces": follows the forces from the beam start to its end (TU Wien).
-    shear_drawing: Literal["axes", "forces"] = "axes"
+    shear_drawing: Literal["axes", "forces"] = "forces"
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -60,7 +61,7 @@ def load_user_config(path: Path) -> UserConfig:
     return UserConfig(
         result_dimension="3D" if results.get("dimension") == "3D" else "2D",
         compression_positive=results.get("compression_positive") is True,
-        shear_drawing="forces" if results.get("shear_drawing") == "forces" else "axes",
+        shear_drawing="axes" if results.get("shear_drawing") == "axes" else "forces",
         user_file_directory_mode=mode,
         user_file_directory=directory,
         recent_files=recent_paths[:10],

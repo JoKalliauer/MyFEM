@@ -11,6 +11,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented imperfections and load heights
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented internal forces, strains, bedding, and influence lines
 2026-12-22 00:55 CET: Claude Opus 5.6: Changed N, V, and Mz to right-handed signs; documented diagrams
+2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -103,10 +104,10 @@ message names internal forces that are not shown.
 * The result file lists each diagram at the relative `Positions`: 11 equal steps,
   plus both sides of point loads and connected nodes, where forces can jump.
 * Moments are drawn on the tension side.
-* Shear forces are drawn along the local axis (TU Graz), so a positive `Vz` is
-  drawn towards +z. The alternative follows the forces from the beam start to
-  its end (TU Wien): an upward support force at the start is drawn upwards, and
-  every further force moves the line in its own direction.
+* Shear forces follow the forces from the beam start to its end (TU Wien): an
+  upward support force at the start is drawn upwards, and every further force
+  moves the line in its own direction. The alternative draws them along the local
+  axis (TU Graz), so a positive `Vz` is drawn towards +z.
 * `N` and `T` are drawn towards the reference fiber if positive.
 * If the local axis is normal to the canvas, the side has no meaning.
 

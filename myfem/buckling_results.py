@@ -94,7 +94,7 @@ class InfluenceLine:
 
 _HINGE = re.compile(r"Hinge \d+: load factor (?P<factor>\S+), (?P<place>.+)")
 _COLLAPSE = re.compile(r"Collapse: load factor (?P<factor>\S+), mainly (?P<place>.+)")
-_HINGE_PLACE = re.compile(r"M[yz] of beam (?P<beam>.+) at (?P<position>\S+) m")
+_HINGE_PLACE = re.compile(r"(?:N|M[yz]) of beam (?P<beam>.+) at (?P<position>\S+) m")
 
 
 @dataclass

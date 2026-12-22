@@ -13,6 +13,7 @@
 #   bedding, and influence lines
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Validates the sign convention; names shear forces Vy and Vz
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Validates the plastic hinge analysis
+# 2026-12-22 01:09 CET: Claude Opus 5.6: Validates web areas
 
 """Shared validation of optional structural model fields.
 
@@ -207,6 +208,13 @@ def validate_strength(
     for key in keys:
         if key in record and (not _is_finite_number(record[key]) or record[key] <= 0):
             raise ValueError(f"{kind} {record.get('id')!r}: {key} must be positive")
+    if "A_web" in keys and "A_web" in record:
+        share = record["A_web"] / record["A"]
+        if share > 0.8 and share != 1:
+            raise ValueError(
+                f"{kind} {record.get('id')!r}: A_web must be at most 0.8 * A for an "
+                "I-section, or equal to A for a solid rectangle"
+            )
 
 
 def validate_warping_constant(section: dict[str, object]) -> None:
