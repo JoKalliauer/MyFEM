@@ -27,6 +27,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 02:26 CET: Claude Opus 5.6: Mentions formulas in scripts
 2026-12-22 09:39 CET: Claude Opus 5.6: Mentions section shapes
 2026-12-22 09:54 CET: Claude Opus 5.6: Shows screenshots; documented the View menu
+2026-12-22 15:55 CET: Claude Opus 5.6: Documented the Windows Start menu entry and file association
 -->
 
 # MyFEM
@@ -280,6 +281,19 @@ applications menu. You can also verify or change the association:
 xdg-mime query default application/x-myfem-mfs
 xdg-mime default myfem.desktop application/x-myfem-mfs
 ```
+
+## Windows Start menu and file association for `.mfs`
+
+From the repository, add MyFEM to the Start menu and open `*.mfs` files with it by
+double-click:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\install-windows-mfs.ps1
+```
+
+This applies to the current user and needs no administrator rights. Run it again after
+moving the repository. If Windows still opens another program, choose MyFEM under
+**Open with > Choose another app** once.
 
 ## File-format manuals
 
