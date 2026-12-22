@@ -26,11 +26,21 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 02:11 CET: Claude Opus 5.6: Documented angle units, combinations, deflections, and values
 2026-12-22 02:26 CET: Claude Opus 5.6: Mentions formulas in scripts
 2026-12-22 09:39 CET: Claude Opus 5.6: Mentions section shapes
+2026-12-22 09:54 CET: Claude Opus 5.6: Shows screenshots; documented the View menu
 -->
 
 # MyFEM
 Open-source 3D beam mechanics with a simple GUI for Linux, Windows, and WSL,
 making structural analysis freely accessible, transparent, and reproducible.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Moment diagram of a beam](docs/screenshots/beam_moment.png) Moments and reactions | ![Axial forces of a truss](docs/screenshots/truss_axial.png) Axial forces of a truss |
+| ![Collapse mechanism of a frame](docs/screenshots/plastic_hinges.png) Plastic hinges and collapse load | ![Cross-section dialog](docs/screenshots/section_dialog.png) Cross sections from shapes |
+
+[More screenshots and their models](docs/screenshots/README.md)
 
 ## Aim and Scope
 There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/main/Developer_Scratchpad/Shedule_german.md) for Developers
@@ -231,6 +241,12 @@ several combinations, choose one or the **Envelope (max/min)** of the internal f
 switches the values at the diagrams on and off. Pointing at a beam shows the values at
 the nearest calculated point.
 
+The **View** menu hides parts of the drawing: grid, axes, background image, node names,
+reference fibers, supports, loads, load values, reactions and their values, and the points
+and values of the diagrams. It also hides the script. MyFEM remembers the choice. Hidden
+loads and supports still act; the status bar then names them. **Zoom to model** (Ctrl+0)
+fits the model into the window.
+
 **Settings > Preferences** shows where the settings are stored, switches between the 2D diagrams `N`, `V`, `M` and the 3D
 diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`, and sets how signs are shown. See the
 [conventions](./docs/conventions.md#internal-forces-and-influence-lines).
@@ -411,7 +427,7 @@ Some are compatible with GPLv3, however I try to keep the original license where
     * [Screenshot_von_RFEM.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.wiki).
   * [Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/)
     * [RFEM-6-Scaled-Sums-Envelope.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.wiki).
-    * The GUI toolbar icons in [not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope](not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope) are adapted from the image above.
+    * The GUI toolbar icons (also visible in the [screenshots](docs/screenshots/README.md)) in [not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope](not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope) are adapted from the image above.
 
 ## Acknowledgements
 

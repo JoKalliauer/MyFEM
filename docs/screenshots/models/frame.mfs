@@ -1,0 +1,25 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-22
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-22 09:53 CET: Claude Opus 5.6: Frame with two load combinations
+
+model 2D xz x=right z=down
+material steel E=210E9 G=80770E6 nu=0.3 rho=78500 f_y=235E6
+section HEB300 A=0.01491 I_yy=0.0002517 I_zz=8.563E-05 I_T=1.85E-06
+node N1 x=-4 z=2.5
+node N2 x=-4 z=-2.5
+node N3 x=4 z=-2.5
+node N4 x=4 z=2.5
+beam C1 N1 N2
+beam G1 N2 N3
+beam C2 N3 N4
+support N1 DX=true DZ=true RY=true
+support N4 DX=true DZ=true RY=true
+load distributed G1 direction=FZ value_start=20000 value_end=20000 case=dead
+load node N2 direction=FX value=60000 case=wind
+combination ULS dead=1.35 wind=1.5
+combination LIFT dead=1.0 wind=-1.5

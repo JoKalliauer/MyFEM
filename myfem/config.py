@@ -10,6 +10,7 @@
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Removes the default directory
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Stores the angle unit of the dialogs
+# 2026-12-22 09:52 CET: Claude Opus 5.6: Stores the hidden parts of the view
 
 """Load and save MyFEM user configuration."""
 
@@ -34,6 +35,8 @@ class UserConfig:
     # "axes": positive shear along the positive local axis (TU Graz).
     # "forces": follows the forces from the beam start to its end (TU Wien).
     shear_drawing: Literal["axes", "forces"] = "forces"
+    # Parts of the window that are switched off in the View menu.
+    hidden_parts: list[str] = field(default_factory=list)
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -52,12 +55,16 @@ def load_user_config(path: Path) -> UserConfig:
         recent = []
     recent_paths = [item for item in recent if isinstance(item, str)]
     results = data.get("results", {})
+    hidden = data.get("view", {}).get("hidden", [])
+    if not isinstance(hidden, list):
+        hidden = []
     angle_unit = data.get("input", {}).get("angle_unit")
     return UserConfig(
         angle_unit=angle_unit if angle_unit in ("deg", "gon", "tau") else "rad",
         result_dimension="3D" if results.get("dimension") == "3D" else "2D",
         compression_positive=results.get("compression_positive") is True,
         shear_drawing="axes" if results.get("shear_drawing") == "axes" else "forces",
+        hidden_parts=[item for item in hidden if isinstance(item, str)],
         recent_files=recent_paths[:10],
     )
 
@@ -76,6 +83,9 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
         f"dimension = {json.dumps(config.result_dimension)}",
         f"compression_positive = {json.dumps(config.compression_positive)}",
         f"shear_drawing = {json.dumps(config.shear_drawing)}",
+        "",
+        "[view]",
+        f"hidden = {json.dumps(config.hidden_parts, ensure_ascii=False)}",
         "",
         "[recent_files]",
         f"paths = {json.dumps(config.recent_files[:10], ensure_ascii=False)}",

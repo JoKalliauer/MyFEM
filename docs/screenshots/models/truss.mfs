@@ -1,0 +1,43 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-22
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-22 09:53 CET: Claude Opus 5.6: Truss of continuous chords and hinged diagonals
+
+model 2D xz x=right z=down
+material steel E=210E9 G=80770E6 nu=0.3 rho=78500 f_y=235E6
+section chord shape=rectangle b=0.1 h=0.1
+section diagonal shape=circle d=0.05
+node L0 x=-6 z=2
+node L1 x=-3 z=2
+node L2 x=0 z=2
+node L3 x=3 z=2
+node L4 x=6 z=2
+node U0 x=-4.5 z=-0.5
+node U1 x=-1.5 z=-0.5
+node U2 x=1.5 z=-0.5
+node U3 x=4.5 z=-0.5
+beam O1 U0 U1 section=chord
+beam O2 U1 U2 section=chord
+beam O3 U2 U3 section=chord
+beam C1 L0 L1 section=chord
+beam C2 L1 L2 section=chord
+beam C3 L2 L3 section=chord
+beam C4 L3 L4 section=chord
+beam D1 L0 U0 section=diagonal release_start=Ry release_end=Ry
+beam D2 U0 L1 section=diagonal release_start=Ry release_end=Ry
+beam D3 L1 U1 section=diagonal release_start=Ry release_end=Ry
+beam D4 U1 L2 section=diagonal release_start=Ry release_end=Ry
+beam D5 L2 U2 section=diagonal release_start=Ry release_end=Ry
+beam D6 U2 L3 section=diagonal release_start=Ry release_end=Ry
+beam D7 L3 U3 section=diagonal release_start=Ry release_end=Ry
+beam D8 U3 L4 section=diagonal release_start=Ry release_end=Ry
+support L0 DX=true DZ=true RY=false
+support L4 DX=false DZ=true RY=false
+load node U0 direction=FZ value=20000 case=default
+load node U1 direction=FZ value=20000 case=default
+load node U2 direction=FZ value=20000 case=default
+load node U3 direction=FZ value=20000 case=default

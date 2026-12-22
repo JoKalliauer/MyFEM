@@ -33,11 +33,13 @@
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Selects several nodes and beams by Ctrl+click or a frame
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Draws inclined supports and a background image
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Draws deflections, values, and envelopes; all beams share one scale
+# 2026-12-22 09:52 CET: Claude Opus 5.6: Hides parts of the drawing and zooms to the model
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
 import itertools
 import math
+from collections.abc import Iterable
 from typing import Literal
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, Signal
@@ -68,6 +70,21 @@ from myfem.buckling_results import BucklingShape
 from myfem.structural_options import STRAIN_LOADS
 from myfem.transform import support_axes
 
+# Parts of the drawing that can be hidden, with their names in the View menu.
+VIEW_PARTS = {
+    "grid": "&Grid",
+    "axes": "&Axes",
+    "background": "&Background image",
+    "node_names": "&Node names",
+    "fibers": "Reference &fibers",
+    "supports": "&Supports",
+    "loads": "&Loads",
+    "load_values": "Load &values",
+    "reactions": "Support &reactions",
+    "reaction_values": "Reaction val&ues",
+    "diagram_points": "&Points of the diagrams",
+    "result_values": "Values at the &diagrams",
+}
 _PIXELS_PER_METER = 30.0
 _GRID_STEP = 0.5
 _GRID_PIXELS = _PIXELS_PER_METER * _GRID_STEP
@@ -79,6 +96,8 @@ _REFERENCE_FIBER_OFFSET = 7.0
 _ZOOM_FACTOR = 1.15
 _MIN_ZOOM = 0.2
 _MAX_ZOOM = 8.0
+_MAX_FIT = 2.5
+_KEEP_RATIO = Qt.AspectRatioMode.KeepAspectRatio
 _LOAD_COLOR = "#1976d2"
 _LOAD_ARROW_LENGTH = 24.0
 _LOAD_ARROW_HEAD = 7.0
@@ -147,7 +166,7 @@ class ModelCanvas2D(QGraphicsView):
         self._extremes: dict[str, dict[str, tuple[float, float]]] = {}
         self._deflections: Deflections = {}
         self._beam_lengths: dict[str, float] = {}
-        self._values_visible = True
+        self._hidden: frozenset[str] = frozenset()
         self._result_diagram: str | None = None
         self._beam_axes: dict[str, dict[str, tuple[float, float, float]]] = {}
         self._shear_drawing: Literal["axes", "forces"] = "forces"
@@ -201,7 +220,7 @@ class ModelCanvas2D(QGraphicsView):
         self._redraw_model()
 
     def _draw_background(self) -> None:
-        if self._background is None:
+        if self._background is None or "background" in self._hidden:
             return
         image, x, coordinate, width, opacity = self._background
         item = self._scene.addPixmap(image)
@@ -466,10 +485,27 @@ class ModelCanvas2D(QGraphicsView):
         self._deflections = deflections
         self._redraw_model()
 
-    def set_values_visible(self, visible: bool) -> None:
-        """Show or hide the numbers at the result diagrams."""
-        self._values_visible = visible
+    def set_hidden_parts(self, parts: Iterable[str]) -> None:
+        """Hide these VIEW_PARTS and show all others."""
+        self._hidden = frozenset(parts)
+        kind = self._selected_object[0] if self._selected_object else ""
+        if f"{kind}s" in self._hidden:
+            self._selected_object = None
         self._redraw_model()
+
+    def zoom_to_model(self) -> None:
+        """Show the whole model with its loads and results."""
+        area = QRectF()
+        for item in self._scene.items():
+            if item.isVisible() and item.data(0) not in ("grid", "axes", "background"):
+                area = area.united(item.sceneBoundingRect())
+        if area.isEmpty():
+            return
+        self.fitInView(area.adjusted(-20, -20, 20, 20), _KEEP_RATIO)
+        scale = self.transform().m11()
+        factor = max(_MIN_ZOOM, min(_MAX_FIT, scale)) / scale
+        self.scale(factor, factor)
+        self.centerOn(area.center())
 
     @property
     def view_plane(self) -> Literal["xz", "xy"]:
@@ -529,24 +565,38 @@ class ModelCanvas2D(QGraphicsView):
         self._redraw_model()
 
     def _draw_grid(self) -> None:
-        minor_pen = QPen(QColor("#e5eaf0"), 0.8)
-        major_pen = QPen(QColor("#d0d9e3"), 1)
-        for x in range(-900, 901, round(_GRID_PIXELS)):
-            pen = major_pen if x % round(_PIXELS_PER_METER) == 0 else minor_pen
-            self._scene.addLine(x, -600, x, 600, pen)
-        for z in range(-600, 601, round(_GRID_PIXELS)):
-            pen = major_pen if z % round(_PIXELS_PER_METER) == 0 else minor_pen
-            self._scene.addLine(-900, z, 900, z, pen)
-
+        if "grid" not in self._hidden:
+            minor_pen = QPen(QColor("#e5eaf0"), 0.8)
+            major_pen = QPen(QColor("#d0d9e3"), 1)
+            for x in range(-900, 901, round(_GRID_PIXELS)):
+                pen = major_pen if x % round(_PIXELS_PER_METER) == 0 else minor_pen
+                self._scene.addLine(x, -600, x, 600, pen).setData(0, "grid")
+            for z in range(-600, 601, round(_GRID_PIXELS)):
+                pen = major_pen if z % round(_PIXELS_PER_METER) == 0 else minor_pen
+                self._scene.addLine(-900, z, 900, z, pen).setData(0, "grid")
+        if "axes" in self._hidden:
+            return
         axis_pen = QPen(QColor("#b4c0cc"), 1)
-        self._scene.addLine(-900, 0, 900, 0, axis_pen)
-        self._scene.addLine(0, -600, 0, 600, axis_pen)
         x_label = self._scene.addSimpleText("x (m) →")
         x_label.setPos(820, 8)
         vertical_label = self._scene.addSimpleText(
             "z (m) ↓" if self._view_plane == "xz" else "y (m) ↑"
         )
         vertical_label.setPos(8, 550)
+        for item in (
+            self._scene.addLine(-900, 0, 900, 0, axis_pen),
+            self._scene.addLine(0, -600, 0, 600, axis_pen),
+            x_label,
+            vertical_label,
+        ):
+            item.setData(0, "axes")
+
+    def _add_label(self, text: str, part: str) -> QGraphicsSimpleTextItem:
+        """Add a text that belongs to one of the VIEW_PARTS."""
+        label = self._scene.addSimpleText(text)
+        label.setData(0, part)
+        label.setVisible(part not in self._hidden)
+        return label
 
     def _redraw_model(self) -> None:
         self._scene.clear()
@@ -581,7 +631,7 @@ class ModelCanvas2D(QGraphicsView):
             dash_length = min(12.0, length * 0.1)
             dash_gap = dash_length * 0.4
             dash_spacing = dash_length + dash_gap
-            for dash_index in (-1, 0, 1):
+            for dash_index in () if "fibers" in self._hidden else (-1, 0, 1):
                 dash_center = length / 2 + dash_index * dash_spacing
                 dash_start = dash_center - dash_length / 2
                 dash_end = dash_center + dash_length / 2
@@ -604,8 +654,10 @@ class ModelCanvas2D(QGraphicsView):
                             beam_id, start, end, samples, largest, upper
                         )
 
-        self._draw_strain_labels()
-        for load in self._loads:
+        loads = [] if "loads" in self._hidden else self._loads
+        if loads:
+            self._draw_strain_labels()
+        for load in loads:
             load_type = load["type"]
             if load_type == "self_weight" or load_type in STRAIN_LOADS:
                 continue  # Self-weight acts everywhere; strains are only labeled.
@@ -650,7 +702,8 @@ class ModelCanvas2D(QGraphicsView):
         self._draw_buckling_shape()
         if self._result_diagram == "u":
             self._draw_deflections()
-        for node_id, dx, projected_translation, projected_rotation in self._supports:
+        supports = [] if "supports" in self._hidden else self._supports
+        for node_id, dx, projected_translation, projected_rotation in supports:
             pen = (
                 QPen(QColor("#e67700"), 2.5)
                 if self._selected_object == ("support", node_id)
@@ -676,7 +729,7 @@ class ModelCanvas2D(QGraphicsView):
                     item.setRotation(self._support_turns[node_id])
 
         for node_id, (fx, vertical_force) in self._support_reactions.items():
-            if node_id not in self._node_positions:
+            if "reactions" in self._hidden or node_id not in self._node_positions:
                 continue
             support = next(
                 (support for support in self._supports if support[0] == node_id),
@@ -709,7 +762,7 @@ class ModelCanvas2D(QGraphicsView):
                 node_pen,
                 QColor("#f2a541" if is_pending else _NODE_COLOR),
             )
-            label = self._scene.addSimpleText(identifier)
+            label = self._add_label(identifier, "node_names")
             label.setBrush(QColor("#24364b"))
             support = support_states.get(identifier)
             if support is None:
@@ -746,7 +799,7 @@ class ModelCanvas2D(QGraphicsView):
         ]
         for tail, tip in itertools.pairwise(points):
             self._scene.addLine(tail.x(), tail.y(), tip.x(), tip.y(), pen)
-        for point in points:
+        for point in () if "diagram_points" in self._hidden else points:
             self._scene.addEllipse(
                 QRectF(point.x() - 2.5, point.y() - 2.5, 5, 5), pen, brush
             )
@@ -780,7 +833,7 @@ class ModelCanvas2D(QGraphicsView):
         upper: bool,
     ) -> None:
         """Write the extreme values and the values at the beam ends."""
-        if not self._values_visible or start == end:
+        if "result_values" in self._hidden or start == end:
             return
         values = [value for _, value in samples]
         limit = max(map(abs, values))
@@ -826,11 +879,21 @@ class ModelCanvas2D(QGraphicsView):
         for distance in (11.0, 20.0, 29.0, 38.0):
             place = tip + direction * distance
             label.setPos(place - label.boundingRect().center())
-            if not any(
-                isinstance(item, QGraphicsSimpleTextItem)
+            texts = [
+                item
                 for item in self._scene.items(label.sceneBoundingRect())
-            ):
+                if isinstance(item, QGraphicsSimpleTextItem) and item.isVisible()
+            ]
+            if not texts:
                 break
+            # Beams that meet at a node often have the same value there.
+            if any(
+                item.data(0) == "result_value"
+                and item.text() == text
+                and (item.pos() - label.pos()).manhattanLength() < 2
+                for item in texts
+            ):
+                return
         paper = self._scene.addRect(
             label.sceneBoundingRect(),
             QPen(Qt.PenStyle.NoPen),
@@ -874,7 +937,7 @@ class ModelCanvas2D(QGraphicsView):
             index = sizes[beam_id].index(size)
             # Beams that share the node with the largest displacement share the label.
             if (
-                self._values_visible
+                "result_values" not in self._hidden
                 and size >= max(0.005, 0.01 * largest)
                 and all((places[index] - p).manhattanLength() > 15 for p in written)
             ):
@@ -1199,7 +1262,7 @@ class ModelCanvas2D(QGraphicsView):
             if value_start != value_end
             else f"{direction} {signed_start} {unit}"
         )
-        label = self._scene.addSimpleText(label_text)
+        label = self._add_label(label_text, "load_values")
         label.setBrush(QColor(_LOAD_COLOR))
         label.setPos(midpoint.x() + 6, midpoint.y() - 28)
 
@@ -1270,7 +1333,9 @@ class ModelCanvas2D(QGraphicsView):
             unit = "kN" if abs(value) >= 1000 else "N"
             shown_value = abs(value) / 1000 if abs(value) >= 1000 else abs(value)
         sign = "+" if value >= 0 else "-"
-        label = self._scene.addSimpleText(f"{direction} {sign}{shown_value:.3g} {unit}")
+        label = self._add_label(
+            f"{direction} {sign}{shown_value:.3g} {unit}", "load_values"
+        )
         label.setBrush(QColor(_LOAD_COLOR))
         label.setPos(label_position)
 
@@ -1295,7 +1360,7 @@ class ModelCanvas2D(QGraphicsView):
                 reaction_pen,
                 reaction_brush,
             )
-            label = self._scene.addSimpleText(f"Rx = {fx:.2f} kN")
+            label = self._add_label(f"Rx = {fx:.2f} kN", "reaction_values")
             label.setBrush(QColor(_REACTION_COLOR))
             label.setPos(tail.x() - 34, tail.y() - 34)
 
@@ -1314,7 +1379,7 @@ class ModelCanvas2D(QGraphicsView):
                 reaction_brush,
             )
             vertical_axis = "Rz" if self._view_plane == "xz" else "Ry"
-            label = self._scene.addSimpleText(f"{vertical_axis} = {fz:.2f} kN")
+            label = self._add_label(f"{vertical_axis} = {fz:.2f} kN", "reaction_values")
             label.setBrush(QColor(_REACTION_COLOR))
             label.setPos(tail.x() + 8, tail.y() - 18)
 
@@ -1496,6 +1561,8 @@ class ModelCanvas2D(QGraphicsView):
         return nearest_id
 
     def _nearest_support(self, position: QPointF) -> str | None:
+        if "supports" in self._hidden:
+            return None
         for node_id, dx, dz, ry in self._supports:
             node_position = self._node_positions[node_id]
             across = position.x() - node_position.x()
@@ -1546,6 +1613,8 @@ class ModelCanvas2D(QGraphicsView):
         return nearest_id
 
     def _nearest_load(self, position: QPointF) -> str | None:
+        if "loads" in self._hidden:
+            return None
         nearest_index: str | None = None
         nearest_distance = 30.0
         for index, load in enumerate(self._loads):

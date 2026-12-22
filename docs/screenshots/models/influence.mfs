@@ -1,0 +1,25 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-22
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-22 09:53 CET: Claude Opus 5.6: Three-span beam with an influence line
+
+model 2D xz x=right z=down
+material steel E=210E9 G=80770E6 nu=0.3 rho=78500 f_y=235E6
+section HEB300 A=0.01491 I_yy=0.0002517 I_zz=8.563E-05 I_T=1.85E-06 W_pl_y=0.001869
+node A x=-9 z=0
+node B x=-3 z=0
+node C x=3 z=0
+node D x=9 z=0
+beam B1 A B
+beam B2 B C
+beam B3 C D
+support A DX=true DZ=true RY=false
+support B DX=false DZ=true RY=false
+support C DX=false DZ=true RY=false
+support D DX=false DZ=true RY=false
+load point B2 direction=FZ value=10000 position=3 case=default
+influence section B2 component=My position=3

@@ -1,0 +1,24 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-22
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-22 09:53 CET: Claude Opus 5.6: Frame that buckles in its plane
+
+model 2D xz x=right z=down
+material steel E=210E9 G=80770E6 nu=0.3 rho=78500 f_y=235E6
+section flat shape=rectangle b=0.3 h=0.1
+node N1 x=-4 z=2.5
+node N2 x=-4 z=-2.5
+node N3 x=4 z=-2.5
+node N4 x=4 z=2.5
+beam C1 N1 N2
+beam G1 N2 N3
+beam C2 N3 N4
+support N1 DX=true DZ=true RY=false
+support N4 DX=true DZ=true RY=false
+load node N2 direction=FZ value=200000 case=default
+load node N3 direction=FZ value=200000 case=default
+analysis buckling=2

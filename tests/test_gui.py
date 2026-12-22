@@ -3022,7 +3022,7 @@ def test_number_fields_accept_formulas(qapp: QApplication) -> None:
 def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
     window = MainWindow()
     titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
-    assert titles == ["File", "Edit", "Analysis", "Settings", "Help"]
+    assert titles == ["File", "Edit", "View", "Analysis", "Settings", "Help"]
     entries = [
         action.text().replace("&", "") for action in window.analysis_menu.actions()
     ]

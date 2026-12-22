@@ -43,6 +43,7 @@
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Keeps unchanged formulas of the script
 # 2026-12-22 09:38 CET: Claude Opus 5.6: Edits section shapes
+# 2026-12-22 09:52 CET: Claude Opus 5.6: Adds the View menu
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -130,7 +131,7 @@ from myfem.config import (
 )
 from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
-from myfem.gui.editor_2d import ModelCanvas2D
+from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.section_shape import SectionShapeEditor
 from myfem.intersect import intersect_beams
@@ -203,6 +204,7 @@ _RESULT_BUTTONS = {
 _ENVELOPE = "\0envelope"  # No load combination can have this name.
 _COLLAPSE = "\0collapse "
 _MOTION = "\0motion"  # Shape list key that no load combination can have.
+_SCRIPT_PART = "script"
 _AXES = ("DX", "DY", "DZ")
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
 _GUI_INSTRUCTIONS = (
@@ -221,7 +223,8 @@ _GUI_INSTRUCTIONS = (
     "another unit is chosen; 1.57 becomes pi/2.\n\n"
     "N, V, M show internal forces and u the deflection line. With several load "
     "combinations, choose one or the envelope in the toolbar. Point at a beam to "
-    "read values.\n\n"
+    "read values. The View menu hides parts of the drawing, such as load values or "
+    "node names, and zooms to the model (Ctrl+0).\n\n"
     "Supports expose all six translational and rotational restraints, or only the "
     "three in the drawing plane unless the script declares 'model 3D', plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
@@ -710,7 +713,10 @@ class MainWindow(QMainWindow):
         model_splitter.setStretchFactor(0, 3)
         model_splitter.setStretchFactor(1, 2)
         layout.addWidget(model_splitter, 1)
-        layout.addLayout(command_row)
+        self.command_row = QWidget()
+        self.command_row.setLayout(command_row)
+        command_row.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.command_row)
 
         central_widget = QWidget()
         central_widget.setLayout(layout)
@@ -1509,6 +1515,27 @@ class MainWindow(QMainWindow):
         self.background_action = self.edit_menu.addAction("&Background image...")
         self.background_action.triggered.connect(self.edit_background)
 
+        self.view_menu = self.menuBar().addMenu("&View")
+        self.zoom_action = self.view_menu.addAction("&Zoom to model")
+        self.zoom_action.setShortcut(QKeySequence("Ctrl+0"))
+        self.zoom_action.triggered.connect(self.canvas_2d.zoom_to_model)
+        self.show_all_action = self.view_menu.addAction("Show &everything")
+        self.show_all_action.triggered.connect(self._show_all_parts)
+        self.view_menu.addSeparator()
+        self.view_actions = {}
+        for part, text in (*VIEW_PARTS.items(), (_SCRIPT_PART, "S&cript and commands")):
+            if part == _SCRIPT_PART:
+                self.view_menu.addSeparator()
+            action = self.view_menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(part not in self._user_config.hidden_parts)
+            action.toggled.connect(self._change_view)
+            self.view_actions[part] = action
+        self._hidden_note = QLabel(self)
+        self._hidden_note.setObjectName("hidden_note")
+        self.statusBar().addPermanentWidget(self._hidden_note)
+        self._apply_view()
+
         self.analysis_menu = self.menuBar().addMenu("&Analysis")
         calculate_action = self.analysis_menu.addAction("&Calculate")
         calculate_action.triggered.connect(self.calculate)
@@ -1550,6 +1577,28 @@ class MainWindow(QMainWindow):
         self.help_menu.addSeparator()
         self.project_action = self.help_menu.addAction("MyFEM on &GitHub")
         self.project_action.triggered.connect(self.open_project_page)
+
+    def _show_all_parts(self) -> None:
+        for action in self.view_actions.values():
+            action.setChecked(True)
+
+    def _change_view(self) -> None:
+        """Apply and remember the choice in the View menu."""
+        self._user_config.hidden_parts = [
+            part for part, action in self.view_actions.items() if not action.isChecked()
+        ]
+        self._apply_view()
+        if not save_user_config(self._config_path, self._user_config):
+            self.statusBar().showMessage(f"Could not write {self._config_path}", 5000)
+
+    def _apply_view(self) -> None:
+        hidden = self._user_config.hidden_parts
+        self.canvas_2d.set_hidden_parts(hidden)
+        for widget in (self.script_editor, self.command_row):
+            widget.setVisible(_SCRIPT_PART not in hidden)
+        # Hidden loads and supports still act, so this must stay visible.
+        acting = [part for part in ("supports", "loads") if part in hidden]
+        self._hidden_note.setText(f"Hidden: {', '.join(acting)}" if acting else "")
 
     def _create_toolbar(self) -> None:
         self.file_toolbar = QToolBar("File actions", self)
@@ -1659,9 +1708,11 @@ class MainWindow(QMainWindow):
             "Write values at the diagrams. Pointing at a beam also shows its values."
         )
         self.values_button.setCheckable(True)
-        self.values_button.setChecked(True)
+        values_action = self.view_actions["result_values"]
+        self.values_button.setChecked(values_action.isChecked())
         self.values_button.setFixedSize(32, 32)
-        self.values_button.toggled.connect(self.canvas_2d.set_values_visible)
+        self.values_button.toggled.connect(values_action.setChecked)
+        values_action.toggled.connect(self.values_button.setChecked)
         self.file_toolbar.addWidget(self.values_button)
         self._combination_box_action = self.file_toolbar.addWidget(self.combination_box)
         self._combination_box_action.setVisible(False)
