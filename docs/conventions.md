@@ -14,6 +14,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
 2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
 2026-12-22 02:11 CET: Claude Opus 5.6: Documents deflections, envelopes, and the diagram scale
+2026-12-22 09:39 CET: Claude Opus 5.6: Documents the axes of section shapes
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -38,6 +39,12 @@ reference-fiber direction.
 
 This direction agrees with the solver's default local z-axis in the x-z plane
 when the beam rotation is zero.
+
+## Section shapes
+
+Shapes use the local axes y and z. Seen along the beam from its start to its end, y
+points right and z down. For beams in the x-z plane, z lies in the plane and y is
+normal to it; for beams in the x-y plane, y lies in the plane and z is normal to it.
 
 ## 2D supports
 

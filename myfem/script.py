@@ -32,6 +32,7 @@
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Writes planar models as 2D
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Accepts formulas such as pi/2 for support angles
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Accepts formulas for all numbers
+# 2026-12-22 09:37 CET: Claude Opus 5.6: Adds section shapes
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -44,6 +45,12 @@ from pathlib import Path
 from typing import Literal
 
 from myfem.formula import evaluate_formula, pi_text
+from myfem.section_shapes import (
+    SHAPE_FIELDS,
+    shape_from_options,
+    shape_options,
+    shape_properties,
+)
 from myfem.structural_options import (
     AXIAL_FLAGS,
     GLOBAL_DOFS,
@@ -89,6 +96,7 @@ _RELEASE_OPTIONS = {
     "release_start": "releases_start",
     "release_end": "releases_end",
 }
+_SECTION_VALUES = ("A", "I_yy", "I_zz", "I_T")
 _PLASTIC_OPTIONS = ("W_pl_y", "W_pl_z", "A_web")
 _SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
 _BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in GLOBAL_DOFS[:3])
@@ -213,7 +221,7 @@ def _script_line(tokens: list[str], indentation: str, comment: str = "") -> str:
     # Formulas stay readable: x=3*sin(pi/4) needs no quotes.
     command = " ".join(
         token
-        if re.fullmatch(r"[A-Za-z0-9_]+=[A-Za-z0-9_.,+*/^()πτ-]+", token)
+        if re.fullmatch(r"[A-Za-z0-9_]+=[A-Za-z0-9_.,;+*/^()πτ-]+", token)
         else shlex.quote(token)
         for token in tokens
     )
@@ -923,18 +931,24 @@ class CommandScript:
     def _section(self, args: list[str]) -> None:
         if not args:
             raise ValueError("section requires an identifier")
-        options = _required(
-            _parse_options(args[1:]),
-            ("A", "I_yy", "I_zz", "I_T"),
-            ("I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS),
-        )
+        options = _parse_options(args[1:])
         section: dict[str, object] = {"id": args[0]}
-        section.update(
-            {key: _number(options[key], key) for key in ("A", "I_yy", "I_zz", "I_T")}
-        )
-        for key in ("I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS):
+        optional = ("I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS)
+        if "shape" in options:
+            kind = options["shape"]
+            shape = shape_from_options(kind, options)
+            _required(
+                options, ("shape", *SHAPE_FIELDS[kind]), _SECTION_VALUES + optional
+            )
+            section.update(shape=shape, **shape_properties(shape))
+        else:
+            _required(options, _SECTION_VALUES, optional)
+        # Given values replace those of the shape.
+        for key in _SECTION_VALUES + optional:
             if key in options:
                 section[key] = _number(options[key], key)
+        if "shape" in options and "A" in options and "A_web" not in options:
+            section.pop("A_web", None)
         validate_warping_constant(section)
         validate_shear_areas(section)
         validate_strength(section, "Section", _PLASTIC_OPTIONS)
@@ -1578,19 +1592,21 @@ def model_to_commands(data: object) -> str:
             continue
         kind = f"Section {section.get('id', '')!r}"
         tokens = ["section", identifier(section, "id", kind)]
-        tokens.extend(
-            option(section, key, kind)
-            for key in (
-                "A",
-                "I_yy",
-                "I_zz",
-                "I_T",
-                "I_w",
-                *SHEAR_AREAS,
-                *_PLASTIC_OPTIONS,
+        known: dict[str, float] = {}
+        if "shape" in section:
+            known = shape_properties(section["shape"])
+            tokens.extend(
+                f"{key}={value}"
+                for key, value in shape_options(section["shape"]).items()
             )
-            if key in ("A", "I_yy", "I_zz", "I_T") or key in section
-        )
+        for key in (*_SECTION_VALUES, "I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS):
+            if key not in section and key not in _SECTION_VALUES:
+                continue
+            text = option(section, key, kind)
+            if key not in known or not math.isclose(
+                section[key], known[key], rel_tol=1e-9
+            ):
+                tokens.append(text)
         lines.append(_script_line(tokens, ""))
     for node in records("nodes"):
         kind = f"Node {node.get('id', '')!r}"

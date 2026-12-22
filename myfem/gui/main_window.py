@@ -42,6 +42,7 @@
 # 2026-12-22 02:11 CET: Claude Opus 5.6: 2D by default, angle units, and results per load combination
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Keeps unchanged formulas of the script
+# 2026-12-22 09:38 CET: Claude Opus 5.6: Edits section shapes
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -131,6 +132,7 @@ from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.editor_2d import ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
+from myfem.gui.section_shape import SectionShapeEditor
 from myfem.intersect import intersect_beams
 from myfem.pynite_export import (
     CalculationError,
@@ -151,6 +153,7 @@ from myfem.script import (
     split_beams_at_node,
     write_model,
 )
+from myfem.section_shapes import section_warnings
 from myfem.stiffness import beam_stiffness, stiffness_labels
 from myfem.structural_options import (
     AXIAL_FLAGS,
@@ -897,7 +900,7 @@ class MainWindow(QMainWindow):
         self._set_combination_results(results)
         self._calculated_script_signature = signature
         self._set_buckling_results(buckling, influence, plastic=plastic)
-        warnings = [
+        warnings = section_warnings(model) + [
             text for result in (*buckling, *plastic) for text in result.warnings
         ]
         if warnings:
@@ -3664,9 +3667,11 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setObjectName("manage_sections_dialog")
         dialog.setWindowTitle("Cross sections")
+        dialog.resize(780, 680)
         layout = QVBoxLayout(dialog)
         list_widget = QListWidget(dialog)
         list_widget.setObjectName("sections_list")
+        list_widget.setMaximumHeight(110)
         for record in records:
             if isinstance(record, dict) and isinstance(record.get("id"), str):
                 list_widget.addItem(record["id"])
@@ -3711,7 +3716,44 @@ class MainWindow(QMainWindow):
                 else "Needed for the plastic hinge analysis; 0: not defined"
             )
             form.addRow(label, moduli[key])
-        layout.addLayout(form)
+        columns = QHBoxLayout()
+        columns.addLayout(form)
+        shape_editor = SectionShapeEditor(str(model.get("view_plane", "xz")), dialog)
+        columns.addWidget(shape_editor, 1)
+        layout.addLayout(columns)
+        calculated = {
+            "A": area,
+            "I_yy": i_yy,
+            "I_zz": i_zz,
+            "I_T": i_t,
+            **{key: moduli[key] for key in ("W_pl_y", "W_pl_z", "A_web")},
+        }
+        # Values in the script that replace those of the shape.
+        replaced: dict[str, str] = {}
+
+        def written_options(section_id: str) -> dict[str, str]:
+            """Return the options of a section as they are written in the script."""
+            for line in self.script_editor.toPlainText().splitlines():
+                tokens = shlex.split(line, comments=True)
+                if tokens[:2] == ["section", section_id]:
+                    pairs = (token.partition("=") for token in tokens[2:])
+                    return {key: value for key, _, value in pairs}
+            return {}
+
+        def show_calculated() -> None:
+            has_shape = bool(shape_editor.options())
+            for field in calculated.values():
+                field.setEnabled(not has_shape)
+            if has_shape and not shape_editor.error():
+                values = shape_editor.properties()
+                for key, field in calculated.items():
+                    field.setValue(
+                        option_number(replaced[key], key)
+                        if key in replaced
+                        else values.get(key, 0.0)
+                    )
+
+        shape_editor.changed.connect(show_calculated)
 
         def load_selected() -> None:
             item = list_widget.currentItem()
@@ -3735,6 +3777,11 @@ class MainWindow(QMainWindow):
             i_w.setValue(float(record.get("I_w", 0.0)))
             for key, field in moduli.items():
                 field.setValue(float(record.get(key, 0.0)))
+            written = written_options(item.text())
+            replaced.clear()
+            if "shape" in record:
+                replaced.update({k: v for k, v in written.items() if k in calculated})
+            shape_editor.set_shape(record.get("shape"), written)
 
         list_widget.currentItemChanged.connect(
             lambda _current, _previous: load_selected()
@@ -3753,6 +3800,10 @@ class MainWindow(QMainWindow):
                     "The section identifier must not be empty.",
                 )
                 return
+            if error := shape_editor.error():
+                QMessageBox.warning(self, "Could not save section", error)
+                return
+            written = written_options(old_id) if old_id is not None else {}
             lines = self.script_editor.toPlainText().splitlines()
             if old_id is not None:
                 lines = [
@@ -3775,19 +3826,24 @@ class MainWindow(QMainWindow):
                                     )
                                     lines[index] = _script_line(tokens, "")
                                 break
-            command = (
-                f"section {_script_token(new_id)} "
-                f"A={_format_number(area.value())} "
-                f"I_yy={_format_number(i_yy.value())} "
-                f"I_zz={_format_number(i_zz.value())} "
-                f"I_T={_format_number(i_t.value())}"
+            options = shape_editor.options()
+            if options:
+                options |= replaced
+            else:
+                options = {
+                    key: _format_number(calculated[key].value())
+                    for key in ("A", "I_yy", "I_zz", "I_T")
+                }
+            command = f"section {_script_token(new_id)} " + " ".join(
+                f"{key}={value}" for key, value in options.items()
             )
             if i_w.value():
                 command += f" I_w={_format_number(i_w.value())}"
             for key, field in moduli.items():
-                if field.value():
+                if field.value() and field.isEnabled():
                     command += f" {key}={_format_number(field.value())}"
-            lines.append(command)
+            tokens = [f"{key}={value}" for key, value in written.items()]
+            lines.append(keep_formulas(tokens, command))
             candidate = "\n".join(lines)
             try:
                 compile_commands(candidate)
@@ -3845,6 +3901,8 @@ class MainWindow(QMainWindow):
             i_w.setValue(0)
             for field in moduli.values():
                 field.setValue(0)
+            replaced.clear()
+            shape_editor.set_shape(None)
 
         new_button.clicked.connect(create_new_section)
         save_button.clicked.connect(save_section)
@@ -4670,7 +4728,7 @@ class MainWindow(QMainWindow):
         self._set_combination_results(results)
         self._calculated_script_signature = self.script_editor.toPlainText()
         self._set_buckling_results(buckling, influence, plastic=plastic)
-        warnings = [
+        warnings = section_warnings(model_data) + [
             text for result in (*buckling, *plastic) for text in result.warnings
         ]
         if warnings:

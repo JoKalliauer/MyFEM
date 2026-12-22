@@ -30,6 +30,7 @@
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Adds the shear deformation of beams
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Solves inclined supports in their own axes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Prints the deflection line of each beam
+# 2026-12-22 09:37 CET: Claude Opus 5.6: Warns about sections with a product of inertia
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -42,6 +43,7 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 
+from myfem.section_shapes import section_warnings
 from myfem.structural_options import (
     STRAIN_LOADS,
     analysis_order,
@@ -53,6 +55,7 @@ from myfem.structural_options import (
     validate_imperfections,
     validate_influence_lines,
     validate_load_height,
+    validate_section_shape,
     validate_self_weight,
     validate_shear_areas,
     validate_strain_loads,
@@ -99,6 +102,7 @@ BUCKLING_MODES = MODEL_DATA.get("analysis", {}).get("buckling_modes", 0)
 BEAM_SEGMENTS = 8
 MAX_EIGENVALUES = 300
 PLASTIC = MODEL_DATA.get("analysis", {}).get("plastic", False)
+SECTION_WARNINGS = $section_warnings
 # A hinge between two nodes is only found at a node, so loaded beams need many.
 PLASTIC_SEGMENTS = 40
 MAX_PLASTIC_STEPS = 2000
@@ -2363,6 +2367,8 @@ def main() -> None:
 
         scales = _result_scales(model)
         log_file.write(_normalize_statics_output(analysis_output.getvalue(), scales))
+        for text in SECTION_WARNINGS:
+            log_file.write(f"WARNING: {text}\\n")
         with redirect_stdout(log_file):
             print_results(model, scales)
         if BUCKLING_MODES:
@@ -2511,6 +2517,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     for section in data.get("sections", []):
         validate_warping_constant(section)
         validate_shear_areas(section)
+        validate_section_shape(section)
         validate_strength(section, "Section", ("W_pl_y", "W_pl_z", "A_web"))
     for material in data.get("materials", []):
         validate_thermal_expansion(material)
@@ -2676,6 +2683,7 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
         created_time=now.strftime("%Y-%m-%d %H:%M %Z"),
         output_log=_output_log_expression(python_path, log_path),
         model_data=repr(model_data),
+        section_warnings=repr(section_warnings(data)),
         combination_comment=combination_comment,
     )
     python_path.write_text(source, encoding="utf-8")

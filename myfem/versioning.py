@@ -11,6 +11,7 @@
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Dates the buckling field as 0.3.2026-12-21
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Dates imperfections, I_w, and height as 0.3.2026-12-22
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Dates support rotations and backgrounds as 0.3.2026-12-22_01-49
+# 2026-12-22 09:37 CET: Claude Opus 5.6: Dates section shapes as 0.3.2026-12-22_09-37
 
 """Shared MyFEM application and model-format version handling."""
 
@@ -18,7 +19,7 @@ import re
 from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
-FORMAT_VERSION = "0.3.2026-12-22_01-49"
+FORMAT_VERSION = "0.3.2026-12-22_09-37"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"

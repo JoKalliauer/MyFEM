@@ -15,6 +15,7 @@
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Validates the plastic hinge analysis
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Validates web areas and shear areas
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Validates support rotations and background images
+# 2026-12-22 09:38 CET: Claude Opus 5.6: Validates section shapes
 
 """Shared validation of optional structural model fields.
 
@@ -23,6 +24,8 @@ model edited by hand is held to the same rules as an ``.mfs`` script.
 """
 
 import math
+
+from myfem.section_shapes import shape_properties
 
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
@@ -225,6 +228,16 @@ def validate_strength(
                 f"{kind} {record.get('id')!r}: A_web must be at most 0.8 * A for an "
                 "I-section, or equal to A for a solid rectangle"
             )
+
+
+def validate_section_shape(section: dict[str, object]) -> None:
+    """Check the optional shape of one section."""
+    if "shape" not in section:
+        return
+    try:
+        shape_properties(section["shape"])
+    except ValueError as error:
+        raise ValueError(f"Section {section.get('id')!r}: {error}") from error
 
 
 def validate_shear_areas(section: dict[str, object]) -> None:

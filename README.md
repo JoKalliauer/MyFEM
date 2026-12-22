@@ -25,6 +25,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 01:56 CET: Claude Opus 5.6: Documented the support dialog of 2D models
 2026-12-22 02:11 CET: Claude Opus 5.6: Documented angle units, combinations, deflections, and values
 2026-12-22 02:26 CET: Claude Opus 5.6: Mentions formulas in scripts
+2026-12-22 09:39 CET: Claude Opus 5.6: Mentions section shapes
 -->
 
 # MyFEM
@@ -220,6 +221,9 @@ Angle fields start in rad; choose `°`, `gon`, or `τ` (full turns, so 0.25 τ =
 next to the field, or another start unit in the preferences. In rad, two decimals are
 enough for multiples of `pi/2`: entries from 1.57 to 1.58 become `pi/2`. Angles that
 are written in a script do not snap.
+
+The cross-section dialog calculates the properties of a rectangle, a circle, several
+joined rectangles, or a polygon and draws the [shape](./docs/mfs/section.md#shapes).
 
 After a calculation, the toolbar shows the results of one load combination. With
 several combinations, choose one or the **Envelope (max/min)** of the internal forces.

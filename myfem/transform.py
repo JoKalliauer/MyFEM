@@ -515,7 +515,7 @@ class _Transformer:
                 for dof in self.beam[name].get(key, [])
             }
             if releases & {"y", "z"} or any(
-                section.get(a) != section.get(b)
+                not math.isclose(section.get(a, 0), section.get(b, 0), rel_tol=1e-9)
                 for a, b in (("I_yy", "I_zz"), ("A_Vy", "A_Vz"), ("W_pl_y", "W_pl_z"))
             ):
                 affected.append(name)

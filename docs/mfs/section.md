@@ -7,6 +7,7 @@ Last Changes:
 2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic section moduli
 2026-12-22 01:09 CET: Claude Opus 5.6: Documented the web area
 2026-12-22 01:17 CET: Claude Opus 5.6: Documented shear areas
+2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
 )
 
 # `section`
@@ -17,7 +18,7 @@ Defines a beam cross section.
 section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001688] [W_pl_y=0.001869] [W_pl_z=0.0008701] [A_web=0.00351] [A_Vy=0.0095] [A_Vz=0.0031]
 ```
 
-`A`, `I_yy`, `I_zz`, and `I_T` are required for an explicit section. Duplicate IDs are rejected.
+`A`, `I_yy`, `I_zz`, and `I_T` are required unless a [shape](#shapes) is given. Duplicate IDs are rejected.
 
 | Property | Unit | Required | Default |
 |---|---:|---:|---|
@@ -43,6 +44,48 @@ uses them.
 For a solid rectangle, set it equal to `A`. The plastic hinge analysis uses it to
 [reduce the plastic moment](analysis.md#axial-force-and-plastic-moment) by the
 axial force more precisely.
+
+## Shapes
+
+Instead of the values, give a shape. MyFEM then calculates `A`, `I_yy`, `I_zz`,
+`I_T`, `W_pl_y`, and `W_pl_z`, and for a rectangle `A_web`:
+
+```text
+section R shape=rectangle b=0.3 h=0.5
+section C shape=circle d=0.4
+section T shape=rectangles rectangles=1.0,0.2,0,0.1;0.3,0.5,0,0.45
+section P shape=polygon points=0,0;0.3,0;0.4,0.5;-0.1,0.5
+```
+
+| Shape | Options, in m |
+|---|---|
+| `rectangle` | `b` along local y, `h` along local z |
+| `circle` | diameter `d` (solid) |
+| `rectangles` | `b,h,y,z` for each rectangle; `y,z` is its centre |
+| `polygon` | `y,z` of each corner, in order around the section |
+
+`;` separates rectangles or corners, `,` separates values. Values in these lists
+therefore need a decimal point; formulas such as `0.2+0.5/2` are possible.
+
+* The local axes are those of the [conventions](../conventions.md#section-shapes).
+  In a 2D x-z model, `h` is the visible height; in a 2D x-y model it is `b`.
+* The origin of `y` and `z` is free: the beam axis always runs through the centroid.
+* Rectangles must share edges and must not overlap. They may enclose holes, so four
+  plates form a box section. They act as one section, as if welded or glued.
+* A polygon closes itself. Its edges must not cross or touch.
+* `I_T` is exact for rectangles and circles. For the other shapes, MyFEM solves the
+  torsion problem numerically, usually to better than 0.1 % (about 0.3 % for plates
+  200 times longer than thick).
+* Fillets are not included, so rolled sections have slightly higher table values.
+* `I_w`, `A_Vy`, and `A_Vz` are not calculated: without them, the beam has no warping
+  stiffness and is rigid in shear.
+* Options such as `I_T=0` replace the calculated value, for example for cracked
+  concrete.
+
+If local y and z are not the principal axes, for example for an angle section, the
+product of inertia `I_yz` is not zero. MyFEM ignores it and warns after the
+calculation: the results only hold if the beam is held sideways along its length.
+Loads are assumed to act through the shear centre, as for all sections.
 
 ## Shear deformation
 
