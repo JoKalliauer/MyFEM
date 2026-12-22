@@ -42,6 +42,7 @@ from myfem.structural_options import (
     AXIAL_FLAGS,
     GLOBAL_DOFS,
     LOCAL_DOFS,
+    SHEAR_AREAS,
     STRAIN_LOADS,
     analysis_order,
     buckling_mode_count,
@@ -53,6 +54,7 @@ from myfem.structural_options import (
     validate_influence_lines,
     validate_load_height,
     validate_self_weight,
+    validate_shear_areas,
     validate_strain_loads,
     validate_strength,
     validate_support_options,
@@ -828,16 +830,17 @@ class CommandScript:
         options = _required(
             _parse_options(args[1:]),
             ("A", "I_yy", "I_zz", "I_T"),
-            ("I_w", *_PLASTIC_OPTIONS),
+            ("I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS),
         )
         section: dict[str, object] = {"id": args[0]}
         section.update(
             {key: _number(options[key], key) for key in ("A", "I_yy", "I_zz", "I_T")}
         )
-        for key in ("I_w", *_PLASTIC_OPTIONS):
+        for key in ("I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS):
             if key in options:
                 section[key] = _number(options[key], key)
         validate_warping_constant(section)
+        validate_shear_areas(section)
         validate_strength(section, "Section", _PLASTIC_OPTIONS)
         _record(self._sections, section)
 
@@ -1434,7 +1437,15 @@ def model_to_commands(data: object) -> str:
         tokens = ["section", identifier(section, "id", kind)]
         tokens.extend(
             option(section, key, kind)
-            for key in ("A", "I_yy", "I_zz", "I_T", "I_w", *_PLASTIC_OPTIONS)
+            for key in (
+                "A",
+                "I_yy",
+                "I_zz",
+                "I_T",
+                "I_w",
+                *SHEAR_AREAS,
+                *_PLASTIC_OPTIONS,
+            )
             if key in ("A", "I_yy", "I_zz", "I_T") or key in section
         )
         lines.append(_script_line(tokens, ""))

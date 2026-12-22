@@ -2812,6 +2812,7 @@ def test_plastic_hinges_are_requested_and_drawn(
             "material_f_y": 235e6,
             "section_W_pl_y": 0.001,
             "section_A_web": 0.0035,
+            "section_A_Vz": 0.0031,
         }
         for name, value in values.items():
             if field := dialog.findChild(QDoubleSpinBox, name):
@@ -2823,6 +2824,7 @@ def test_plastic_hinges_are_requested_and_drawn(
     monkeypatch.setattr(QDialog, "exec", set_strength)
     window.manage_materials()
     window.manage_sections()
+    assert " A_Vz=0.0031" in window.script_editor.toPlainText()
     window.script_editor.appendPlainText(
         "load point B1 direction=FZ value=100000 position=2"
     )

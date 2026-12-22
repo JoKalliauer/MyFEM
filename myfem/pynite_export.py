@@ -27,6 +27,7 @@
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Prints all six internal forces with right-handed signs
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Adds the plastic hinge analysis
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Reduces plastic moments by the axial force
+# 2026-12-22 01:17 CET: Claude Opus 5.6: Adds the shear deformation of beams
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -51,6 +52,7 @@ from myfem.structural_options import (
     validate_influence_lines,
     validate_load_height,
     validate_self_weight,
+    validate_shear_areas,
     validate_strain_loads,
     validate_strength,
     validate_support_options,
@@ -78,7 +80,8 @@ import json
 from pathlib import Path
 
 import numpy as np
-from Pynite import FEModel3D
+from Pynite import FEModel3D, PhysMember
+from Pynite.Member3D import Member3D
 from scipy.linalg import cholesky, eigh, solve_triangular
 from scipy.optimize import nnls
 from scipy.sparse import csc_matrix, diags
@@ -106,6 +109,147 @@ GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
 
 
+def _shear_ratios(part) -> tuple[float, float]:
+    """Return 12 * E * I / (G * A_V * L^2) for bending about local y and z.
+
+    It compares shear with bending deformation. Without a shear area it is 0, and
+    the beam is rigid in shear.
+    """
+    section, material = part.section, part.material
+    factor = 12 * material.E / (material.G * part.L() ** 2)
+    along_y, along_z = section.shear_areas
+    return (
+        factor * section.Iy / along_z if along_z else 0.0,
+        factor * section.Iz / along_y if along_y else 0.0,
+    )
+
+
+def _soften(stiffness: np.ndarray, ratios: tuple[float, float]) -> np.ndarray:
+    """Add shear deformation to a stiffness matrix of bending only.
+
+    A constant shear force V shifts the beam ends by V * L / (G * A_V) against each
+    other. This flexibility acts in series with the bending of the beam.
+    """
+    for end, ratio in ((8, ratios[0]), (7, ratios[1])):
+        if ratio:
+            column = stiffness[:, end]
+            share = ratio / (1 + ratio) / column[end]
+            stiffness = stiffness - share * np.outer(column, column)
+    return stiffness
+
+
+class ShearFlexibleMember(Member3D):
+    """PyNite element that also deforms in shear (Timoshenko beam).
+
+    Cross sections stay plane but need not stay normal to the beam axis. The
+    rotations of the nodes are those of the cross sections.
+    """
+
+    def _ke_unc(self) -> np.ndarray:
+        return _soften(super()._ke_unc(), _shear_ratios(self))
+
+    def _fer_unc(self, combo_name: str = "Combo 1") -> np.ndarray:
+        reactions = super()._fer_unc(combo_name)
+        ratios = _shear_ratios(self)
+        if not any(ratios):
+            return reactions
+        # With the reactions of a beam that is rigid in shear, the end would move by
+        # the integral of V / (G * A_V). The end is fixed, so this is taken back.
+        axes = self.T()[:3, :3]
+        couple = np.zeros(3)
+        for direction, value, _, case in self.PtLoads:
+            factor = self.model.load_combos[combo_name].factors.get(case, 0.0)
+            if direction[0] == "M":
+                local = np.eye(3)["xyz".index(direction[1].lower())]
+                if direction[1].isupper():
+                    local = axes @ local
+                couple += factor * value * local
+        stiffness, reactions = self._ke_unc(), reactions.copy()
+        ends = reactions[:, 0]
+        shear_z = ends[4] + ends[10] + couple[1]
+        shear_y = -(ends[5] + ends[11] + couple[2])
+        for end, integral, area in (
+            (7, shear_y, self.section.shear_areas[0]),
+            (8, shear_z, self.section.shear_areas[1]),
+        ):
+            if area:
+                gap = integral / (self.material.G * area)
+                reactions -= gap * stiffness[:, [end]]
+        return reactions
+
+    def kg(self, P: float = 0) -> np.ndarray:
+        """Return the geometric stiffness for the axial force P (tension positive)."""
+        ratios = _shear_ratios(self)
+        if not any(ratios) or not P:
+            return super().kg(P)
+        section, length = self.section, self.L()
+        matrix = np.zeros((14, 14))
+        polar = (section.Iy + section.Iz) / section.A
+        for start, end, size in ((0, 6, 1.0), (3, 9, polar)):
+            matrix[[start, end], [start, end]] = size / length
+            matrix[[start, end], [end, start]] = -size / length
+        points, weights = np.polynomial.legendre.leggauss(4)
+        for point, weight in zip((points + 1) * length / 2, weights * length / 2):
+            for ratio, place in zip(ratios, (LATERAL_Z, LATERAL_Y)):
+                row = _place_functions(_hermite(point, length, ratio)[1], *place)
+                matrix += weight * np.outer(row, row)
+        matrix = P * matrix[:12, :12]
+        fixed, loose = self._partition_D()
+        result = np.zeros((12, 12))
+        result[np.ix_(fixed, fixed)] = matrix[np.ix_(fixed, fixed)]
+        if loose:
+            result[np.ix_(fixed, fixed)] -= matrix[np.ix_(fixed, loose)] @ np.linalg.solve(
+                matrix[np.ix_(loose, loose)], matrix[np.ix_(loose, fixed)]
+            )
+        return result
+
+    def _segment_member(self, combo_name: str = "Combo 1") -> None:
+        """Turn the bending curve so that it also meets the end of the beam."""
+        super()._segment_member(combo_name)
+        displacements, length = self.d(combo_name)[:, 0], self.L()
+        second_order = self.model.solution == "P-Delta"
+        for segments, end, sign, ratio in zip(
+            (self.SegmentsY, self.SegmentsZ), (8, 7), (-1, 1), _shear_ratios(self)
+        ):
+            if ratio:
+                last = segments[-1]
+                reached = last.deflection(last.length(), second_order)
+                turn = (displacements[end] - reached) / length
+                for segment in segments:
+                    segment.delta1 += turn * segment.x1
+                    segment.theta1 += sign * turn
+
+    def deflection(
+        self, Direction: str, x: float, combo_name: str = "Combo 1"
+    ) -> float:
+        """Return the deflection due to bending and shear."""
+        value = super().deflection(Direction, x, combo_name)
+        if Direction == "dx" or not self.active[combo_name]:
+            return value
+        along_y = Direction == "dy"
+        area = self.section.shear_areas[0 if along_y else 1]
+        if not area:
+            return value
+        # Shear adds the integral of V / (G * A_V); its straight part is already in
+        # the bending curve. PyNite's shear force has the opposite sign.
+        segments = self.SegmentsZ if along_y else self.SegmentsY
+        part = whole = 0.0
+        for segment in segments:
+            size = segment.length()
+            whole += _shear_integral(segment, size)
+            part += _shear_integral(segment, min(max(x - segment.x1, 0.0), size))
+        return value - (part - whole * x / self.L()) / (self.material.G * area)
+
+
+def _shear_integral(segment, x: float) -> float:
+    growth = (segment.w2 - segment.w1) / segment.length()
+    return segment.V1 * x + segment.w1 * x**2 / 2 + growth * x**3 / 6
+
+
+# PyNite divides every beam into elements of this class.
+PhysMember.Member3D = ShearFlexibleMember
+
+
 def _segment_count(beam: dict, length: float) -> int:
     """Return the number of elements; bedded beams need short ones.
 
@@ -118,6 +262,11 @@ def _segment_count(beam: dict, length: float) -> int:
     section = next(s for s in MODEL_DATA["sections"] if s["id"] == beam["section"])
     stiffness = material["E"] * min(section["I_yy"], section["I_zz"])
     characteristic = (4 * stiffness / max(beam["bedding"].values())) ** 0.25
+    for key in ("A_Vy", "A_Vz"):
+        if key in section:
+            # Beams that are soft in shear bend within an even shorter length.
+            soft = (material["G"] * section[key] / max(beam["bedding"].values())) ** 0.5
+            characteristic = min(characteristic, soft)
     halves = int(np.ceil(10 * length / characteristic))
     return 2 * min(max(halves, BEAM_SEGMENTS // 2), 100)
 
@@ -339,6 +488,10 @@ def build_model(
             section["I_zz"],
             section["I_T"],
         )
+        model.sections[section["id"]].shear_areas = (
+            section.get("A_Vy"),
+            section.get("A_Vz"),
+        )
 
     for beam in MODEL_DATA["beams"]:
         model.add_member(
@@ -504,13 +657,17 @@ def _nodes_along(model: FEModel3D, beam_id: str) -> list[tuple[float, object]]:
     )
 
 
-def _hermite(position: float, length: float) -> tuple[np.ndarray, ...]:
+def _hermite(
+    position: float, length: float, shear_ratio: float = 0.0
+) -> tuple[np.ndarray, ...]:
     """Return cubic shape functions and their first and second derivatives.
 
     The unknowns are value and slope at the start, then value and slope at the end.
+    With a ``shear_ratio`` (see _shear_ratios), the slopes are the rotations of the
+    cross sections, and the shear strain is constant along the element.
     """
     s = position / length
-    return (
+    functions = (
         np.array(
             [
                 1 - 3 * s**2 + 2 * s**3,
@@ -536,6 +693,17 @@ def _hermite(position: float, length: float) -> tuple[np.ndarray, ...]:
             ]
         ),
     )
+    if not shear_ratio:
+        return functions
+    # Part of the relative end displacement is shear: a straight line replaces the
+    # same part of the bending curve.
+    share = shear_ratio / (1 + shear_ratio)
+    relative = share * np.array([-1.0, -length / 2, 1.0, -length / 2])
+    straight = (s, 1 / length, 0.0)
+    return tuple(
+        function + (line - function[2]) * relative
+        for function, line in zip(functions, straight)
+    )
 
 
 def _place_functions(shape: np.ndarray, indices: list[int], signs: list[int]):
@@ -557,7 +725,13 @@ def _warping_constant(beam_id: str) -> float:
     return section.get("I_w", 0.0)
 
 
-def _elastic_matrix(length: float, axial: float, bending: tuple, torsion: tuple):
+def _elastic_matrix(
+    length: float,
+    axial: float,
+    bending: tuple,
+    torsion: tuple,
+    shear_ratios: tuple[float, float] = (0.0, 0.0),
+) -> np.ndarray:
     """Return the elastic element stiffness from E*A, (E*Iy, E*Iz), (G*J, E*Iw)."""
     stiffness = np.zeros((14, 14))
     strain = np.zeros(14)
@@ -574,7 +748,7 @@ def _elastic_matrix(length: float, axial: float, bending: tuple, torsion: tuple)
         ):
             row = _place_functions(shape, *place)
             stiffness += weight * factor * np.outer(row, row)
-    return stiffness
+    return _soften(stiffness, shear_ratios)
 
 
 def _element_elastic(part, beam: dict) -> np.ndarray:
@@ -584,6 +758,7 @@ def _element_elastic(part, beam: dict) -> np.ndarray:
         modulus * section.A,
         (modulus * section.Iy, modulus * section.Iz),
         (part.material.G * section.J, modulus * _warping_constant(beam["id"])),
+        _shear_ratios(part),
     )
 
 
@@ -597,6 +772,7 @@ def _element_geometric(part, beam_id: str, combination_id: str, scale: dict):
     """
     length, section = part.L(), part.section
     polar = (section.Iy + section.Iz) / section.A
+    about_y, about_z = _shear_ratios(part)
     geometric = np.zeros((14, 14))
 
     def moments(position: float) -> tuple[float, float]:
@@ -610,9 +786,12 @@ def _element_geometric(part, beam_id: str, combination_id: str, scale: dict):
 
     points, weights = np.polynomial.legendre.leggauss(4)
     for point, weight in zip((points + 1) * length / 2, weights * length / 2):
-        _, slope, curvature = _hermite(point, length)
-        v1, v2 = (_place_functions(d, *LATERAL_Y) for d in (slope, curvature))
-        w1, w2 = (_place_functions(d, *LATERAL_Z) for d in (slope, curvature))
+        v1, v2 = (
+            _place_functions(d, *LATERAL_Y) for d in _hermite(point, length, about_z)[1:]
+        )
+        w1, w2 = (
+            _place_functions(d, *LATERAL_Z) for d in _hermite(point, length, about_y)[1:]
+        )
         t0, t1 = (_place_functions(d, *TWIST) for d in _hermite(point, length)[:2])
         normal = -_axial(part, beam_id, point, combination_id)
         if abs(normal) > 1e-9 * scale["force"]:
@@ -1001,13 +1180,15 @@ def _influence_line(line: dict) -> dict[str, list[tuple[float, float]]]:
         local = transformation @ displacement[unknowns] + dislocation.get(index, 0.0)
         length, total = part.L(), model.members[beam["id"]].L()
         axes = part.T()[:3, :3]
+        about_y, about_z = _shear_ratios(part)
         steps = max(2, int(np.ceil(20 * length / total)))
         for share in np.linspace(0, 1, steps + 1):
-            shape = _hermite(share * length, length)[0]
+            along_y = _hermite(share * length, length, about_z)[0]
+            along_z = _hermite(share * length, length, about_y)[0]
             moved = (
                 local[0] * (1 - share) + local[6] * share,
-                _place_functions(shape, *LATERAL_Y) @ local,
-                _place_functions(shape, *LATERAL_Z) @ local,
+                _place_functions(along_y, *LATERAL_Y) @ local,
+                _place_functions(along_z, *LATERAL_Z) @ local,
             )
             values[beam["id"]].append(
                 ((offset + share * length) / total, float(direction @ axes.T @ moved))
@@ -2174,6 +2355,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
 
     for section in data.get("sections", []):
         validate_warping_constant(section)
+        validate_shear_areas(section)
         validate_strength(section, "Section", ("W_pl_y", "W_pl_z", "A_web"))
     for material in data.get("materials", []):
         validate_thermal_expansion(material)

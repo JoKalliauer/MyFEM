@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Returns beam stiffness matrices for teaching
+# 2026-12-22 01:17 CET: Claude Opus 5.6: Includes shear deformation
 
 """Elastic 12x12 stiffness matrix of one beam, as used by the solver."""
 
@@ -58,4 +59,21 @@ def beam_stiffness(
     if releases:
         solver.def_releases(beam_id, **releases)
     member = solver.members[beam_id]
+
+    rigid = member._ke_unc()
+    ends = {
+        8: 12 * material["E"] * section["I_yy"] / section.get("A_Vz", float("inf")),
+        7: 12 * material["E"] * section["I_zz"] / section.get("A_Vy", float("inf")),
+    }
+
+    def with_shear() -> np.ndarray:
+        """Put the shear flexibility L / (G * A_V) in series with the bending."""
+        matrix = rigid.copy()
+        for end, value in ends.items():
+            ratio = value / (material["G"] * member.L() ** 2)
+            column = rigid[:, [end]]
+            matrix -= ratio / (1 + ratio) * (column @ column.T) / column[end]
+        return matrix
+
+    member._ke_unc = with_shear
     return member.ke() if axes == "local" else member.Ke()

@@ -13,7 +13,7 @@
 #   bedding, and influence lines
 # 2026-12-22 00:55 CET: Claude Opus 5.6: Validates the sign convention; names shear forces Vy and Vz
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Validates the plastic hinge analysis
-# 2026-12-22 01:09 CET: Claude Opus 5.6: Validates web areas
+# 2026-12-22 01:09 CET: Claude Opus 5.6: Validates web areas and shear areas
 
 """Shared validation of optional structural model fields.
 
@@ -39,6 +39,7 @@ _IMPERFECTION_FIELDS = {
     "mode": ("number",),
 }
 RELEASE_KEYS = ("releases_start", "releases_end")
+SHEAR_AREAS = ("A_Vy", "A_Vz")
 
 
 def _is_finite_number(value: object) -> bool:
@@ -214,6 +215,18 @@ def validate_strength(
             raise ValueError(
                 f"{kind} {record.get('id')!r}: A_web must be at most 0.8 * A for an "
                 "I-section, or equal to A for a solid rectangle"
+            )
+
+
+def validate_shear_areas(section: dict[str, object]) -> None:
+    """Check the optional effective shear areas of one section."""
+    for key in SHEAR_AREAS:
+        value = section.get(key)
+        if key in section and (
+            not _is_finite_number(value) or not 0 < value <= section["A"]
+        ):
+            raise ValueError(
+                f"Section {section.get('id')!r}: {key} must be positive and at most A"
             )
 
 

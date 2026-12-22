@@ -20,6 +20,7 @@
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Rejects temperature, prestress, bedding, and
 #   influence lines
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Rejects the plastic hinge analysis
+# 2026-12-22 01:17 CET: Claude Opus 5.6: Exports shear areas
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -37,7 +38,7 @@ Conventions, matched to the MyFEM/PyNite model:
 * Beam point loads are exported as nodal loads at an inserted node that splits
   the beam, so no beam point-load syntax is needed.
 * Self-weight is not applied (no FAKG), consistent with the PyNite export.
-* Shear deformation is neglected (AY = AZ = 0), consistent with PyNite.
+* Sections without shear areas are rigid in shear (AY = AZ = 0), as in MyFEM.
 * ``SYST RAUM GDIR POSZ`` makes local beam axes agree with PyNite's for beams
   in the x-z or x-y plane. Other orientations are marked for verification.
 """
@@ -52,7 +53,7 @@ _NOTICE = (
     "$ by a qualified person. Check units, local axes, supports, and loads in\n"
     "$ TEDDY before relying on any SOFiSTiK result.\n"
     "$ Units: m, kN, kN/m, kNm, MPa, kN/m3. Self-weight is not applied.\n"
-    "$ Shear deformation is neglected (AY = AZ = 0), as in the PyNite export."
+    "$ AY 0 or AZ 0: no shear deformation, as in the PyNite export."
 )
 _DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 _FIX_CODES = {"DX": "PX", "DY": "PY", "DZ": "PZ", "RX": "MX", "RY": "MY", "RZ": "MZ"}
@@ -310,6 +311,9 @@ def convert_model(data: object) -> str:
     for section_id, section in sections.items():
         for key in ("A", "I_yy", "I_zz", "I_T"):
             _positive(section, key, f"Section {section_id!r}")
+        for key in ("A_Vy", "A_Vz"):
+            if key in section:
+                _positive(section, key, f"Section {section_id!r}")
 
     coordinates: dict[str, Vector] = {
         node_id: (
@@ -532,11 +536,18 @@ def _aqua_lines(
             if swapped
             else (section["I_yy"], section["I_zz"])
         )
+        ay, az = section.get("A_Vy", 0), section.get("A_Vz", 0)
+        if swapped:
+            ay, az = az, ay
+        shear = " ".join(
+            f"{key} {_format_number(value)}[m2]" if value else f"{key} 0"
+            for key, value in (("AY", ay), ("AZ", az))
+        )
         note = " (I_yy and I_zz swapped for local axes)" if swapped else ""
         lines.append(
             f"QUER {number} MNR {material_numbers[material_id]}"
             f" A {_format_number(section['A'])}[m2]"
-            f" AY 0 AZ 0"
+            f" {shear}"
             f" IT {_format_number(section['I_T'])}[m4]"
             f" IY {_format_number(iy)}[m4]"
             f" IZ {_format_number(iz)}[m4]"

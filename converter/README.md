@@ -50,8 +50,9 @@ Conventions:
   distributed loads refer to the true beam length, as in PyNite.
 * A point load inside a beam splits that beam into several `STAB` elements at
   an inserted node and is applied as a nodal load.
-* Self-weight is not applied and shear deformation is neglected (`AY 0 AZ 0`),
-  matching the PyNite export.
+* Self-weight is not applied, matching the PyNite export.
+* The shear areas `A_Vy` and `A_Vz` become `AY` and `AZ`. Sections without them
+  are rigid in shear (`AY 0 AZ 0`).
 * With `SYST RAUM GDIR POSZ`, SOFiSTiK's default local beam axes match
   PyNite's for beams in the x-z or x-y plane (`I_yy -> IY`, `I_zz -> IZ`).
   If the axes are swapped, a separate section with exchanged moments of inertia

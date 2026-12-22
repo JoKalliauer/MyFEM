@@ -139,6 +139,7 @@ from myfem.structural_options import (
     GLOBAL_DOFS,
     LOCAL_DOFS,
     MAX_BUCKLING_MODES,
+    SHEAR_AREAS,
     analysis_order,
     buckling_mode_count,
     plastic_analysis,
@@ -2976,6 +2977,8 @@ class MainWindow(QMainWindow):
             ("W_pl_y", "Plastic modulus W_pl_y (m³)"),
             ("W_pl_z", "Plastic modulus W_pl_z (m³)"),
             ("A_web", "Web area A_web (m²)"),
+            ("A_Vy", "Shear area A_Vy (m²)"),
+            ("A_Vz", "Shear area A_Vz (m²)"),
         ):
             moduli[key] = _number_field(0, minimum=0, decimals=12)
             moduli[key].setObjectName(f"section_{key}")
@@ -2983,6 +2986,8 @@ class MainWindow(QMainWindow):
                 "Web area for a precise reduction by axial forces; equal to A for a "
                 "solid rectangle; 0: safe linear reduction"
                 if key == "A_web"
+                else f"Effective area for the shear force {key[2:]}; 0: rigid in shear"
+                if key in SHEAR_AREAS
                 else "Needed for the plastic hinge analysis; 0: not defined"
             )
             form.addRow(label, moduli[key])

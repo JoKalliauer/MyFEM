@@ -26,8 +26,10 @@ Contains named cross-section records.
 | `I_w` | m⁶ | no | `0` |
 | `W_pl_y`, `W_pl_z` | m³ | for `plastic` of `analysis` | none |
 | `A_web` | m² | no | none |
+| `A_Vy`, `A_Vz` | m² | no | rigid in shear |
 | `auto_generated` | Boolean | no | `false` |
 
 `I_w` is the warping constant about the shear centre, `W_pl_y` and `W_pl_z` are
-the plastic section moduli, and `A_web` is the web area; see
+the plastic section moduli, `A_web` is the web area, and `A_Vy` and `A_Vz` are
+effective shear areas; see
 [`section`](../mfs/section.md).

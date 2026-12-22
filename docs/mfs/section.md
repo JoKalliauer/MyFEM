@@ -6,6 +6,7 @@ Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented the optional warping constant
 2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic section moduli
 2026-12-22 01:09 CET: Claude Opus 5.6: Documented the web area
+2026-12-22 01:17 CET: Claude Opus 5.6: Documented shear areas
 )
 
 # `section`
@@ -13,7 +14,7 @@ Last Changes:
 Defines a beam cross section.
 
 ```text
-section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001688] [W_pl_y=0.001869] [W_pl_z=0.0008701] [A_web=0.00351]
+section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001688] [W_pl_y=0.001869] [W_pl_z=0.0008701] [A_web=0.00351] [A_Vy=0.0095] [A_Vz=0.0031]
 ```
 
 `A`, `I_yy`, `I_zz`, and `I_T` are required for an explicit section. Duplicate IDs are rejected.
@@ -27,6 +28,7 @@ section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001
 | `I_w` | m⁶ | no | `0` |
 | `W_pl_y`, `W_pl_z` | m³ | for the plastic hinge analysis | none |
 | `A_web` | m² | no | none |
+| `A_Vy`, `A_Vz` | m² | no | rigid in shear |
 
 `I_w` is the warping constant. Only the
 [buckling analysis](analysis.md#buckling-loads-and-shapes) uses it, for
@@ -41,5 +43,33 @@ uses them.
 For a solid rectangle, set it equal to `A`. The plastic hinge analysis uses it to
 [reduce the plastic moment](analysis.md#axial-force-and-plastic-moment) by the
 axial force more precisely.
+
+## Shear deformation
+
+`A_Vy` and `A_Vz` are the effective areas for the shear forces `Vy` and `Vz`, at
+most `A`. With them, the beam also deforms in shear (Timoshenko beam):
+
+```text
+shear strain = V / (G * A_V)
+```
+
+| Section | `A_Vz` | `A_Vy` |
+|---|---|---|
+| solid rectangle | `5/6 * A` | `5/6 * A` |
+| I-section, local z along the web | about `(h - t_f) * t_w` | about `5/6 * 2 * b * t_f` |
+
+These are areas for the stiffness, not the shear areas for the resistance in
+design codes. Without a value, the beam is rigid in shear for that direction.
+
+Shear deformation matters for short, deep beams and for sandwich or built-up
+sections. For an HEB300 with a load at midspan, it adds about 28 % to the
+deflection at a span of 3 m, and 7 % at 6 m. In statically indeterminate
+structures, it also changes the internal forces.
+
+It is considered in all analyses: first and second order, buckling, plastic
+hinges, influence lines, and the stiffness matrix. Buckling loads drop to
+`1 / (1 / P_Euler + 1 / (G * A_V))` for a column pinned at both ends (Engesser).
+Lateral-torsional buckling uses the bending curvature of the cross sections, an
+approximation for beams that are very soft in shear.
 
 With `section=default`, MyFEM uses an explicitly named `default` section if present; otherwise, it uses the first named section declared in the script. If no section is declared, MyFEM generates a fallback section with `A=1000000000000 m²` for numerically infinite axial/shear stiffness, `I_yy=0.0002517 m⁴`, `I_zz=0.00008563 m⁴`, and `I_T=0.00000185 m⁴`.

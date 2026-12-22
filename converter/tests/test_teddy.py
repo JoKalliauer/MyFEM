@@ -11,6 +11,7 @@
 #   beam splitting at point loads, combinations, and local-axis mapping
 # 2026-12-14 12:00 CET: Claude: Expects the German AQUA section record QUER
 # 2026-12-16 17:00 CET: Claude: Expects .cdb deletion and a single ASE task
+# 2026-12-22 01:17 CET: Claude Opus 5.6: Tests shear areas
 
 import json
 from pathlib import Path
@@ -390,3 +391,10 @@ def test_strains_bedding_and_influence_lines_are_not_exported() -> None:
             convert_model({**_model(), "loads": [load]})
     with pytest.raises(ValueError, match="influence lines"):
         convert_model({**_model(), "influence_lines": [{"type": "reaction"}]})
+
+
+def test_shear_areas_are_exported() -> None:
+    model = _model()
+    model["sections"][0]["A_Vz"] = 0.002
+    text = convert_model(model)
+    assert "A 0.005[m2] AY 0 AZ 0.002[m2] IT" in text
