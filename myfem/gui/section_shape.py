@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 09:38 CET: Claude Opus 5.6: Edits and draws section shapes
+# 2026-12-23 00:50 CET: Claude Opus 5.6: Adds the bars of circles
 
 """Input fields and drawing for the shape of a cross section."""
 
@@ -23,7 +24,9 @@ from PySide6.QtWidgets import (
 
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.section_shapes import (
+    BAR_FIELDS,
     SHAPE_FIELDS,
+    bar_points,
     shape_centroid,
     shape_from_options,
     shape_options,
@@ -42,6 +45,9 @@ _SIZES = {
     "b": ("Width b along y (m)", 0.3),
     "h": ("Height h along z (m)", 0.5),
     "d": ("Diameter d (m)", 0.4),
+    "bars": ("Reinforcing bars (0: none)", 0),
+    "bar_d": ("Bar diameter (m)", 0.02),
+    "bar_distance": ("Concrete edge to bar centre (m)", 0.05),
 }
 _LISTS = {
     "rectangles": (
@@ -100,6 +106,11 @@ class _Preview(QWidget):
         for outline in outlines:
             painter.drawPolygon(QPolygonF([place(*point) for point in outline]))
         center = place(*shape_centroid(self._shape))
+        if bars := bar_points(self._shape):
+            radius = self._shape["bar_d"] / 2 * scale
+            painter.setBrush(self.palette().text())
+            for point in bars:
+                painter.drawEllipse(place(*point), radius, radius)
         painter.setPen(QPen(QColor("#c62828"), 1.5))
         for name, along, side in (("y", (1, 0), (0, 1)), ("z", (0, 1), (1, 0))):
             tip = center + 42 * QPointF(*along)
@@ -129,7 +140,7 @@ class SectionShapeEditor(QWidget):
         for key, (label, value) in _SIZES.items():
             field = FormulaSpinBox(self)
             field.setObjectName(f"section_{key}")
-            field.setDecimals(6)
+            field.setDecimals(0 if key == "bars" else 6)
             field.setRange(0, 1000)
             field.setValue(value)
             field.valueChanged.connect(self._update)
@@ -179,6 +190,9 @@ class SectionShapeEditor(QWidget):
                 lines = self._lists[key].toPlainText().splitlines()
                 rows = ["".join(line.split()).strip(";") for line in lines]
                 options[key] = ";".join(row for row in rows if row)
+        if kind == "circle" and self._sizes["bars"].value():
+            for key in BAR_FIELDS:
+                options[key] = f"{self._sizes[key].value():.15g}"
         return options
 
     def properties(self) -> dict[str, float]:
@@ -204,6 +218,8 @@ class SectionShapeEditor(QWidget):
             self.kind_box.setCurrentIndex(0)
         else:
             texts = shape_options(shape) | (written or {})
+            for key in BAR_FIELDS:
+                self._sizes[key].setValue(shape.get(key, _SIZES[key][1]))
             for key in SHAPE_FIELDS[shape["type"]]:
                 if key in self._sizes:
                     self._sizes[key].setValue(shape[key])
@@ -224,6 +240,8 @@ class SectionShapeEditor(QWidget):
             return
         kind = self.kind_box.currentData()
         fields = SHAPE_FIELDS.get(kind, ())
+        if kind == "circle":
+            fields += BAR_FIELDS if self._sizes["bars"].value() else ("bars",)
         for key, field in self._sizes.items():
             self._form.setRowVisible(field, key in fields)
         for key, field in self._lists.items():

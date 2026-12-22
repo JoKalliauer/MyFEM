@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON sections collection
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented the optional warping constant
 2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
+2026-12-23 00:50 CET: Claude Opus 5.6: Documented the bars of circles
 )
 
 # `sections`
@@ -42,9 +43,13 @@ effective shear areas; see
 ```json
 {"type":"rectangle","b":0.3,"h":0.5}
 {"type":"circle","d":0.4}
+{"type":"circle","d":0.5,"bars":12,"bar_d":0.02,"bar_distance":0.05}
 {"type":"rectangles","rectangles":[{"b":1.0,"h":0.2,"y":0.0,"z":0.1},{"b":0.3,"h":0.5,"y":0.0,"z":0.45}]}
 {"type":"polygon","points":[[0.0,0.0],[0.3,0.0],[0.3,0.5]]}
 ```
+
+`bars`, `bar_d`, and `bar_distance` are optional, but only possible together; see
+[reinforced circles](../mfs/section.md#reinforced-circles).
 
 The solver uses `A`, `I_yy`, and the other values, not `shape`. If you change the
 dimensions in a JSON file by hand, also change these values, or edit the `.mfs`

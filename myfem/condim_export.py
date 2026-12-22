@@ -8,6 +8,7 @@
 # 2026-12-22 17:20 CET: Claude Opus 5.6: Writes the largest moment for ConDim
 # 2026-12-22 17:49 CET: Claude Opus 5.6: Writes the extreme internal forces of all concrete sections
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Cuts long names off without a note
+# 2026-12-23 00:35 CET: Claude Opus 5.6: Uses the bars of circles
 
 """Write the extreme internal forces of all concrete sections for ConDim.
 
@@ -25,6 +26,7 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 
 from myfem.beam_results import CombinationResult
+from myfem.section_shapes import bars_text
 
 # ConDim identifies materials by their position in its lists for EN 1992.
 CONCRETES = (
@@ -44,7 +46,7 @@ _EN_1992, _KILONEWTON = 1, 2
 _RECTANGLE, _T_BEAM, _CIRCLE = 1, 2, 3
 _MAX_ENTRIES = 800  # members times the largest number of positions
 _NAME_LENGTH = 220  # leaves space for additions such as the axis
-_ROUNDING = 0.005  # kN or kNm; the result file has two decimals.
+ROUNDING = 0.005  # kN or kNm; the result file has two decimals.
 _TOLERANCE = 1e-9
 # A material has no type, so concrete is recognized by its stiffness and weight.
 _CONCRETE_E = (15e9, 50e9)  # Pa
@@ -86,6 +88,7 @@ class Member:
     sizes: tuple[float, float, float, float]
     positions: tuple[Position, ...]
     turned: bool = False
+    bar_distance: float | None = None
 
     @property
     def height(self) -> float:
@@ -114,6 +117,7 @@ class ConcreteDesign:
     distance_top: float = 0.05
     distance_bottom: float = 0.05
     load_factor: float = LOAD_FACTOR
+    alpha_cc: float = 1.0
 
 
 def default_load_factor(model: dict[str, object]) -> float:
@@ -136,6 +140,15 @@ def is_concrete(material: dict[str, object]) -> bool:
     )
 
 
+def beam_groups(model: dict[str, object]) -> dict[tuple[str, str], list[str]]:
+    """Return the beams of each pair of section and material."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for beam in model["beams"]:
+        key = (beam.get("section"), beam.get("material"))
+        groups.setdefault(key, []).append(beam["id"])
+    return groups
+
+
 def prepare_export(
     model: dict[str, object], results: dict[str, CombinationResult]
 ) -> CondimExport:
@@ -145,16 +158,12 @@ def prepare_export(
     """
     sections = {item["id"]: item for item in model["sections"]}
     materials = {item["id"]: item for item in model["materials"]}
-    groups: dict[tuple[str, str], list[str]] = {}
-    for beam in model["beams"]:
-        key = (beam.get("section"), beam.get("material"))
-        groups.setdefault(key, []).append(beam["id"])
     compression = model.get("conventions", {}).get("axial") == "compression"
 
     members: list[Member] = []
     skipped, both_axes, simplified, twisted = [], [], [], []
-    for (section_id, material_id), beams in groups.items():
-        name = _member_name(beams)
+    for (section_id, material_id), beams in beam_groups(model).items():
+        name = member_name(beams)
         section, material = sections.get(section_id), materials.get(material_id)
         reason = _unsupported(section, material)
         found: list[Member] = []
@@ -164,19 +173,19 @@ def prepare_export(
                 for result in results.values()
                 for beam in beams
                 if beam in result.diagrams
-                for state in _states(result, beam, compression)
+                for state in beam_states(result, beam, compression)
             ]
-            found = _members(name, section, _grade(material_id), states)
+            found = _members(name, section, concrete_grade(material_id), states)
             reason = "" if found else "no internal forces"
         if reason:
             skipped.append(f"{'; '.join(beams)} ({section_id}): {reason}")
             continue
         members += found
         torsion = max(abs(state.T) for state in states)
-        if section["shape"]["type"] == "circle" and torsion > _ROUNDING:
+        if section["shape"]["type"] == "circle" and torsion > ROUNDING:
             twisted.append(f"{name} (max |T| = {torsion:.2f} kNm)")
         if section["shape"]["type"] != "circle" and any(
-            abs(state.My) > _ROUNDING and abs(state.Mz) > _ROUNDING for state in states
+            abs(state.My) > ROUNDING and abs(state.Mz) > ROUNDING for state in states
         ):
             both_axes.append(name)
         if len(section["shape"].get("rectangles", [])) > 1:
@@ -212,6 +221,8 @@ def condim_text(export: CondimExport, design: ConcreteDesign) -> str:
 def _member_lines(member: Member, design: ConcreteDesign) -> list[str]:
     concrete = member.concrete or design.concrete
     distances = [design.distance_bottom, design.distance_top]
+    if member.bar_distance is not None:
+        distances = [member.bar_distance] * 2
     if concrete not in CONCRETES or design.steel not in STEELS:
         raise ValueError("The concrete or steel grade is not in ConDim's list.")
     if min(distances) <= 0 or sum(distances) >= member.height:
@@ -259,7 +270,7 @@ def _unsupported(
     """Return why ConDim cannot design the section, or an empty text."""
     if material is None or not is_concrete(material):
         return "the material is not concrete"
-    grade = _grade(material["id"])
+    grade = concrete_grade(material["id"])
     if grade is not None and grade not in CONCRETES:
         return f"ConDim has no concrete {grade.rstrip('/')}"
     if section is None or "shape" not in section:
@@ -269,7 +280,7 @@ def _unsupported(
     return ""
 
 
-def _grade(material_id: str) -> str | None:
+def concrete_grade(material_id: str) -> str | None:
     """Return the grade in a name such as C30/37 or C30, or None without one."""
     match = _GRADE.search(material_id)
     if match is None:
@@ -278,7 +289,9 @@ def _grade(material_id: str) -> str | None:
     return next((name for name in CONCRETES if name.startswith(start)), start)
 
 
-def _states(result: CombinationResult, beam: str, compression: bool) -> list[Forces]:
+def beam_states(
+    result: CombinationResult, beam: str, compression: bool
+) -> list[Forces]:
     """Return the forces at all samples and at extremes between two samples."""
     diagrams = result.diagrams[beam]
     names = Forces.__dataclass_fields__
@@ -291,7 +304,7 @@ def _states(result: CombinationResult, beam: str, compression: bool) -> list[For
         limits = zip(result.extremes[beam][name], (max, min), strict=True)
         for extreme, choose in limits:
             nearest = samples.index(choose(samples))
-            if abs(extreme - samples[nearest]) > _ROUNDING:
+            if abs(extreme - samples[nearest]) > ROUNDING:
                 changes = {name: extreme}
                 # The shear force is zero where the moment has an inner extreme.
                 if name in ("My", "Mz"):
@@ -316,11 +329,21 @@ def _members(
             True,
         )
         sizes = (shape["d"], 0.0, 0.0, 0.0)
-        member = Member(name, section["id"], concrete, _CIRCLE, sizes, positions)
+        if bars := bars_text(shape):
+            name = f"{name}, {bars}"
+        member = Member(
+            name,
+            section["id"],
+            concrete,
+            _CIRCLE,
+            sizes,
+            positions,
+            bar_distance=shape.get("bar_distance"),
+        )
         return [member] if positions else []
 
-    about_z = any(max(abs(s.Mz), abs(s.Vy)) > _ROUNDING for s in states)
-    about_y = any(max(abs(s.My), abs(s.Vz)) > _ROUNDING for s in states)
+    about_z = any(max(abs(s.Mz), abs(s.Vy)) > ROUNDING for s in states)
+    about_y = any(max(abs(s.My), abs(s.Vz)) > ROUNDING for s in states)
     both = about_y and about_z
     members = []
     if about_y or not about_z:
@@ -370,7 +393,7 @@ def _positions(
     positions = []
     for name, value, second in wanted:
         state = max(states, key=lambda s: (value(s), abs(second(s))), default=None)
-        if state is not None and abs(value(state)) > _ROUNDING:
+        if state is not None and abs(value(state)) > ROUNDING:
             positions.append(
                 Position(name, moment(state), state.N, shear(state), state.T)
             )
@@ -496,6 +519,11 @@ def _notes(
             f"TORSION IS NOT EXPORTED for {', '.join(twisted)}: ConDim cannot design "
             "circular sections for torsion."
         )
+    if any(member.bar_distance is not None for member in members):
+        notes.append(
+            "ConDim cannot read bars. MyFEM exports their edge distance and writes their "
+            "area into the name of the Bauteil: compare it with the required area."
+        )
     if any(member.turned for member in members):
         notes.append(
             '"turned" members are upside down: their lower side in MyFEM is the '
@@ -504,7 +532,7 @@ def _notes(
     return notes
 
 
-def _member_name(beams: list[str]) -> str:
+def member_name(beams: list[str]) -> str:
     """Join all beam names, or as many as ConDim can handle."""
     name = ";".join(_ascii(beam) for beam in beams)
     if len(name) <= _NAME_LENGTH:

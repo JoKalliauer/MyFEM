@@ -5,71 +5,250 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-12-22 23:45 CET: Claude Opus 5.6: Writes cross sections as DXF files for INCA2
+# 2026-12-22 23:58 CET: Claude Opus 5.6: Writes cross sections as DXF files for INCA2
+# 2026-12-23 00:35 CET: Claude Opus 5.6: Writes INCA2 files with extreme forces, materials,
+#   and the bars of circles instead of DXF files
 
-"""Write cross sections as DXF files for INCA2.
+"""Write cross sections with their extreme internal forces as INCA2 files.
 
-INCA2 (https://www.u-pfeiffer.de/inca2/inca2-09.html) designs any cross section. Its
-DXF import (chapter 2.11 of its manual) reads only polylines and makes a polygon of
-each. INCA2 shows y to the left and z down, and its N, My, and Mz have the signs of
-MyFEM. The origin is the centroid, to which the internal forces of MyFEM refer.
+INCA2 (https://www.u-pfeiffer.de/inca2/inca2-09.html) designs any cross section for
+biaxial bending. Its binary ``.inc`` files hold the section, the bars, the stress-strain
+curves, and load cases. The format was derived from example files and checked in INCA2.
+Its axes (y left, z down, seen from the end of the beam) and the signs of N, My, and Mz
+are those of MyFEM. All forces refer to the centroid of the concrete, the origin.
 """
 
 import math
 import re
+import struct
+from collections.abc import Callable
+from dataclasses import dataclass
 
-from myfem.section_shapes import Point, shape_centroid, shape_outlines
+from myfem.beam_results import CombinationResult
+from myfem.condim_export import (
+    ROUNDING,
+    ConcreteDesign,
+    Forces,
+    beam_groups,
+    beam_states,
+    concrete_grade,
+    is_concrete,
+    member_name,
+)
+from myfem.section_shapes import Point, bar_points, shape_centroid, shape_outlines
 
-_MAX_POINTS = 99  # per polygon; INCA2 rejects 100, although its message allows it
+_MAX_POINTS = 99  # per polygon; INCA2 rejects 100
+_GAMMA_C, _GAMMA_S = 1.5, 1.15
+_STEEL_E = 200e6  # kN/m²
+_STEEL_LIMIT = 25.0  # strain in per mille
+_LOAD_POINT = 4  # The forces act at given coordinates, here the origin.
 
 
-def section_files(model: dict[str, object]) -> tuple[dict[str, str], list[str]]:
-    """Return the DXF text for each section name, and why others are left out."""
-    files: dict[str, str] = {}
-    skipped = []
-    for section in model["sections"]:
-        if "shape" not in section:
-            skipped.append(f"{section['id']}: no shape with dimensions")
-            continue
-        try:
-            files[section["id"]] = section_dxf(section["shape"])
-        except ValueError as error:
-            skipped.append(f"{section['id']}: {error}")
-    return files, skipped
+@dataclass(frozen=True)
+class LoadCase:
+    """Forces in kN and kNm at the place of one extreme value."""
+
+    name: str
+    N: float
+    My: float
+    Mz: float
 
 
-def section_dxf(shape: dict[str, object]) -> str:
-    """Return a DXF file in metres with one closed polyline for each part.
+@dataclass(frozen=True)
+class Inca2Section:
+    """One cross section of one material with its extreme forces.
 
-    Joined rectangles stay separate, so a box needs no hole.
+    ``concrete`` is empty for steel and None for concrete without a known grade.
     """
-    y0, z0 = shape_centroid(shape)
-    outlines = shape_outlines(shape)
-    if shape["type"] == "circle":
-        outlines = [_with_circle_area(outlines[0], shape["d"])]
-    codes: list[tuple[int, object]] = [(0, "SECTION"), (2, "ENTITIES")]
+
+    section: str
+    material: str
+    beams: str
+    shape: dict[str, object]
+    concrete: str | None
+    e_modulus: float
+    f_y: float
+    cases: tuple[LoadCase, ...]
+
+
+def prepare_sections(
+    model: dict[str, object], results: dict[str, CombinationResult]
+) -> tuple[list[Inca2Section], list[str]]:
+    """Return all sections that INCA2 can design, and why others are left out."""
+    sections = {item["id"]: item for item in model["sections"]}
+    materials = {item["id"]: item for item in model["materials"]}
+    compression = model.get("conventions", {}).get("axial") == "compression"
+    found, skipped = [], []
+    for (section_id, material_id), beams in beam_groups(model).items():
+        section, material = sections[section_id], materials[material_id]
+        shape = section.get("shape")
+        concrete = is_concrete(material)
+        cases = _load_cases(
+            [
+                state
+                for result in results.values()
+                for beam in beams
+                if beam in result.diagrams
+                for state in beam_states(result, beam, compression)
+            ]
+        )
+        reason = ""
+        if not concrete and not material.get("f_y"):
+            reason = "the material is neither concrete nor has a yield strength f_y"
+        elif shape is None:
+            reason = "the cross section has no shape with dimensions"
+        elif any(len(part) > _MAX_POINTS for part in shape_outlines(shape)):
+            reason = f"INCA2 allows at most {_MAX_POINTS} corners per polygon"
+        elif not cases:
+            reason = "no axial force or bending moment"
+        if reason:
+            skipped.append(f"{'; '.join(beams)} ({section_id}): {reason}")
+            continue
+        found.append(
+            Inca2Section(
+                section_id,
+                material_id,
+                member_name(beams),
+                shape,
+                concrete_grade(material_id) if concrete else "",
+                material["E"],
+                material.get("f_y") or 0.0,
+                cases,
+            )
+        )
+    return found, skipped
+
+
+def inca2_file(item: Inca2Section, design: ConcreteDesign) -> bytes:
+    """Return the INCA2 file with design values of the materials and forces."""
+    if design.load_factor <= 0:
+        raise ValueError("The load factor must be positive.")
+    y0, z0 = shape_centroid(item.shape)
+    outlines = shape_outlines(item.shape)
+    if item.shape["type"] == "circle":
+        outlines = [_with_circle_area(outlines[0], item.shape["d"])]
+    bars = bar_points(item.shape)
+    strength = float(design.steel.split()[-1]) * 1000 / _GAMMA_S
+    materials = [_steel(f"{design.steel}, design values", strength, _STEEL_E)]
+    if item.concrete == "":
+        limits = (-_STEEL_LIMIT, -_STEEL_LIMIT)
+        materials.append(_steel(item.material, item.f_y / 1000, item.e_modulus / 1000))
+    else:
+        grade = item.concrete or design.concrete
+        limits, curve = _concrete(grade, design.alpha_cc)
+        materials.append(curve)
+
+    title = f"MyFEM: {item.section}, {item.beams}".encode("cp1252", "replace")[:65]
+    data = [
+        struct.pack("<4sIB65s", b"\x99\xac\x8d\x01", 202, len(title), title),
+        struct.pack("<i", len(outlines)),
+    ]
+    points: list[tuple[float, float, float, int]] = []
     for outline in outlines:
-        if len(outline) > _MAX_POINTS:
-            raise ValueError(f"INCA2 allows at most {_MAX_POINTS} points per polygon")
-        codes += [(0, "LWPOLYLINE"), (8, "0"), (90, len(outline)), (70, 1)]
-        for y, z in outline:
-            codes += [(10, _number(y0 - y)), (20, _number(z0 - z))]
-    codes += [(0, "ENDSEC"), (0, "EOF")]
-    return "".join(f"{code:>3}\r\n{value}\r\n" for code, value in codes)
+        corners = range(len(points), len(points) + len(outline))
+        data.append(
+            struct.pack(f"<i3dii{len(outline)}i", 1, 0, 0, 0, 1, len(outline), *corners)
+        )
+        points += [(y - y0, z - z0, 0.0, 0) for y, z in outline]
+    if bars:
+        area = math.pi * item.shape["bar_d"] ** 2 / 4 * 1e4  # cm²
+        points += [(y, z, area, 1) for y, z in bars]
+    data.append(struct.pack("<i", len(points)))
+    data += [struct.pack("<3di", *point) for point in points]
+    # Group 0 are the corners; the bars of group 1 have the first material.
+    data.append(struct.pack("<i3di3di", 2, 0, 0, 0, -1, 0, 0, 0, 0))
+    data += [struct.pack("<i", len(materials)), *materials]
+    data.append(struct.pack("<i", len(item.cases)))
+    for case in item.cases:
+        forces = (value * design.load_factor for value in (case.N, case.My, case.Mz))
+        data.append(struct.pack("<3di2d", *forces, _LOAD_POINT, 0, 0))
+    # Limits of the strains and the reinforcement ratio, then default settings.
+    settings = (*limits, _STEEL_LIMIT, 10, 0.5, 0.5, 1, -5, 100)
+    if item.concrete == "":
+        settings = (*settings[:7], -_STEEL_LIMIT, 100)
+    data.append(struct.pack("<9d92x3i64x", *settings, 1, 10, 1))
+    return b"".join(data)
 
 
-def file_names(stem: str, sections: list[str]) -> dict[str, str]:
+def file_names(stem: str, items: list[Inca2Section]) -> list[str]:
     """Return a different file name for each section, valid on all systems."""
-    names: dict[str, str] = {}
+    names: list[str] = []
     used: set[str] = set()
-    for section in sections:
-        base = f"{stem}_{re.sub(r'[^\w.+-]+', '_', section)}"
+    sections = [item.section for item in items]
+    for item in items:
+        label = item.section
+        if sections.count(label) > 1:
+            label += f"_{item.material}"
+        base = f"{stem}_{re.sub(r'[^\w.+-]+', '_', label)}"
         name, number = base, 2
         while name.casefold() in used:
             name, number = f"{base}_{number}", number + 1
         used.add(name.casefold())
-        names[section] = f"{name}.dxf"
+        names.append(f"{name}.inc")
     return names
+
+
+def _load_cases(states: list[Forces]) -> tuple[LoadCase, ...]:
+    """Return the places with extreme forces, each with the other forces there.
+
+    Of several places with the same extreme force, the one with the largest moment
+    counts. Equal forces are only written once.
+    """
+
+    def moment(state: Forces) -> float:
+        return math.hypot(state.My, state.Mz)
+
+    wanted: list[tuple[str, Callable[[Forces], float]]] = [
+        ("max My", lambda state: state.My),
+        ("min My", lambda state: -state.My),
+        ("max Mz", lambda state: state.Mz),
+        ("min Mz", lambda state: -state.Mz),
+        ("max sqrt(My²+Mz²)", moment),
+        ("max N", lambda state: state.N),
+        ("min N", lambda state: -state.N),
+    ]
+    names: dict[tuple[float, float, float], list[str]] = {}
+    for name, value in wanted:
+        state = max(states, key=lambda s: (value(s), moment(s)), default=None)
+        if state is not None and value(state) > ROUNDING:
+            forces = tuple(round(v, 2) + 0.0 for v in (state.N, state.My, state.Mz))
+            names.setdefault(forces, []).append(name)
+    return tuple(LoadCase(", ".join(name), *key) for key, name in names.items())
+
+
+def _concrete(grade: str, alpha_cc: float) -> tuple[tuple[float, float], bytes]:
+    """Return the limit strains and the parabola-rectangle curve of EN 1992-1-1."""
+    match = re.match(r"C(\d+)", grade)
+    if match is None or not 0 < alpha_cc <= 1:
+        raise ValueError("The concrete grade or alpha_cc is invalid.")
+    f_ck = int(match[1])
+    if not 12 <= f_ck <= 90:
+        raise ValueError(f"EN 1992-1-1 has no concrete {grade}.")
+    yielding, ultimate, exponent = 2.0, 3.5, 2.0
+    if f_ck > 50:
+        share = (90 - f_ck) / 100
+        yielding += 0.085 * (f_ck - 50) ** 0.53
+        ultimate = 2.6 + 35 * share**4
+        exponent = 1.4 + 23.4 * share**4
+    stress = alpha_cc * f_ck * 1000 / _GAMMA_C
+    curve = [-stress, -yielding, exponent, -stress, -yielding - 5, -stress]
+    tension = [0.0, 0.0, exponent, 0.0, 5.0, 0.0]
+    name = f"{grade.rstrip('/')}, design values"
+    return (-ultimate, -yielding), _material(name, curve, tension)
+
+
+def _steel(name: str, strength: float, stiffness: float) -> bytes:
+    """Return an ideally elastic-plastic curve; strength and stiffness in kN/m²."""
+    strain = strength / stiffness * 1000
+    curve = [strength, strain, 1.0, strength, max(strain + 5, _STEEL_LIMIT), strength]
+    turned = [value if index == 2 else -value for index, value in enumerate(curve)]
+    return _material(name, turned, curve)
+
+
+def _material(name: str, compression: list[float], tension: list[float]) -> bytes:
+    text = name.encode("cp1252", "replace")[:41]
+    values = [*compression, 0, 0, 0, 0, *tension, 0, 0, 0, 1, 2.5, 1, *[0.0] * 8]
+    return struct.pack("<B41s5B30d", len(text), text, 0, 2, 0, 0, 0, *values)
 
 
 def _with_circle_area(outline: list[Point], diameter: float) -> list[Point]:
@@ -78,7 +257,3 @@ def _with_circle_area(outline: list[Point], diameter: float) -> list[Point]:
     area = count / 2 * math.sin(math.tau / count) * (diameter / 2) ** 2
     factor = math.sqrt(math.pi * diameter**2 / 4 / area)
     return [(y * factor, z * factor) for y, z in outline]
-
-
-def _number(value: float) -> str:
-    return f"{round(value, 9) + 0.0:.9f}"  # no "-0.0"

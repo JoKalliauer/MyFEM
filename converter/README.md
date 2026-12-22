@@ -8,6 +8,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-05 19:45 CET: Copilot: Documents 3D geometry export
 2026-12-07 19:30 CET: Claude: Documents the complete model export
 2026-12-14 12:00 CET: Claude: Names the German AQUA section record QUER
+2026-12-23 00:50 CET: Claude Opus 5.6: Documents reinforced circles
 -->
 
 # MyFEM SOFiSTiK Converter
@@ -53,6 +54,12 @@ Conventions:
 * Self-weight is not applied, matching the PyNite export.
 * The shear areas `A_Vy` and `A_Vz` become `AY` and `AZ`. Sections without them
   are rigid in shear (`AY 0 AZ 0`).
+* A circle with bars becomes `QC` with their total area (`ASA`), diameter, number, and edge
+  distance, if the material name contains a grade such as C30/37. The concrete is then
+  written with `BETO`, and the bars with `STAH` as B 550B, because MyFEM has no
+  reinforcement grade: check it. Unlike in MyFEM, `QC` sections deform in shear. Without a
+  grade, the section is written with `QUER` and a comment. The syntax follows the AQUA
+  manual 2025 and was not run in SOFiSTiK yet.
 * With `SYST RAUM GDIR POSZ`, SOFiSTiK's default local beam axes match
   PyNite's for beams in the x-z or x-y plane (`I_yy -> IY`, `I_zz -> IZ`).
   If the axes are swapped, a separate section with exchanged moments of inertia

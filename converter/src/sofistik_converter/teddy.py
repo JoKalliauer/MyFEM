@@ -22,6 +22,7 @@
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Rejects the plastic hinge analysis
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Exports shear areas
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Rejects inclined supports
+# 2026-12-23 00:50 CET: Claude Opus 5.6: Exports the bars of concrete circles with QC
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -46,6 +47,7 @@ Conventions, matched to the MyFEM/PyNite model:
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,6 +69,8 @@ _LOAD_TYPES = {
     "MZ": "MZZ",
 }
 _RELATIVE_TOLERANCE = 1e-9
+_CONCRETE_GRADE = re.compile(r"(?<![A-Za-z])C[ _-]?(\d\d)(?!\d)", re.IGNORECASE)
+_BAR_STEEL = "B 550B"
 
 Vector = tuple[float, float, float]
 
@@ -520,8 +524,27 @@ def _aqua_lines(
     section_numbers: dict[tuple[str, str, bool], int],
 ) -> list[str]:
     lines = ["+PROG AQUA", "KOPF MyFEM materials and sections"]
+    reinforced = {
+        (section_id, material_id)
+        for section_id, material_id, _ in section_numbers
+        if _keeps_circle_values(sections[section_id])
+        and _CONCRETE_GRADE.search(material_id)
+    }
+    concretes = {material_id for _, material_id in reinforced}
     for material_id in sorted(materials):
         material = materials[material_id]
+        if material_id in concretes:
+            # A design needs a concrete grade, which MATE does not have.
+            grade = _CONCRETE_GRADE.search(material_id)[1]
+            lines.append(
+                f"BETO {material_numbers[material_id]} ART C FCN {grade}"
+                f" EC {_format_number(material['E'] / 1e6)}[MPa]"
+                f" MUE {_format_number(material['nu'])}"
+                f" GAM {_format_number(material['rho'] / 1e3)}[kN/m3]"
+                f" GMOD {_format_number(material['G'] / 1e6)}[MPa]"
+                f' BEZ "{_text(material_id)}"'
+            )
+            continue
         lines.append(
             f"MATE {material_numbers[material_id]}"
             f" E {_format_number(material['E'] / 1e6)}[MPa]"
@@ -530,8 +553,20 @@ def _aqua_lines(
             f" GAM {_format_number(material['rho'] / 1e3)}[kN/m3]"
             f' BEZ "{_text(material_id)}"'
         )
+    steel_number = len(material_numbers) + 1
+    if reinforced:
+        lines.append(
+            f"STAH {steel_number} {_BAR_STEEL} $ MyFEM has no reinforcement grade: check"
+        )
     for (section_id, material_id, swapped), number in section_numbers.items():
         section = sections[section_id]
+        if (section_id, material_id) in reinforced:
+            lines.append(
+                _reinforced_circle(
+                    section, number, material_numbers[material_id], steel_number
+                )
+            )
+            continue
         iy, iz = (
             (section["I_zz"], section["I_yy"])
             if swapped
@@ -545,6 +580,11 @@ def _aqua_lines(
             for key, value in (("AY", ay), ("AZ", az))
         )
         note = " (I_yy and I_zz swapped for local axes)" if swapped else ""
+        if "bars" in section.get("shape", {}):
+            note += (
+                ", BARS NOT EXPORTED: they need a grade such as C30/37 in the material "
+                "name and the values A, I_yy, and I_zz of the circle"
+            )
         lines.append(
             f"QUER {number} MNR {material_numbers[material_id]}"
             f" A {_format_number(section['A'])}[m2]"
@@ -558,6 +598,47 @@ def _aqua_lines(
         )
     lines.extend(["ENDE", ""])
     return lines
+
+
+def _keeps_circle_values(section: dict[str, object]) -> bool:
+    """Return whether a section has bars and the area and inertia of its circle."""
+    shape = section.get("shape", {})
+    if "bars" not in shape:
+        return False
+    diameter = _positive(shape, "d", f"Shape of section {section.get('id')!r}")
+    inertia = math.pi * diameter**4 / 64
+    expected = {"A": math.pi * diameter**2 / 4, "I_yy": inertia, "I_zz": inertia}
+    return all(
+        math.isclose(section[key], value, rel_tol=1e-6)
+        for key, value in expected.items()
+    )
+
+
+def _reinforced_circle(
+    section: dict[str, object], number: int, material: int, steel: int
+) -> str:
+    """Return a solid circle with its bars, evenly spaced in one ring."""
+    shape = section["shape"]
+    kind = f"Shape of section {section['id']!r}"
+    diameter = _positive(shape, "d", kind)
+    bar = _positive(shape, "bar_d", kind)
+    distance = _positive(shape, "bar_distance", kind)
+    count = int(_positive(shape, "bars", kind))
+    area = count * math.pi * bar**2 / 4 * 1e4
+    shear = "".join(
+        f" {key} {_format_number(section[name])}[m2]"
+        for key, name in (("AY", "A_Vy"), ("AZ", "A_Vz"))
+        if name in section
+    )
+    note = "" if shear else ", with shear deformation unlike MyFEM"
+    return (
+        f"QC {number} D {_format_number(diameter * 1e3)}[mm]"
+        f" SA {_format_number(distance * 1e3)}[mm] MNR {material} MBW {steel}"
+        f" ASA {area:.4f}[cm2] DAS {_format_number(bar * 1e3)}[mm] A {count}[-]"
+        f" IT {_format_number(section['I_T'])}[m4]{shear}"
+        f' BEZ "{_text(str(section["id"]))}"'
+        f" $ section {_comment(str(section['id']))}, {count} bars{note}"
+    )
 
 
 def _load_lines(

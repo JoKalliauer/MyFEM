@@ -31,6 +31,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 17:21 CET: Claude Opus 5.6: Documented the ConDim export
 2026-12-22 17:51 CET: Claude Opus 5.6: Documented the Export menu and all ConDim positions
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
+2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
 -->
 
 # MyFEM
@@ -336,7 +337,8 @@ argument. The converter exports materials, sections, nodes, supports, beams,
 load cases, loads, and load combinations (programs AQUA, SOFIMSHA, SOFILOAD, and
 ASE); see [converter/README.md](converter/README.md) for the conventions. Check
 units, local axes, supports, and loads in TEDDY, and have all results verified
-independently. The GUI offers the same export under
+independently. [Reinforced circles](docs/mfs/section.md#reinforced-circles) are exported
+with their bars. The GUI offers the same export under
 **File > Export > SOFiSTiK TEDDY**.
 
 ## ConDim export
@@ -361,6 +363,9 @@ forces at the same place. Forces that are zero everywhere are left out.
 | circle | the resultants `max sqrt(My^2+Mz^2)` and `max sqrt(Vy^2+Vz^2)`, `max N`, `min N` |
 
 * **Circles** have no torsion in ConDim. MyFEM leaves it out and shows its largest value.
+* **[Bars of circles](docs/mfs/section.md#reinforced-circles)**: ConDim cannot read them.
+  MyFEM writes their edge distance into the file and their number and area into the name of
+  the `Bauteil`. Compare it with the required area.
 * **Concrete** is recognized by its stiffness (`E` from 15 to 50 GPa) and weight (`rho`
   from 10 to 30 kN/m³, or 0), without `f_y`. The grade is read from a material name such
   as `C30/37`; otherwise MyFEM asks for it.
@@ -378,22 +383,29 @@ forces at the same place. Forces that are zero everywhere are left out.
 
 ## INCA2 export
 
-**File > Export > INCA2** writes each cross section with a
-[shape](docs/mfs/section.md#shapes) to its own DXF file in metres.
-[INCA2](https://www.u-pfeiffer.de/inca2/inca2-09.html) reads it with **Datei > Import DXF**:
+**File > Export > INCA2** calculates the model and writes one `.inc` file for each cross
+section and material. Open it in [INCA2](https://www.u-pfeiffer.de/inca2/inca2-09.html)
+with **Datei > Öffnen**. It contains
 
-1. Keep the scale 1.
-2. Clear **Automatisch zentrieren** and set both offsets to 0. The origin is then the
-   centroid, to which the internal forces of MyFEM refer. INCA2 would otherwise use the
-   centre of the outer dimensions.
-3. Choose the material and import.
+* the cross section with its [shape](docs/mfs/section.md#shapes), and the bars of
+  [reinforced circles](docs/mfs/section.md#reinforced-circles). Add other reinforcement in
+  INCA2.
+* one load case (`LF`) for each extreme force over all beams and load combinations:
+  `max My`, `min My`, `max Mz`, `min Mz`, `max sqrt(My²+Mz²)`, `max N`, and `min N`, each
+  with the other forces at the same place. Biaxial bending is therefore covered. Equal load
+  cases are written once, and MyFEM shows which one is which. INCA2 cannot store their names.
+* design values of the materials. Concrete has the parabola-rectangle curve of EN 1992-1-1
+  with 1.5 and `alpha_cc` (1.0, or 0.85 in Germany), reinforcement an ideally plastic curve
+  with 1.15 and a strain limit of 25 per mille. Steel sections need `f_y`; it is used
+  without a partial safety factor, and the strains are limited to 25 per mille.
 
-Reinforcement and internal forces are not exported. Enter the forces in INCA2: `N` (tension
-positive), `My`, and `Mz` have the same signs there. INCA2 looks at the section from the
-end of the beam, so it appears mirrored compared to the drawing in MyFEM.
+All forces refer to the centroid of the concrete section and are multiplied by the load
+safety factor, with the same proposal as for ConDim. `N` (tension positive), `My`, and `Mz`
+have the same signs in both programs. INCA2 looks at the section from the end of the beam,
+so it appears mirrored compared to the drawing in MyFEM.
 
-Joined rectangles stay separate polygons. Circles become polygons with 72 corners and the
-same area. Polygons with more than 99 corners are left out, because INCA2 rejects them.
+Shear and torsion are not exported. Circles become polygons with 72 corners and the same
+area. Polygons with more than 99 corners are left out, because INCA2 rejects them.
 
 ## Tests
 

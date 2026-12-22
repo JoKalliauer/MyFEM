@@ -13,6 +13,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Dates support rotations and backgrounds as 0.3.2026-12-22_01-49
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Dates section shapes as 0.3.2026-12-22_09-37
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for the application and the model format
+# 2026-12-23 00:50 CET: Claude Opus 5.6: Dates the bars of circles as 0.3.2026-12-23_00-50
 
 """Shared MyFEM application and model-format version handling."""
 
@@ -21,7 +22,7 @@ from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
 # Version of the model format and of MyFEM itself; pyproject.toml has the same one.
-FORMAT_VERSION = "0.3.2026-12-22_09-37"
+FORMAT_VERSION = "0.3.2026-12-23_00-50"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"

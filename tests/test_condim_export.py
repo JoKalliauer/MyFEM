@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 17:21 CET: Claude Opus 5.6: Tests the ConDim export
+# 2026-12-23 00:50 CET: Claude Opus 5.6: Tests the bars of circles
 # 2026-12-22 17:51 CET: Claude Opus 5.6: Tests all extreme forces, T-beam reduction, and biaxial bending
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that long names are cut off
 
@@ -204,6 +205,17 @@ def test_circle_uses_resultants() -> None:
     assert "\r\n3 0.400 0.000 0.000 0.000\r\n" in text
     (note,) = export.notes
     assert "B1 (max |T| = 2.00 kNm)" in note
+
+
+def test_bars_of_circles_give_the_edge_distance_and_the_name() -> None:
+    export = _export(
+        "section K shape=circle d=0.5 bars=12 bar_d=0.02 bar_distance=0.06", {"My": 30}
+    )
+    text = condim_text(export, ConcreteDesign(distance_top=0.04, distance_bottom=0.04))
+    assert "\r\nB1, 12 d20 = 37.70 cm2\r\n" in text
+    assert "\r\n4 3 0.060 0.060 0 0\r\n" in text
+    (note,) = export.notes
+    assert "cannot read bars" in note
 
 
 _T = "1.0,0.2,0,0.1;0.3,0.5,0,0.45"

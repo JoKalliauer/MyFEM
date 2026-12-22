@@ -34,6 +34,7 @@
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Accepts formulas for all numbers
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Adds section shapes
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Reduces the area of the default section to 1e4 m²
+# 2026-12-23 00:35 CET: Claude Opus 5.6: Adds bars in circular sections
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -47,6 +48,7 @@ from typing import Literal
 
 from myfem.formula import evaluate_formula, pi_text
 from myfem.section_shapes import (
+    BAR_FIELDS,
     SHAPE_FIELDS,
     shape_from_options,
     shape_options,
@@ -938,8 +940,11 @@ class CommandScript:
         if "shape" in options:
             kind = options["shape"]
             shape = shape_from_options(kind, options)
+            bars = BAR_FIELDS if kind == "circle" else ()
             _required(
-                options, ("shape", *SHAPE_FIELDS[kind]), _SECTION_VALUES + optional
+                options,
+                ("shape", *SHAPE_FIELDS[kind]),
+                _SECTION_VALUES + optional + bars,
             )
             section.update(shape=shape, **shape_properties(shape))
         else:

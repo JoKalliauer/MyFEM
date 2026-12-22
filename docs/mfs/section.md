@@ -9,6 +9,7 @@ Last Changes:
 2026-12-22 01:17 CET: Claude Opus 5.6: Documented shear areas
 2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the smaller area of the fallback section
+2026-12-23 00:50 CET: Claude Opus 5.6: Documented reinforced circles
 )
 
 # `section`
@@ -87,6 +88,24 @@ If local y and z are not the principal axes, for example for an angle section, t
 product of inertia `I_yz` is not zero. MyFEM ignores it and warns after the
 calculation: the results only hold if the beam is held sideways along its length.
 Loads are assumed to act through the shear centre, as for all sections.
+
+## Reinforced circles
+
+A circle can have evenly spaced longitudinal bars, for example 12 bars of 20 mm:
+
+```text
+section K shape=circle d=0.5 bars=12 bar_d=0.02 bar_distance=0.05
+```
+
+| Option | Unit | Meaning |
+|---|---:|---|
+| `bars` | | number of bars, 3 to 200 |
+| `bar_d` | m | diameter of a bar |
+| `bar_distance` | m | from the concrete edge to the centre of the bars |
+
+The three options are only possible together. The first bar lies on the +z side. MyFEM
+calculates with the concrete section alone; only the exports to
+[ConDim, INCA2, and SOFiSTiK](../../README.md#condim-export) use the bars.
 
 ## Shear deformation
 

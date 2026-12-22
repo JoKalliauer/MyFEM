@@ -13,8 +13,10 @@
 # 2026-12-16 17:00 CET: Claude: Expects .cdb deletion and a single ASE task
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Tests shear areas
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Checks that inclined supports are rejected
+# 2026-12-23 00:50 CET: Claude Opus 5.6: Tests the bars of circles
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -400,3 +402,44 @@ def test_shear_areas_are_exported() -> None:
     model["sections"][0]["A_Vz"] = 0.002
     text = convert_model(model)
     assert "A 0.005[m2] AY 0 AZ 0.002[m2] IT" in text
+
+
+def _reinforced_circle(material: str) -> dict[str, object]:
+    model = _model()
+    model["materials"][0].update(id=material, E=33e9, G=13.75e9, nu=0.2, rho=25000)
+    model["beams"][0].update(material=material, section="K")
+    inertia = math.pi * 0.5**4 / 64
+    shape = {"type": "circle", "d": 0.5, "bars": 12, "bar_d": 0.02}
+    model["sections"][0] = {
+        "id": "K",
+        "A": math.pi * 0.5**2 / 4,
+        "I_yy": inertia,
+        "I_zz": inertia,
+        "I_T": 0.006,
+        "shape": shape | {"bar_distance": 0.05},
+    }
+    return model
+
+
+def test_bars_of_circles_are_exported() -> None:
+    text = convert_model(_reinforced_circle("C30/37"))
+    assert (
+        "BETO 1 ART C FCN 30 EC 33000[MPa] MUE 0.2 GAM 25[kN/m3] GMOD 13750[MPa] "
+        'BEZ "C30/37"' in text
+    )
+    assert "STAH 2 B 550B $" in text
+    assert (
+        "QC 1 D 500[mm] SA 50[mm] MNR 1 MBW 2 ASA 37.6991[cm2] DAS 20[mm] A 12[-] "
+        'IT 0.006[m4] BEZ "K"' in text
+    )
+    assert "MATE" not in text
+    assert "QUER" not in text
+
+
+def test_bars_that_cannot_be_exported_are_reported() -> None:
+    assert "BARS NOT EXPORTED" in convert_model(_reinforced_circle("concrete"))
+    model = _reinforced_circle("C30/37")
+    model["sections"][0]["I_yy"] /= 2
+    text = convert_model(model)
+    assert "BARS NOT EXPORTED" in text
+    assert "QUER 1 MNR 1" in text

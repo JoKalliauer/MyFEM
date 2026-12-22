@@ -48,6 +48,7 @@
 # 2026-12-22 17:50 CET: Claude Opus 5.6: Adds the Export menu, exports all concrete sections to ConDim, and shows unchecked menu boxes on Windows
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Shows the model-format version as the MyFEM version
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Exports cross sections to INCA2
+# 2026-12-23 00:50 CET: Claude Opus 5.6: Exports forces to INCA2 and edits the bars of circles
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -148,7 +149,12 @@ from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.section_shape import SectionShapeEditor
-from myfem.inca2_export import file_names, section_files
+from myfem.inca2_export import (
+    Inca2Section,
+    file_names,
+    inca2_file,
+    prepare_sections,
+)
 from myfem.intersect import intersect_beams
 from myfem.pynite_export import (
     CalculationError,
@@ -1494,7 +1500,7 @@ class MainWindow(QMainWindow):
         )
         export_condim_action.triggered.connect(self.export_condim)
         export_inca2_action = self.export_menu.addAction(
-            "&INCA2, cross sections (.dxf)..."
+            "&INCA2, cross sections (.inc)..."
         )
         export_inca2_action.triggered.connect(self.export_inca2)
         file_menu.addSeparator()
@@ -4913,31 +4919,43 @@ class MainWindow(QMainWindow):
         return True
 
     def export_inca2(self) -> bool:
-        """Export each cross section with a shape as a DXF file for INCA2."""
+        """Export each cross section with its extreme forces as an INCA2 file."""
         title = "Could not export to INCA2"
+        if (
+            self._calculated_script_signature != self.script_editor.toPlainText()
+            and not self.calculate()
+        ):
+            return False
         try:
             model = compile_commands(self.script_editor.toPlainText())
-            files, skipped = section_files(model)
+            results = {
+                name: result
+                for name, result in self._results.items()
+                if name != _ENVELOPE
+            }
+            items, skipped = prepare_sections(model, results)
         except (TypeError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
             return False
-        if not files:
+        if not items:
             reasons = "\n".join(skipped)
             QMessageBox.critical(
                 self, title, f"No cross section can be exported.\n\n{reasons}"
             )
             return False
+        design = self._ask_inca2_design(items, len(skipped), default_load_factor(model))
+        if design is None:
+            return False
         script = self.current_script
         folder = QFileDialog.getExistingDirectory(
             self,
-            "Folder for the INCA2 cross sections",
+            "Folder for the INCA2 files",
             str(script.parent if script is not None else Path.home()),
         )
         if not folder:
             return False
-        names = file_names(script.stem if script is not None else "MyFEM", list(files))
-        paths = {section: Path(folder) / name for section, name in names.items()}
-        existing = [path.name for path in paths.values() if path.exists()]
+        names = file_names(script.stem if script is not None else "MyFEM", items)
+        existing = [name for name in names if (Path(folder) / name).exists()]
         if existing and (
             QMessageBox.question(
                 self, "Replace files?", "Replace these files?\n\n" + "\n".join(existing)
@@ -4946,28 +4964,83 @@ class MainWindow(QMainWindow):
         ):
             return False
         try:
-            for section, path in paths.items():
-                path.write_text(files[section], encoding="ascii", newline="")
-        except OSError as error:
+            files = [inca2_file(item, design) for item in items]
+            for name, data in zip(names, files, strict=True):
+                (Path(folder) / name).write_bytes(data)
+        except (OSError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
             return False
-        notes = [
-            f"Saved in {folder}:\n" + "\n".join(names.values()),
-            (
-                'In INCA2, use Datei > Import DXF with scale 1. Clear "Automatisch '
-                'zentrieren" and set both offsets to 0: the origin is then the centroid, '
-                "to which the forces of MyFEM refer. Choose the material there."
-            ),
-            (
-                "Reinforcement and internal forces are not exported. N (tension "
-                "positive), My, and Mz have the same signs in INCA2."
-            ),
-        ]
+        notes = [f"Saved in {folder}:"]
+        for name, item in zip(names, items, strict=True):
+            cases = (f"LF {i}: {case.name}" for i, case in enumerate(item.cases, 1))
+            notes.append(f"{name}\n" + "\n".join(cases))
+        if any(item.concrete != "" and "bars" not in item.shape for item in items):
+            notes.append(
+                "Add the reinforcement in INCA2. MyFEM only exports the bars of circles."
+            )
         if skipped:
             notes.append("Not exported:\n" + "\n".join(skipped))
-        notes.append("The design must be verified by a qualified person.")
+        notes.append(
+            "INCA2 does not check shear and torsion here. The design must be verified "
+            "by a qualified person."
+        )
         QMessageBox.warning(self, "INCA2 export", "\n\n".join(notes))
         return True
+
+    def _ask_inca2_design(
+        self, items: list[Inca2Section], skipped: int, load_factor: float
+    ) -> ConcreteDesign | None:
+        """Ask for the design input that INCA2 needs in addition to the model."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Export to INCA2")
+        form = QFormLayout(dialog)
+        form.addRow(
+            QLabel(
+                f"{len(items)} INCA2 files, {skipped} groups of beams not exported.\n"
+                "Design values of EN 1992-1-1 with 1.5 for concrete and 1.15 for "
+                "reinforcement."
+            )
+        )
+        defaults = ConcreteDesign()
+        concrete, steel = QComboBox(dialog), QComboBox(dialog)
+        concrete.addItems(CONCRETES)
+        concrete.setCurrentText(defaults.concrete)
+        concrete.setEnabled(any(item.concrete is None for item in items))
+        concrete.setToolTip(
+            "Used for materials without a grade such as C30/37 in the name"
+        )
+        steel.addItems(STEELS)
+        steel.setCurrentText(defaults.steel)
+        alpha_cc = _number_field(defaults.alpha_cc, 0.01, 1, 2)
+        alpha_cc.setObjectName("alpha_cc")
+        alpha_cc.setToolTip(
+            "Factor of the concrete strength for long-term effects: 1.0 in EN 1992-1-1 "
+            "and Austria, 0.85 in Germany"
+        )
+        factor = _number_field(load_factor, 0.01, 100, 2)
+        factor.setObjectName("load_factor")
+        factor.setToolTip(
+            "MyFEM multiplies the forces by it. The proposal is 1.4 if no load "
+            "combination has a factor above 1, and otherwise 1."
+        )
+        form.addRow("Concrete without a grade:", concrete)
+        form.addRow("Reinforcement:", steel)
+        form.addRow("alpha_cc:", alpha_cc)
+        form.addRow("Load safety factor:", factor)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return ConcreteDesign(
+            concrete=concrete.currentText(),
+            steel=steel.currentText(),
+            load_factor=factor.value(),
+            alpha_cc=alpha_cc.value(),
+        )
 
     def _ask_concrete_design(
         self, export: CondimExport, load_factor: float

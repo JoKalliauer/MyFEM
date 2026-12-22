@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 09:36 CET: Claude Opus 5.6: Calculates section properties from shapes
+# 2026-12-23 00:35 CET: Claude Opus 5.6: Adds evenly spaced bars in circles
 
 """Cross-section properties of rectangles, circles, joined rectangles, and polygons.
 
@@ -29,6 +30,9 @@ SHAPE_FIELDS = {
     "rectangles": ("rectangles",),
     "polygon": ("points",),
 }
+# Reinforcing bars, evenly spaced on a circle. Only the exports to design programs use
+# them; the properties are those of the concrete alone.
+BAR_FIELDS = ("bars", "bar_d", "bar_distance")
 _RECTANGLE_KEYS = ("b", "h", "y", "z")
 _MAX_CORNERS = 200
 _ELEMENTS = 800
@@ -40,11 +44,18 @@ def validate_shape(shape: object) -> None:
     if not isinstance(shape, dict) or shape.get("type") not in SHAPE_FIELDS:
         raise ValueError(f"The shape must be one of {', '.join(SHAPE_FIELDS)}")
     kind = shape["type"]
-    if set(shape) != {"type", *SHAPE_FIELDS[kind]}:
+    given = set(shape)
+    if kind == "circle" and given & set(BAR_FIELDS):
+        if missing := [key for key in BAR_FIELDS if key not in shape]:
+            raise ValueError(f"Bars also need {' and '.join(missing)}")
+        given -= set(BAR_FIELDS)
+    if given != {"type", *SHAPE_FIELDS[kind]}:
         raise ValueError(f"The shape {kind} needs {', '.join(SHAPE_FIELDS[kind])}")
     if kind in ("rectangle", "circle"):
         for key in SHAPE_FIELDS[kind]:
             _check_size(shape[key], key)
+        if "bars" in shape:
+            _check_bars(shape)
     elif kind == "rectangles":
         _check_rectangles(shape["rectangles"])
     else:
@@ -93,7 +104,8 @@ def shape_options(shape: dict[str, object]) -> dict[str, str]:
     elif kind == "polygon":
         rows = shape["points"]
     else:
-        return options | {key: f"{shape[key]}" for key in SHAPE_FIELDS[kind]}
+        keys = [key for key in (*SHAPE_FIELDS[kind], *BAR_FIELDS) if key in shape]
+        return options | {key: f"{shape[key]}" for key in keys}
     return options | {
         SHAPE_FIELDS[kind][0]: ";".join(
             ",".join(f"{value}" for value in row) for row in rows
@@ -111,10 +123,16 @@ def shape_from_options(kind: object, options: dict[str, object]) -> dict[str, ob
     if missing := [key for key in SHAPE_FIELDS[kind] if key not in options]:
         raise ValueError(f"shape={kind} needs {' and '.join(missing)}")
     if kind in ("rectangle", "circle"):
-        return {
+        keys = SHAPE_FIELDS[kind]
+        if kind == "circle":
+            keys += tuple(key for key in BAR_FIELDS if key in options)
+        shape = {
             "type": kind,
-            **{key: _value(str(options[key]), key) for key in SHAPE_FIELDS[kind]},
+            **{key: _value(str(options[key]), key) for key in keys},
         }
+        if shape.get("bars", 0.5) % 1 == 0:
+            shape["bars"] = int(shape["bars"])
+        return shape
     key = SHAPE_FIELDS[kind][0]
     names = _RECTANGLE_KEYS if kind == "rectangles" else ("y", "z")
     rows = []
@@ -145,6 +163,23 @@ def shape_outlines(shape: dict[str, object]) -> list[list[Point]]:
         angles = [math.tau * index / 72 for index in range(72)]
         return [[(radius * math.cos(a), radius * math.sin(a)) for a in angles]]
     return _parts(shape)
+
+
+def bar_points(shape: dict[str, object]) -> list[Point]:
+    """Return y and z of the bars of a valid circle; the first is at the +z side."""
+    if "bars" not in shape:
+        return []
+    radius = shape["d"] / 2 - shape["bar_distance"]
+    angles = [math.tau * index / shape["bars"] for index in range(shape["bars"])]
+    return [(radius * math.sin(angle), radius * math.cos(angle)) for angle in angles]
+
+
+def bars_text(shape: dict[str, object]) -> str:
+    """Return the bars such as ``12 d20 = 37.70 cm2``, or an empty text."""
+    if "bars" not in shape:
+        return ""
+    area = shape["bars"] * math.pi * shape["bar_d"] ** 2 / 4 * 1e4
+    return f"{shape['bars']} d{shape['bar_d'] * 1000:g} = {area:.2f} cm2"
 
 
 def shape_centroid(shape: dict[str, object]) -> Point:
@@ -220,6 +255,22 @@ def _is_number(value: object) -> bool:
 def _check_size(value: object, name: str) -> None:
     if not _is_number(value) or value <= 0:
         raise ValueError(f"{name} must be a positive number")
+
+
+def _check_bars(shape: dict[str, object]) -> None:
+    count, diameter, distance = (shape[key] for key in BAR_FIELDS)
+    if not isinstance(count, int) or isinstance(count, bool) or not 3 <= count <= 200:
+        raise ValueError("bars must be a whole number from 3 to 200")
+    _check_size(diameter, "bar_d")
+    _check_size(distance, "bar_distance")
+    radius = shape["d"] / 2 - distance
+    if distance < diameter / 2 or radius <= 0:
+        raise ValueError(
+            "bar_distance reaches from the concrete edge to the centre of the bars: at "
+            "least half of bar_d and less than half of d"
+        )
+    if 2 * radius * math.sin(math.pi / count) < diameter * (1 - _TOLERANCE):
+        raise ValueError("The bars overlap; use fewer or thinner ones")
 
 
 def _check_rectangles(rectangles: object) -> None:
