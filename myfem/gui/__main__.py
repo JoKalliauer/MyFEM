@@ -8,14 +8,19 @@
 # 2026-11-22 18:45 CET: Copilot: Added the GUI application entry point
 # 2026-11-23 22:17 CET: Copilot: Filtered repetitive Wayland text-input warnings
 # 2026-11-27 20:17 CET: Copilot: Opens a supplied .mfs path at startup
+# 2026-12-22 17:08 CET: Claude Opus 5.6: Shows the MyFEM icon
 
+import ctypes
 import os
 import sys
 from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from myfem.gui.main_window import MainWindow
+
+_APPLICATION_ICON = Path(__file__).parent / "icons" / "myfem.ico"
 
 
 def _configure_wayland_textinput_logging() -> None:
@@ -35,9 +40,17 @@ def _configure_wayland_textinput_logging() -> None:
     os.environ["QT_LOGGING_RULES"] = f"{rules};{rule}" if rules else rule
 
 
+def _use_own_taskbar_icon() -> None:
+    """Keep Windows from showing the Python icon in the taskbar."""
+    if sys.platform == "win32":
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MyFEM.MyFEM")
+
+
 def main() -> int:
     _configure_wayland_textinput_logging()
+    _use_own_taskbar_icon()
     application = QApplication(sys.argv)
+    application.setWindowIcon(QIcon(str(_APPLICATION_ICON)))
     window = MainWindow()
     window.show()
     if len(sys.argv) > 1:

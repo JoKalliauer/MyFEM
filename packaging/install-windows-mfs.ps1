@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 15:55 CET: Claude Opus 5.6: Adds the Start menu entry and the .mfs association
+# 2026-12-22 17:08 CET: Claude Opus 5.6: Uses the MyFEM icon
 
 # Registers MyFEM for the current user; administrator rights are not needed.
 
@@ -23,6 +24,7 @@ if ($uvw) {
         throw 'uvw.exe was not found. Install uv and open a new terminal.'
     }
 }
+$icon = Join-Path $repository 'myfem\gui\icons\myfem.ico'
 $arguments = "run --project `"$repository`" myfem"
 
 $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'MyFEM.lnk'
@@ -31,14 +33,16 @@ $shortcut.TargetPath = $launcher
 $shortcut.Arguments = $arguments
 $shortcut.WorkingDirectory = [Environment]::GetFolderPath('MyDocuments')
 $shortcut.Description = 'Open and edit MyFEM command scripts'
+$shortcut.IconLocation = "$icon,0"
 $shortcut.Save()
 
 $classes = 'HKCU:\Software\Classes'
 $command = "$classes\MyFEM.mfs\shell\open\command"
-foreach ($key in $command, "$classes\.mfs\OpenWithProgids") {
+foreach ($key in $command, "$classes\MyFEM.mfs\DefaultIcon", "$classes\.mfs\OpenWithProgids") {
     if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
 }
 Set-Item -Path "$classes\MyFEM.mfs" -Value 'MyFEM command script'
+Set-Item -Path "$classes\MyFEM.mfs\DefaultIcon" -Value "`"$icon`",0"
 Set-Item -Path $command -Value "`"$launcher`" $arguments `"%1`""
 Set-Item -Path "$classes\.mfs" -Value 'MyFEM.mfs'
 New-ItemProperty -Path "$classes\.mfs\OpenWithProgids" -Name 'MyFEM.mfs' -Value '' -Force | Out-Null

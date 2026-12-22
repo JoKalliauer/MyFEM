@@ -55,6 +55,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Tests the Analysis menu, inclined supports, scaling, intersecting, and background images
 # 2026-12-22 01:56 CET: Claude Opus 5.6: Tests the support dialog of 2D models
 # 2026-12-22 15:50 CET: Claude Opus 5.6: Compares the help path independent of the OS
+# 2026-12-22 17:08 CET: Claude Opus 5.6: Tests the application icon
 
 import json
 import math
@@ -66,7 +67,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QDesktopServices, QPixmap, QWheelEvent
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -93,7 +94,10 @@ from PySide6.QtWidgets import (
 )
 
 from myfem.beam_results import read_beam_results
-from myfem.gui.__main__ import _configure_wayland_textinput_logging
+from myfem.gui.__main__ import (
+    _APPLICATION_ICON,
+    _configure_wayland_textinput_logging,
+)
 from myfem.gui.main_window import (
     MainWindow,
     _application_version,
@@ -130,6 +134,11 @@ def test_wayland_textinput_filter_respects_existing_rules(
 @pytest.fixture(scope="session")
 def qapp() -> QApplication:
     return QApplication.instance() or QApplication([])
+
+
+def test_application_icon_has_small_and_large_sizes(qapp: QApplication) -> None:
+    sizes = {size.width() for size in QIcon(str(_APPLICATION_ICON)).availableSizes()}
+    assert {16, 32, 48, 256} <= sizes
 
 
 def test_gui_command_is_saved_and_generates_json(

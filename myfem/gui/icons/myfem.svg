@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AI created the file
+Author: Claude Opus 5.6
+Copyright, License: GPLv3
+Created: 2026-12-22
+Last Changes:
+YYYY-MM-DD HH:mm CET: Author: Changes
+2026-12-22 17:08 CET: Claude Opus 5.6: Draws a simply supported beam with its moment diagram
+After a change, run: uv run python packaging/make_icon.py
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#17406d"/>
+  <g fill="#ffffff">
+    <rect x="4" y="12" width="56" height="5"/>
+    <path d="M12 16 L20 28 H4 Z"/>
+    <path d="M52 16 L60 28 H44 Z"/>
+  </g>
+  <path d="M8 36 H56 Q32 76 8 36 Z" fill="#ffa62b"/>
+</svg>

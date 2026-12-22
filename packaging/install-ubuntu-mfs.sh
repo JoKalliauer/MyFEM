@@ -4,6 +4,7 @@
 # Created: 2026-11-27
 # Last Changes:
 # 2026-12-03 22:22 CET: qwen3.5:9b(local): Added Ubuntu MIME association installer
+# 2026-12-22 17:08 CET: Claude Opus 5.6: Uses the MyFEM icon
 
 set -eu
 
@@ -21,6 +22,7 @@ Type=Application
 Name=MyFEM
 Comment=Open and edit MyFEM command scripts
 Exec=$REPOSITORY_DIR/run_myfem.sh %F
+Icon=$REPOSITORY_DIR/myfem/gui/icons/myfem.svg
 Terminal=false
 Categories=Science;Engineering;
 MimeType=application/x-myfem-mfs;
