@@ -31,6 +31,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Solves inclined supports in their own axes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Prints the deflection line of each beam
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Warns about sections with a product of inertia
+# 2026-12-23 22:24 CET: Claude Opus 5.6: Solves distributed loads in local axes and per projected length
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -43,6 +44,7 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 
+from myfem.distributed_loads import with_true_lengths
 from myfem.section_shapes import section_warnings
 from myfem.structural_options import (
     STRAIN_LOADS,
@@ -52,6 +54,7 @@ from myfem.structural_options import (
     validate_beam_options,
     validate_beddings,
     validate_conventions,
+    validate_distributed_load,
     validate_imperfections,
     validate_influence_lines,
     validate_load_height,
@@ -947,7 +950,9 @@ def _load_height_stiffness(part, beam: dict, offset: float, combination: dict):
         factor = combination["cases"].get(load.get("case"), 0.0)
         if not height or not factor or load.get("beam") != beam["id"]:
             continue
-        along = axis["XYZ".index(load["direction"][1])]
+        # Local loads are perpendicular to the beam.
+        name = load["direction"][1]
+        along = axis["XYZ".index(name)] if name.isupper() else 0.0
         # Twisting moves the load by -height * twist^2 / 2 against its direction.
         effect = -height * factor * np.sqrt(max(0.0, 1.0 - along**2))
         if load["type"] == "beam_point":
@@ -2491,7 +2496,6 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
         elif load_type == "beam_distributed":
             if (
                 load.get("beam") not in beams_by_id
-                or direction not in ("FX", "FY", "FZ")
                 or not isinstance(load.get("case"), str)
                 or any(
                     not finite_number(load.get(key))
@@ -2504,9 +2508,10 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
                 )
             ):
                 raise TypeError(
-                    "Each distributed load must specify a valid beam and force-axis "
-                    "direction, values, positions, and case"
+                    "Each distributed load must specify a valid beam, values, "
+                    "positions, and case"
                 )
+            validate_distributed_load(load)
         elif load_type == "self_weight":
             validate_self_weight(load, beams, data.get("sections", []))
         elif load_type in STRAIN_LOADS:
@@ -2675,6 +2680,7 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
     data = _ensure_precision(data)
     data = _ensure_default_combination(data)
     data, combination_comment = _strip_combination_metadata(data)
+    data = with_true_lengths(data)
 
     now = datetime.now().astimezone()
     model_data = json.dumps(data, allow_nan=False, separators=(",", ":"))

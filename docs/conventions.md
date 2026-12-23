@@ -15,6 +15,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
 2026-12-22 02:11 CET: Claude Opus 5.6: Documents deflections, envelopes, and the diagram scale
 2026-12-22 09:39 CET: Claude Opus 5.6: Documents the axes of section shapes
+2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -45,6 +46,16 @@ when the beam rotation is zero.
 Shapes use the local axes y and z. Seen along the beam from its start to its end, y
 points right and z down. For beams in the x-z plane, z lies in the plane and y is
 normal to it; for beams in the x-y plane, y lies in the plane and z is normal to it.
+
+## Distributed loads
+
+`FX`, `FY`, and `FZ` are global directions; `Fy` and `Fz` are the local axes of the beam.
+In the x-z plane, `Fz` is perpendicular to the beam and positive towards the reference
+fiber. In the x-y plane, `Fy` is perpendicular to the beam; for a beam directed
+left-to-right, it is positive upwards. Reversing the beam reverses these directions.
+
+Values refer to the true beam length. With `reference=projected`, they refer to
+`length * sin(angle between beam and load)`.
 
 ## 2D supports
 

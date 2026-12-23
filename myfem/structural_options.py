@@ -16,6 +16,7 @@
 # 2026-12-22 01:09 CET: Claude Opus 5.6: Validates web areas and shear areas
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Validates support rotations and background images
 # 2026-12-22 09:38 CET: Claude Opus 5.6: Validates section shapes
+# 2026-12-23 22:24 CET: Claude Opus 5.6: Validates local and projected distributed loads
 
 """Shared validation of optional structural model fields.
 
@@ -37,6 +38,10 @@ STRAIN_LOADS = {
 }
 SECTION_COMPONENTS = ("N", "Vy", "Vz", "T", "My", "Mz")
 REACTION_COMPONENTS = ("FX", "FY", "FZ", "MX", "MY", "MZ")
+# Upper case: global axes; lower case: local beam axes.
+DISTRIBUTED_DIRECTIONS = ("FX", "FY", "FZ", "Fy", "Fz")
+# Distributed loads act per true beam length or per length seen along the load.
+LOAD_REFERENCES = ("beam", "projected")
 _IMPERFECTION_FIELDS = {
     "sway": ("direction",),
     "bow": ("beam", "direction"),
@@ -438,13 +443,31 @@ def _check_influence_reaction(
         raise ValueError(f"Node {line['node']!r} has no support reaction {component}")
 
 
+def validate_distributed_load(load: dict[str, object]) -> None:
+    """Check the direction and the reference length of a distributed load."""
+    if load.get("direction") not in DISTRIBUTED_DIRECTIONS:
+        raise ValueError(
+            "Distributed load direction must be FX, FY, or FZ (global), or Fy or Fz "
+            "(local beam axes)"
+        )
+    if load.get("reference", "beam") not in LOAD_REFERENCES:
+        raise ValueError("Distributed load reference must be beam or projected")
+    if load.get("reference") == "projected" and load["direction"][1].islower():
+        raise ValueError(
+            "reference=projected needs a global direction (FX, FY, or FZ); local loads "
+            "are perpendicular to the beam and refer to its true length"
+        )
+
+
 def validate_load_height(load: dict[str, object]) -> None:
     """Check the optional height of a load above the shear centre."""
     if "height" not in load:
         return
-    if load.get("type") not in ("beam_point", "beam_distributed") or load.get(
-        "direction"
-    ) not in ("FX", "FY", "FZ"):
+    allowed = {
+        "beam_point": ("FX", "FY", "FZ"),
+        "beam_distributed": DISTRIBUTED_DIRECTIONS,
+    }
+    if load.get("direction") not in allowed.get(load.get("type"), ()):
         raise ValueError("Only point and distributed forces on beams accept a height")
     if not _is_finite_number(load["height"]):
         raise ValueError("The load height must be a finite number")

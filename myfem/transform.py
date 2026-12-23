@@ -9,6 +9,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Scales objects and turns supports into inclined ones
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Understands formulas in scripts
+# 2026-12-23 22:24 CET: Claude Opus 5.6: Turns local and projected distributed loads
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -331,10 +332,29 @@ def _support_tokens(
     ]
 
 
-def _turned_loads(
-    tokens: list[str], motion: Transformation, default: str
+def _turned_local_load(
+    tokens: list[str],
+    motion: Transformation,
+    old_axes: tuple[Vector, ...],
+    new_axes: tuple[Vector, ...],
 ) -> list[list[str]]:
-    """Return the load commands for the global components of a turned load."""
+    """Return a load in local axes, which can turn over or swap with the beam."""
+    options = dict(token.split("=", 1) for token in tokens[3:])
+    force = motion.turned(old_axes["xyz".index(options["direction"][1])])
+    parts = [
+        (f"F{name}", _dot(force, axis))
+        for name, axis in zip("yz", new_axes[1:], strict=True)
+    ]
+    return _load_parts(tokens, [part for part in parts if abs(part[1]) > 1e-12])
+
+
+def _turned_loads(
+    tokens: list[str], motion: Transformation, default: str, along: Vector | None
+) -> list[list[str]]:
+    """Return the load commands for the global components of a turned load.
+
+    ``along`` is the direction of the loaded beam before the motion.
+    """
     options = dict(token.split("=", 1) for token in tokens[3:])
     direction = options.get("direction", default)
     unit = tuple(float(axis == direction[1].lower()) for axis in _AXES)
@@ -344,6 +364,17 @@ def _turned_loads(
         for axis, factor in zip(_AXES, turned, strict=True)
         if abs(factor) > 1e-12
     ]
+    if len(parts) > 1 and options.get("reference") == "projected":
+        # The components have other projected lengths, so use the true length.
+        share = math.hypot(*_cross(along, unit))
+        parts = [(name, share * factor) for name, factor in parts]
+        tokens = [token for token in tokens if token != "reference=projected"]
+    return _load_parts(tokens, parts)
+
+
+def _load_parts(tokens: list[str], parts: list[tuple[str, float]]) -> list[list[str]]:
+    """Return one load command for each direction and its share of the load."""
+    options = dict(token.split("=", 1) for token in tokens[3:])
     if len(parts) > 1 and option_number(options.get("height", "0"), "height"):
         raise ValueError(
             f"A load with height on beam {tokens[2]} would become inclined, which "
@@ -356,7 +387,7 @@ def _turned_loads(
             for key in ("value", "value_start", "value_end")
             if key in options
         }
-        if name != direction:
+        if name != options.get("direction", "FZ"):
             values["direction"] = name
         result.append(_with_options(tokens, values))
     return result
@@ -490,9 +521,16 @@ class _Transformer:
                     ),
                 ]
             ]
+        axes = self.axes(tokens[2]) if kind in ("point", "distributed") else None
+        options = dict(token.split("=", 1) for token in tokens[3:])
+        if options.get("direction") in ("Fy", "Fz"):
+            # Like gradients, local loads belong to the beam.
+            return _turned_local_load(
+                tokens, motion, axes, self.axes(tokens[2], motion)
+            )
         if self.loads == "keep":
             return [tokens]
-        return _turned_loads(tokens, motion, "FZ")
+        return _turned_loads(tokens, motion, "FZ", axes and axes[0])
 
     def check_axes(self, motion: Transformation) -> None:
         """Warn about beams whose cross section cannot turn with them."""

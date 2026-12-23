@@ -94,6 +94,11 @@ def test_load_height_is_independent_of_the_beam_direction(tmp_path: Path) -> Non
         f"{IPE300}{FORK}load distributed B1 value_start=-1 value_end=-1 height=0.15\n"
         "analysis buckling=1\n",
     )
+    local = _run(
+        tmp_path,
+        f"{IPE300}{FORK}load distributed B1 direction=Fz value_start=1 value_end=1 "
+        "height=0.15\nanalysis buckling=1\n",
+    )
     vertical = _run(
         tmp_path,
         f"{IPE300}node N1 x=0 z=0\nnode N2 x=0 z={LENGTH}\nbeam B1 N2 N1\n"
@@ -103,6 +108,7 @@ def test_load_height_is_independent_of_the_beam_direction(tmp_path: Path) -> Non
         "analysis buckling=1\n",
     )
     assert up.modes[0].factor == pytest.approx(down.modes[0].factor)
+    assert local.modes[0].factor == pytest.approx(down.modes[0].factor)
     assert vertical.modes[0].factor == pytest.approx(down.modes[0].factor, rel=1e-4)
 
 

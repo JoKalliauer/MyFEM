@@ -23,6 +23,7 @@
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Exports shear areas
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Rejects inclined supports
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Exports the bars of concrete circles with QC
+# 2026-12-23 22:24 CET: Claude Opus 5.6: Converts projected and local distributed loads
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -36,7 +37,8 @@ Conventions, matched to the MyFEM/PyNite model:
 * SI input is converted to the SOFiSTiK defaults: m, kN, kN/m, kNm, MPa, kN/m3.
   Units are written explicitly in brackets where they are not meters.
 * All loads act in global directions (PXX, PYY, PZZ, MXX, MYY, MZZ) and
-  distributed loads refer to the true beam length, as in PyNite.
+  distributed loads refer to the true beam length, as in PyNite. Loads per
+  projected length and in local beam axes are converted.
 * Beam point loads are exported as nodal loads at an inserted node that splits
   the beam, so no beam point-load syntax is needed.
 * Self-weight is not applied (no FAKG), consistent with the PyNite export.
@@ -373,6 +375,15 @@ def convert_model(data: object) -> str:
                 < length * (1 - _RELATIVE_TOLERANCE)
             ):
                 split_positions[load["beam"]].add(position)
+    loads = [
+        part
+        for load in loads
+        for part in (
+            _global_loads(load, beam_geometry[load["beam"]][0])
+            if load["type"] == "beam_distributed"
+            else [load]
+        )
+    ]
 
     material_numbers = {
         material_id: index for index, material_id in enumerate(sorted(materials), 1)
@@ -502,8 +513,13 @@ def _validate_load(
         beam = beam_geometry.get(load.get("beam"))
         if beam is None:
             raise ValueError(f"{kind} references an unknown beam")
-        if direction not in ("FX", "FY", "FZ"):
+        if direction not in ("FX", "FY", "FZ", "Fy", "Fz"):
             raise ValueError(f"{kind} has an invalid direction {direction!r}")
+        reference = load.get("reference", "beam")
+        if reference not in ("beam", "projected") or (
+            reference == "projected" and direction in ("Fy", "Fz")
+        ):
+            raise ValueError(f"{kind} has an invalid reference {reference!r}")
         _number(load, "value_start", kind)
         _number(load, "value_end", kind)
         start = _number(load, "position_start", kind)
@@ -515,6 +531,37 @@ def _validate_load(
             )
     else:
         raise ValueError(f"Unsupported load type: {load_type!r}")
+
+
+def _global_loads(load: dict[str, object], x: Vector) -> list[dict[str, object]]:
+    """Return a load per true beam length in global directions.
+
+    ``x`` is the direction of the loaded beam.
+    """
+    direction = str(load["direction"])
+    if load.get("reference") == "projected":
+        unit = tuple(float(axis == direction[1]) for axis in "XYZ")
+        across = _cross(x, unit)
+        shares = {direction: math.sqrt(_dot(across, across))}
+    elif direction in ("Fy", "Fz"):
+        y = _pynite_local_y(x)
+        axis = y if direction == "Fy" else _cross(x, y)
+        shares = {
+            f"F{name}": share
+            for name, share in zip("XYZ", axis, strict=True)
+            if abs(share) > 1e-12
+        }
+    else:
+        return [load]
+    return [
+        {
+            **load,
+            "direction": name,
+            "value_start": share * float(load["value_start"]),
+            "value_end": share * float(load["value_end"]),
+        }
+        for name, share in shares.items()
+    ]
 
 
 def _aqua_lines(

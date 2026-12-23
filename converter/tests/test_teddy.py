@@ -17,6 +17,7 @@
 
 import json
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -443,3 +444,31 @@ def test_bars_that_cannot_be_exported_are_reported() -> None:
     text = convert_model(model)
     assert "BARS NOT EXPORTED" in text
     assert "QUER 1 MNR 1" in text
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    (
+        ({"direction": "FZ", "reference": "projected"}, {"PZZ": 0.8}),
+        ({"direction": "Fz"}, {"PXX": 0.6, "PZZ": 0.8}),
+        ({"direction": "Fy"}, {"PYY": 1.0}),
+    ),
+)
+def test_snow_and_wind_become_global_loads(
+    options: dict[str, str], expected: dict[str, float]
+) -> None:
+    model = _model()
+    model["nodes"][0] = {"id": "N2", "x": 8, "y": 0, "z": -6}
+    model["beams"][0]["length"] = 10.0
+    load = {"type": "beam_distributed", "beam": "B1", "case": "default"}
+    load |= {"value_start": 1000.0, "value_end": 1000.0}
+    model["loads"] = [load | {"position_start": 0.0, "position_end": 10.0} | options]
+    records = re.findall(r"TYP (P\w+) PA (\S+)\[kN/m\]", convert_model(model))
+    assert {name: float(value) for name, value in records} == pytest.approx(expected)
+
+
+def test_a_projected_local_load_is_rejected() -> None:
+    model = _model()
+    model["loads"][0] |= {"direction": "Fz", "reference": "projected"}
+    with pytest.raises(ValueError, match="invalid reference"):
+        convert_model(model)

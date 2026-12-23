@@ -7,6 +7,7 @@ Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
 2026-12-22 00:06 CET: Claude Opus 5.6: Documents the load height
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
+2026-12-23 22:26 CET: Claude Opus 5.6: Documents snow and wind loads
 )
 
 # `load node`
@@ -37,7 +38,7 @@ Directions are global axes. `case` defaults to `default`.
 Adds a distributed load to an existing beam.
 
 ```text
-load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 [position_start=S1] [position_end=S2] [case=CASE] [height=HEIGHT]
+load distributed BEAM [direction=DIRECTION] [reference=REFERENCE] value_start=VALUE1 value_end=VALUE2 [position_start=S1] [position_end=S2] [case=CASE] [height=HEIGHT]
 ```
 
 `position_start` defaults to `0`, `position_end` defaults to the beam length,
@@ -45,7 +46,8 @@ load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 
 
 | Option | Unit | Required | Default |
 |---|---:|---:|---|
-| `direction` | `FX`, `FY`, or `FZ` | no | `FZ` |
+| `direction` | `FX`, `FY`, `FZ` (global), `Fy`, or `Fz` (local) | no | `FZ` |
+| `reference` | `beam` or `projected` | no | `beam` |
 | `value_start` | N/m | yes | none |
 | `value_end` | N/m | yes | none |
 | `position_start` | m | no | `0` |
@@ -53,6 +55,35 @@ load distributed BEAM [direction=DIRECTION] value_start=VALUE1 value_end=VALUE2 
 | `case` | text | no | `default` |
 
 PyNite does not support distributed moment loads on a beam.
+
+## Snow: load per projected length
+
+With `reference=projected`, the values refer to the length of the beam seen in the
+direction of the load: for `FZ` in the x-z view, to the horizontal length.
+
+```text
+load distributed B1 reference=projected value_start=1000 value_end=1000
+```
+
+On a rafter that is 8 m wide and 6 m high (10 m long), this gives 8 kN in total, not
+10 kN. A beam parallel to the load, such as a column under snow, gets no load.
+`position_start` and `position_end` are still measured along the beam. The option
+needs a global direction. The generated `.py` file contains the values converted to the
+true beam length.
+
+## Wind: load perpendicular to the beam
+
+`Fz` and `Fy` (lower case) are the [local axes](../conventions.md#distributed-loads) of
+the beam. In the x-z view, use `Fz`; in the x-y view, `Fy`. The load stays perpendicular
+to the beam at every slope, and its values refer to the true beam length.
+
+```text
+load distributed B1 direction=Fz value_start=800 value_end=800
+```
+
+In the x-z view, positive values act towards the dashed reference fiber; use negative
+values for suction on the other side. When beams are copied, rotated, or mirrored, local
+loads always turn with them.
 
 # Load height
 

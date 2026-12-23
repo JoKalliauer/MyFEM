@@ -35,6 +35,7 @@
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Adds section shapes
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Reduces the area of the default section to 1e4 m²
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Adds bars in circular sections
+# 2026-12-23 22:24 CET: Claude Opus 5.6: Adds distributed loads in local axes and per projected length
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -67,6 +68,7 @@ from myfem.structural_options import (
     validate_beam_options,
     validate_beddings,
     validate_conventions,
+    validate_distributed_load,
     validate_imperfections,
     validate_influence_lines,
     validate_load_height,
@@ -633,7 +635,7 @@ def split_beams_at_node(
                     "position_end",
                     "case",
                 ),
-                ("height",),
+                ("height", "reference"),
             )
             value_start = _number(options["value_start"], "value_start")
             value_end = _number(options["value_end"], "value_end")
@@ -1262,18 +1264,23 @@ class CommandScript:
         options = _required(
             _parse_options(args[2:]),
             ("value_start", "value_end"),
-            ("direction", "position_start", "position_end", "case", "height"),
+            (
+                *("direction", "reference", "position_start", "position_end"),
+                *("case", "height"),
+            ),
         )
         beam = self._find(self._beams, args[1], "beam")
         direction = _identifier(options.get("direction", "FZ"), "direction")
-        if direction not in ("FX", "FY", "FZ"):
-            raise ValueError("Distributed load direction must be FX, FY, or FZ")
         case = _identifier(options.get("case", "default"), "case")
         load: dict[str, object] = {
             "type": "beam_distributed",
             "beam": args[1],
             "direction": direction,
         }
+        reference = options.get("reference", "beam")
+        if reference != "beam":
+            load["reference"] = reference
+        validate_distributed_load(load)
         for key in ("value_start", "value_end"):
             load[key] = _number(options[key], key)
         load["position_start"] = _number(
@@ -1515,7 +1522,8 @@ def is_planar(data: dict[str, object], plane: str) -> bool:
     axis = "y" if plane == "xz" else "z"
     turning = {f"R{other}" for other in "XYZ" if other != axis.upper()}
     outside = {f"D{axis.upper()}", *turning}
-    forces = {f"F{axis.upper()}", *(f"M{name[1]}" for name in turning)}
+    # The local axis of the same name is normal to the plane as well.
+    forces = {f"F{axis.upper()}", f"F{axis}", *(f"M{name[1]}" for name in turning)}
 
     def records(key: str) -> list[dict[str, object]]:
         value = data.get(key)
@@ -1686,11 +1694,14 @@ def model_to_commands(data: object) -> str:
                 f"case={identifier(load, 'case', kind)}",
             ]
         elif load_type == "beam_distributed":
+            validate_distributed_load(load)
+            projected = load.get("reference") == "projected"
             tokens = [
                 "load",
                 "distributed",
                 identifier(load, "beam", kind),
                 f"direction={identifier(load, 'direction', kind)}",
+                *(["reference=projected"] if projected else []),
                 option(load, "value_start", kind),
                 option(load, "value_end", kind),
                 option(load, "position_start", kind),

@@ -7,6 +7,7 @@ Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
 2026-12-22 00:06 CET: Claude Opus 5.6: Documents the load height
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
+2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
 )
 
 # `loads`
@@ -24,8 +25,10 @@ Contains nodal loads, point loads on beams, and distributed beam loads.
 For `node` and `beam_point`, `direction` is one of `FX`, `FY`, `FZ`, `MX`,
 `MY`, or `MZ`; directions refer to global axes. `value` uses N for forces and
 N·m for moments. A beam point load's `position` (m) is measured from the beam
-start. `beam_distributed` supports `FX`, `FY`, and `FZ`; its values use N/m and
-its positions use m. Every load requires a string `case`. Distributed moments
+start. `beam_distributed` supports the global directions `FX`, `FY`, and `FZ`, and
+the local beam axes `Fy` and `Fz`; its values use N/m and its positions use m. With
+a global direction, the optional `"reference": "projected"` relates the values to the
+projected length, see [snow loads](../mfs/load.md#snow-load-per-projected-length). Every load requires a string `case`. Distributed moments
 are not supported by PyNite.
 
 Point and distributed forces on beams accept an optional `height` (m), see

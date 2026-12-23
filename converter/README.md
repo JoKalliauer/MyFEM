@@ -48,7 +48,8 @@ Conventions:
 * SI values are converted to m, kN, kN/m, kNm, MPa, and kN/m3; units are
   written in brackets.
 * Loads act in global directions (`PXX`, `PYY`, `PZZ`, `MXX`, `MYY`, `MZZ`);
-  distributed loads refer to the true beam length, as in PyNite.
+  distributed loads refer to the true beam length, as in PyNite. Loads per projected
+  length and in local beam axes are converted.
 * A point load inside a beam splits that beam into several `STAB` elements at
   an inserted node and is applied as a nodal load.
 * Self-weight is not applied, matching the PyNite export.

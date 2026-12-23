@@ -34,6 +34,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Draws inclined supports and a background image
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Draws deflections, values, and envelopes; all beams share one scale
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Hides parts of the drawing and zooms to the model
+# 2026-12-23 22:25 CET: Claude Opus 5.6: Draws distributed loads in local axes and per projected length
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -67,8 +68,9 @@ from PySide6.QtWidgets import (
 
 from myfem.beam_results import Deflections
 from myfem.buckling_results import BucklingShape
-from myfem.structural_options import STRAIN_LOADS
-from myfem.transform import support_axes
+from myfem.distributed_loads import beam_axes
+from myfem.structural_options import STRAIN_LOADS, validate_distributed_load
+from myfem.transform import Vector, support_axes
 
 # Parts of the drawing that can be hidden, with their names in the View menu.
 VIEW_PARTS = {
@@ -160,6 +162,7 @@ class ModelCanvas2D(QGraphicsView):
         self._background: tuple[QPixmap, float, float, float, float] | None = None
         self._beam_hinges: dict[str, tuple[bool, bool]] = {}
         self._loads: list[dict[str, object]] = []
+        self._local_axes: dict[str, tuple[Vector, Vector, Vector]] = {}
         self._support_reactions: dict[str, tuple[float, float]] = {}
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
         self._lower_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
@@ -333,6 +336,8 @@ class ModelCanvas2D(QGraphicsView):
                 hinge in record.get("releases_end", []),
             )
 
+        self._local_axes = beam_axes(model)
+
         support_records = model.get("supports")
         if not isinstance(support_records, list):
             raise TypeError("Model supports must be a list")
@@ -406,7 +411,6 @@ class ModelCanvas2D(QGraphicsView):
                 if (
                     not isinstance(beam_id, str)
                     or beam_id not in beam_ids
-                    or direction not in ("FX", "FY", "FZ")
                     or not isinstance(case, str)
                     or any(
                         not self._is_number(record.get(key))
@@ -420,8 +424,9 @@ class ModelCanvas2D(QGraphicsView):
                 ):
                     raise TypeError(
                         "Each distributed load must define a valid beam, "
-                        "force-axis values, and positions"
+                        "values, and positions"
                     )
+                validate_distributed_load(record)
             elif load_type in STRAIN_LOADS:
                 if record.get("beam") not in beam_ids:
                     raise TypeError("Each beam load must reference a valid beam")
@@ -685,17 +690,7 @@ class ModelCanvas2D(QGraphicsView):
                             position, str(load["direction"]), float(load["value"])
                         )
                     else:
-                        self._draw_distributed_load(
-                            str(load["beam"]),
-                            str(load["direction"]),
-                            float(load["value_start"]),
-                            float(load["value_end"]),
-                            float(load["position_start"]),
-                            float(load["position_end"]),
-                            str(load["case"]),
-                            start,
-                            end,
-                        )
+                        self._draw_distributed_load(load, start, end)
                     break
 
         self._draw_hinges()
@@ -1094,17 +1089,12 @@ class ModelCanvas2D(QGraphicsView):
         )
 
     def _draw_distributed_load(
-        self,
-        _beam_id: str,
-        direction: str,
-        value_start: float,
-        value_end: float,
-        position_start: float,
-        position_end: float,
-        _case: str,
-        start: QPointF,
-        end: QPointF,
+        self, load: dict[str, object], start: QPointF, end: QPointF
     ) -> None:
+        direction = str(load["direction"])
+        value_start, value_end = float(load["value_start"]), float(load["value_end"])
+        position_start = float(load["position_start"])
+        position_end = float(load["position_end"])
         dx = end.x() - start.x()
         dz = end.y() - start.y()
         length = math.hypot(dx, dz)
@@ -1136,7 +1126,7 @@ class ModelCanvas2D(QGraphicsView):
         max_value = max(abs(value_start), abs(value_end))
         arrow_count = max(2, min(8, round(span / 45.0)))
         tail_points: list[QPointF] = []
-        screen_vector = self._projected_load_vector(direction)
+        screen_vector = self._distributed_load_vector(load)
         for index in range(arrow_count):
             fraction = index / (arrow_count - 1) if arrow_count > 1 else 0.5
             point = QPointF(
@@ -1262,6 +1252,8 @@ class ModelCanvas2D(QGraphicsView):
             if value_start != value_end
             else f"{direction} {signed_start} {unit}"
         )
+        if load.get("reference") == "projected":
+            label_text += " (projected)"
         label = self._add_label(label_text, "load_values")
         label.setBrush(QColor(_LOAD_COLOR))
         label.setPos(midpoint.x() + 6, midpoint.y() - 28)
@@ -1272,6 +1264,19 @@ class ModelCanvas2D(QGraphicsView):
 
     def _draw_nodal_load(self, position: QPointF, direction: str, value: float) -> None:
         self._draw_point_load(position, direction, value)
+
+    def _distributed_load_vector(
+        self, load: dict[str, object]
+    ) -> tuple[float, float] | None:
+        """Return the direction on the screen, or None if it is normal to the view."""
+        direction = str(load["direction"])
+        if direction not in ("Fy", "Fz"):
+            return self._projected_load_vector(direction)
+        axes = self._local_axes[str(load["beam"])]
+        axis = axes["xyz".index(direction[1])]
+        across, down = axis[0], axis[2] if self._view_plane == "xz" else -axis[1]
+        length = math.hypot(across, down)
+        return (across / length, down / length) if length > 1e-9 else None
 
     def _projected_load_vector(self, direction: str) -> tuple[float, float] | None:
         if direction == "FX":
@@ -1712,7 +1717,7 @@ class ModelCanvas2D(QGraphicsView):
             loaded_end.y() - loaded_start.y(),
         )
         arrow_count = max(2, min(8, round(span / 45.0)))
-        direction = str(load["direction"])
+        screen_vector = self._distributed_load_vector(load)
         nearest: float | None = None
         for index in range(arrow_count):
             fraction = index / (arrow_count - 1) if arrow_count > 1 else 0.5
@@ -1724,7 +1729,6 @@ class ModelCanvas2D(QGraphicsView):
             sign = 1.0 if value >= 0 else -1.0
             relative_length = abs(value) / max_value if max_value != 0 else 1.0
             arrow_length = _LOAD_ARROW_LENGTH * max(0.35, relative_length)
-            screen_vector = self._projected_load_vector(direction)
             if screen_vector is None:
                 if (
                     math.hypot(position.x() - point.x(), position.y() - point.y())

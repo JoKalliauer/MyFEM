@@ -51,6 +51,7 @@
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Exports forces to INCA2 and edits the bars of circles
 # 2026-12-23 00:55 CET: Claude Opus 5.6: Exports plane frames to IQ 100
 # 2026-12-23 22:19 CET: Claude Opus 5.6: Adds redo and help for the current command (F1)
+# 2026-12-23 22:25 CET: Claude Opus 5.6: Offers snow and wind loads in the load dialogs
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -192,6 +193,7 @@ from myfem.structural_options import (
     analysis_order,
     buckling_mode_count,
     plastic_analysis,
+    validate_distributed_load,
 )
 from myfem.transform import (
     Transformation,
@@ -356,6 +358,29 @@ def _number_field(
     return field
 
 
+def _add_distributed_directions(
+    box: QComboBox, model: dict[str, object], two_dimensional: bool, current: str = ""
+) -> None:
+    """Offer global directions and the local axes; in 2D only the one in the plane."""
+    for name in ("FZ", "FX", "FY"):
+        box.addItem(name, name)
+    in_plane = "Fz" if model["view_plane"] == "xz" else "Fy"
+    for name in ("Fz", "Fy"):
+        if not two_dimensional or name in (in_plane, current):
+            box.addItem(f"{name} (perpendicular to beam)", name)
+
+
+def _projected_box(checked: bool) -> QCheckBox:
+    box = QCheckBox("Per projected length (snow)")
+    box.setObjectName("load_projected")
+    box.setChecked(checked)
+    box.setToolTip(
+        "The values refer to the length seen in the direction of the load, such as "
+        "the horizontal length for FZ, instead of the length of the beam."
+    )
+    return box
+
+
 def _load_height_field(value: float) -> QDoubleSpinBox:
     field = _number_field(float(value))
     field.setObjectName("load_height")
@@ -391,10 +416,13 @@ def _distributed_load_command(
     position_end: float,
     beam_length: float,
     include_default_direction: bool = False,
+    projected: bool = False,
 ) -> str:
     options = []
     if direction != "FZ" or include_default_direction:
         options.append(f"direction={direction}")
+    if projected:
+        options.append("reference=projected")
     options.extend(
         (
             f"value_start={_format_number(value_start)}",
@@ -4046,8 +4074,7 @@ class MainWindow(QMainWindow):
         beam_ids = _record_ids(model, "beams")
         if not isinstance(beam_id, str) or beam_id not in beam_ids:
             raise TypeError("The distributed load must reference a beam")
-        if direction not in ("FX", "FY", "FZ"):
-            raise TypeError("The distributed load direction must be FX, FY, or FZ")
+        validate_distributed_load(load)
 
         beam = QComboBox()
         beam.setObjectName("edit_load_beam")
@@ -4055,8 +4082,16 @@ class MainWindow(QMainWindow):
         beam.setCurrentText(beam_id)
         load_direction = QComboBox()
         load_direction.setObjectName("edit_load_direction")
-        load_direction.addItems(("FZ", "FX", "FY"))
-        load_direction.setCurrentText(direction)
+        two_dimensional = self._plane_if_2d(model) is not None
+        _add_distributed_directions(load_direction, model, two_dimensional, direction)
+        load_direction.setCurrentIndex(load_direction.findData(direction))
+        projected = _projected_box(load.get("reference") == "projected")
+
+        def update_projected() -> None:
+            projected.setEnabled(load_direction.currentData()[1].isupper())
+
+        load_direction.currentIndexChanged.connect(update_projected)
+        update_projected()
 
         value_start = _number_field(float(load["value_start"]))
         value_start.setObjectName("edit_load_value_start")
@@ -4075,6 +4110,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(dialog)
         form.addRow("Beam", beam)
         form.addRow("Direction", load_direction)
+        form.addRow(projected)
         form.addRow("Start value (N/m)", value_start)
         form.addRow("End value (N/m)", value_end)
         form.addRow("Start position (m)", position_start)
@@ -4093,7 +4129,7 @@ class MainWindow(QMainWindow):
 
         command = _distributed_load_command(
             beam.currentText(),
-            load_direction.currentText(),
+            load_direction.currentData(),
             value_start.value(),
             value_end.value(),
             position_start.value(),
@@ -4108,6 +4144,7 @@ class MainWindow(QMainWindow):
             include_default_direction=self._load_has_explicit_option(
                 load_index, "direction", "FZ"
             ),
+            projected=projected.isEnabled() and projected.isChecked(),
         )
         if height.value():
             command += f" height={_format_number(height.value())}"
@@ -4381,6 +4418,7 @@ class MainWindow(QMainWindow):
         target.setObjectName("load_target")
         direction = QComboBox()
         direction.setObjectName("load_direction")
+        projected = _projected_box(False)
         value_start_label = QLabel("Start value (N)")
         value_start = _number_field(10_000)
         value_start.setObjectName("load_value_start")
@@ -4409,6 +4447,7 @@ class MainWindow(QMainWindow):
         form.addRow(target_label, target)
         direction_label = QLabel("Direction")
         form.addRow(direction_label, direction)
+        form.addRow(projected)
         form.addRow(value_start_label, value_start)
         form.addRow(value_end_label, value_end)
         form.addRow(position_start_label, position_start)
@@ -4423,6 +4462,7 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
 
+        two_dimensional = self._plane_if_2d(model) is not None
         gradient_axis = "z" if model.get("view_plane") == "xz" else "y"
 
         def update_target_length() -> None:
@@ -4452,11 +4492,11 @@ class MainWindow(QMainWindow):
             target.clear()
             target.addItems(node_ids if is_node else beam_ids)
             direction.clear()
-            direction.addItems(
-                ("FZ", "FX", "FY", "MX", "MY", "MZ")
-                if not (is_distributed or is_self_weight)
-                else ("FZ", "FX", "FY")
-            )
+            if is_distributed:
+                _add_distributed_directions(direction, model, two_dimensional)
+            else:
+                moments = () if is_self_weight else ("MX", "MY", "MZ")
+                direction.addItems(("FZ", "FX", "FY", *moments))
             if is_self_weight:
                 in_xy = model.get("view_plane") == "xy"
                 direction.setCurrentText("FY" if in_xy else "FZ")
@@ -4483,6 +4523,8 @@ class MainWindow(QMainWindow):
             moment = direction.currentText().startswith("M")
             kind = load_type.currentData()
             has_height = kind in ("point", "distributed") and not moment
+            projected.setVisible(kind == "distributed")
+            projected.setEnabled(direction.currentText()[1:2].isupper())
             height.setVisible(has_height)
             height_label.setVisible(has_height)
             if kind == "self_weight":
@@ -4543,12 +4585,13 @@ class MainWindow(QMainWindow):
         else:
             command = _distributed_load_command(
                 target.currentText(),
-                direction.currentText(),
+                direction.currentData(),
                 value_start.value(),
                 value_end.value(),
                 position_start.value(),
                 position_end.value(),
                 beam_length(target.currentText()),
+                projected=projected.isEnabled() and projected.isChecked(),
             )
         moment = direction.currentText().startswith("M")
         if height.value() and load_kind in ("point", "distributed") and not moment:

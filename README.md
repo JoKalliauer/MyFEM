@@ -159,8 +159,10 @@ The toolbar provides **New**, **Open**, **Save**, **Undo**, **Redo**, **Node**, 
 **Support**, **Load**, and **Calculate**. Load opens a dialog for nodal loads,
 point loads on a beam, or distributed beam loads. Nodal and beam point loads
 support all three global force axes and all three global moment axes. Distributed
-loads support the three global force axes; PyNite does not support distributed
-moments. The Help menu contains
+loads support the three global force axes, [snow per projected
+length](./docs/mfs/load.md#snow-load-per-projected-length), and [wind perpendicular to
+the beam](./docs/mfs/load.md#wind-load-perpendicular-to-the-beam); PyNite does not
+support distributed moments. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
 dialog. Press
@@ -214,7 +216,8 @@ menu changes the selection, or the whole model if nothing is selected:
   rest. Existing beams, supports, and equal loads at shared nodes are not doubled.
 * Supports, bedding, and loads can turn with the objects, keep their global
   directions, or be left out of the copy. Supports become inclined where needed.
-  Bedding cannot be inclined; MyFEM then reports an error.
+  Bedding cannot be inclined; MyFEM then reports an error. Loads perpendicular to a
+  beam always turn with it.
 * **Scale** changes the distances from a fixed point, with one factor per direction.
   Loads keep their values and their relative positions on the beams.
 * **Intersect beams** divides beams where they cross or touch and connects them by
