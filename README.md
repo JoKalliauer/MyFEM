@@ -155,7 +155,7 @@ Alternatively, use `run_myfem.bat` on Windows or `./run_myfem.sh` on Linux/WSL.
 
 ## Using the GUI
 
-The toolbar provides **New**, **Open**, **Save**, **Undo**, **Node**, **Beam**,
+The toolbar provides **New**, **Open**, **Save**, **Undo**, **Redo**, **Node**, **Beam**,
 **Support**, **Load**, and **Calculate**. Load opens a dialog for nodal loads,
 point loads on a beam, or distributed beam loads. Nodal and beam point loads
 support all three global force axes and all three global moment axes. Distributed
@@ -246,6 +246,9 @@ several combinations, choose one or the **Envelope (max/min)** of the internal f
 **u** draws the deflection line; it needs a defined material and cross section. **1.2**
 switches the values at the diagrams on and off. Pointing at a beam shows the values at
 the nearest calculated point.
+
+**F1** opens the manual page of the command in the current line of the script or of the
+command field, and the list of all commands otherwise.
 
 The **View** menu hides parts of the drawing: grid, axes, background image, node names,
 reference fibers, supports, loads, load values, reactions and their values, and the points

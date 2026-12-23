@@ -50,6 +50,7 @@
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Exports cross sections to INCA2
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Exports forces to INCA2 and edits the bars of circles
 # 2026-12-23 00:55 CET: Claude Opus 5.6: Exports plane frames to IQ 100
+# 2026-12-23 22:19 CET: Claude Opus 5.6: Adds redo and help for the current command (F1)
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -90,6 +91,7 @@ from PySide6.QtGui import (
     QStandardItem,
     QStandardItemModel,
     QTextCursor,
+    QTransform,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -147,6 +149,7 @@ from myfem.config import (
 )
 from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
+from myfem.gui.command_help import CommandHelp, help_page
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.section_shape import SectionShapeEditor
@@ -259,7 +262,8 @@ _GUI_INSTRUCTIONS = (
     "calculates the collapse load. Analysis > Influence lines shows the "
     "effect of a moving load. Analysis > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
-    "are recorded in the .mfs script. Press Esc to return to Select mode."
+    "are recorded in the .mfs script; press F1 there for help on the command in the "
+    "current line. Press Esc to return to Select mode."
 )
 _ICON_DIRECTORY = (
     _PROJECT_ROOT / "not_GPLv3" / "CC-BY-SA4.0" / "RFEM-6-Scaled-Sums-Envelope"
@@ -626,6 +630,7 @@ class MainWindow(QMainWindow):
         self._active_result_diagram: str | None = None
         self._has_influence_lines = False
         self._background_image: tuple[tuple[Path, int | None], QPixmap] | None = None
+        self._command_help: CommandHelp | None = None
         self._measured_points: list[tuple[float, float]] = []
         self._beam_lengths: dict[str, float] = {}
         # Load combination and mode, or "" and the number of an influence line.
@@ -1597,6 +1602,9 @@ class MainWindow(QMainWindow):
         self.help_menu = self.menuBar().addMenu("&Help")
         self.instructions_action = self.help_menu.addAction("&GUI instructions...")
         self.instructions_action.triggered.connect(self.show_gui_instructions)
+        self.command_help_action = self.help_menu.addAction("Help on the &command")
+        self.command_help_action.setShortcut(QKeySequence("F1"))
+        self.command_help_action.triggered.connect(self.show_command_help)
         self.mfs_documentation_action = self.help_menu.addAction(
             "&MyFEM .mfs documentation..."
         )
@@ -1660,10 +1668,23 @@ class MainWindow(QMainWindow):
         self.undo_action = self.file_toolbar.addAction(
             _load_icon("undo_icon_RFEM6.png"), "Undo"
         )
-        self.undo_action.setToolTip("Undo the last script edit")
+        self.undo_action.setToolTip("Undo the last script edit (Ctrl+Z)")
+        self.undo_action.setShortcuts(QKeySequence.StandardKey.Undo)
         self.undo_action.triggered.connect(self.script_editor.undo)
         self.script_editor.undoAvailable.connect(self.undo_action.setEnabled)
         self.undo_action.setEnabled(self.script_editor.document().isUndoAvailable())
+
+        undo_image = _load_icon("undo_icon_RFEM6.png").pixmap(64)
+        self.redo_action = self.file_toolbar.addAction(
+            QIcon(undo_image.transformed(QTransform().scale(-1, 1))), "Redo"
+        )
+        self.redo_action.setToolTip("Redo the last undone script edit (Ctrl+Shift+Z)")
+        self.redo_action.setShortcuts(
+            [QKeySequence("Ctrl+Shift+Z"), QKeySequence("Ctrl+Y")]
+        )
+        self.redo_action.triggered.connect(self.script_editor.redo)
+        self.script_editor.redoAvailable.connect(self.redo_action.setEnabled)
+        self.redo_action.setEnabled(self.script_editor.document().isRedoAvailable())
 
         self.add_node_action = self.file_toolbar.addAction(
             _load_icon("newNode_icon_RFEM6.png"), "Add node"
@@ -1763,6 +1784,19 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         dialog.exec()
+
+    def show_command_help(self) -> None:
+        """Show the manual page of the command being edited, or the overview."""
+        line = ""
+        if self.script_editor.hasFocus():
+            line = self.script_editor.textCursor().block().text()
+        elif self.command_input.hasFocus():
+            line = self.command_input.text()
+        if self._command_help is None:
+            self._command_help = CommandHelp(self)
+        self._command_help.show_page(help_page(line))
+        self._command_help.show()
+        self._command_help.raise_()
 
     def show_gui_instructions(self) -> None:
         QMessageBox.information(self, "GUI instructions", _GUI_INSTRUCTIONS)

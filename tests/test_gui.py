@@ -412,6 +412,7 @@ def test_toolbar_icons_load_and_new_clears_document(
         window.open_action,
         window.save_action,
         window.undo_action,
+        window.redo_action,
         window.add_node_action,
         window.add_beam_action,
         window.add_support_action,
@@ -423,11 +424,12 @@ def test_toolbar_icons_load_and_new_clears_document(
         assert not action.icon().isNull()
         assert window.file_toolbar.widgetForAction(action) is not None
     actions = window.file_toolbar.actions()
-    assert actions[:11] == [
+    assert actions[:12] == [
         window.new_action,
         window.open_action,
         window.save_action,
         window.undo_action,
+        window.redo_action,
         window.add_node_action,
         window.add_beam_action,
         window.add_support_action,
@@ -436,10 +438,10 @@ def test_toolbar_icons_load_and_new_clears_document(
         window.manage_sections_action,
         window.calculate_action,
     ]
-    assert actions[11].isSeparator()
-    assert window.file_toolbar.widgetForAction(actions[12]) is window.result_n_button
-    assert window.file_toolbar.widgetForAction(actions[13]) is window.result_v_button
-    assert window.file_toolbar.widgetForAction(actions[14]) is window.result_m_button
+    assert actions[12].isSeparator()
+    assert window.file_toolbar.widgetForAction(actions[13]) is window.result_n_button
+    assert window.file_toolbar.widgetForAction(actions[14]) is window.result_v_button
+    assert window.file_toolbar.widgetForAction(actions[15]) is window.result_m_button
 
     window.new_action.trigger()
 
@@ -1981,6 +1983,7 @@ def test_help_menu_shows_attributions_version_and_manual_update(
     assert window.settings_menu.title() == "&Settings"
     assert [action.text() for action in window.help_menu.actions()] == [
         "&GUI instructions...",
+        "Help on the &command",
         "&MyFEM .mfs documentation...",
         "&Update instructions...",
         "&About MyFEM",
