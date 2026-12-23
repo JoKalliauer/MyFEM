@@ -9,6 +9,7 @@
 # 2026-11-23 22:17 CET: Copilot: Filtered repetitive Wayland text-input warnings
 # 2026-11-27 20:17 CET: Copilot: Opens a supplied .mfs path at startup
 # 2026-12-22 17:08 CET: Claude Opus 5.6: Shows the MyFEM icon
+# 2026-12-23 21:32 CET: Claude Opus 5.6: Names its desktop entry, so that Wayland shows the icon
 
 import ctypes
 import os
@@ -50,6 +51,8 @@ def main() -> int:
     _configure_wayland_textinput_logging()
     _use_own_taskbar_icon()
     application = QApplication(sys.argv)
+    # Wayland takes the icon from the installed myfem.desktop, not from the window.
+    application.setDesktopFileName("myfem")
     application.setWindowIcon(QIcon(str(_APPLICATION_ICON)))
     window = MainWindow()
     window.show()

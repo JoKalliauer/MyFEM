@@ -57,11 +57,13 @@
 # 2026-12-22 15:50 CET: Claude Opus 5.6: Compares the help path independent of the OS
 # 2026-12-22 17:08 CET: Claude Opus 5.6: Tests the application icon
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM shows the model-format version
+# 2026-12-23 21:32 CET: Claude Opus 5.6: Tests the desktop entry name
 
 import json
 import math
 import os
 import re
+import sys
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -95,6 +97,7 @@ from PySide6.QtWidgets import (
 )
 
 from myfem.beam_results import read_beam_results
+from myfem.gui import __main__ as gui_main
 from myfem.gui.__main__ import (
     _APPLICATION_ICON,
     _configure_wayland_textinput_logging,
@@ -140,6 +143,20 @@ def qapp() -> QApplication:
 def test_application_icon_has_small_and_large_sizes(qapp: QApplication) -> None:
     sizes = {size.width() for size in QIcon(str(_APPLICATION_ICON)).availableSizes()}
     assert {16, 32, 48, 256} <= sizes
+
+
+def test_window_belongs_to_the_installed_desktop_entry(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without this name, Wayland shows a generic icon.
+    monkeypatch.setattr(gui_main, "QApplication", lambda _arguments: qapp)
+    monkeypatch.setattr(QApplication, "exec", lambda *_: 0)
+    monkeypatch.setattr(MainWindow, "show", lambda _window: None)
+    monkeypatch.setattr(sys, "argv", ["myfem"])
+    assert gui_main.main() == 0
+    installer = Path(__file__).parents[1] / "packaging" / "install-ubuntu-mfs.sh"
+    name = qapp.desktopFileName()
+    assert f"/{name}.desktop" in installer.read_text(encoding="utf-8")
 
 
 def test_gui_command_is_saved_and_generates_json(

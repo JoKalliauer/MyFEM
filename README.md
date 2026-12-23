@@ -276,6 +276,9 @@ chmod +x ./packaging/install-ubuntu-mfs.sh
 ./packaging/install-ubuntu-mfs.sh
 ```
 
+Run the installer again if MyFEM shows a generic icon in the dock or for `.mfs` files:
+entries installed before 2026-12-23 do not know the icon. Then restart MyFEM.
+
 The installer stores a desktop entry under
 `~/.local/share/applications/myfem.desktop` and starts
 `/home/jkalliau/Dokumente/GitHub/MyFEM/run_myfem.sh` with the selected file.
