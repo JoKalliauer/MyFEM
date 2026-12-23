@@ -143,6 +143,9 @@ def qapp() -> QApplication:
 def test_application_icon_has_small_and_large_sizes(qapp: QApplication) -> None:
     sizes = {size.width() for size in QIcon(str(_APPLICATION_ICON)).availableSizes()}
     assert {16, 32, 48, 256} <= sizes
+    # GNOME only recognizes SVG files by a tag near their start.
+    start = _APPLICATION_ICON.with_suffix(".svg").read_bytes()[:256]
+    assert b"<svg" in start
 
 
 def test_window_belongs_to_the_installed_desktop_entry(
