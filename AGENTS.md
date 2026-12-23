@@ -6,6 +6,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-03 21:50 CET: gemma4:12b (local): Comprehensive documentation updates including initial draft, minor corrections, native Pynite x-z coordinates for 2D models, 2D reference and model plane set to x-z, .mfs workflow documented with concise change logs, format-version approval and patch rules clarified, early-stage breaking changes and beam format clarified, coordinated date-based application and format versions defined, F1 command-help requirement for the GUI added
 2026-12-05 19:45 CET: Copilot: Updates project guidance for the confirmed 0.3.2026 3D model format
 2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for MyFEM and the model format
+2026-12-23 22:33 CET: Claude Opus 5.6: Adds snow and wind directions of distributed loads
 )
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -91,7 +92,7 @@ examples/
 
 * The canvas projects the 3D model onto either x-z (x right, z down) or x-y (x right, y up).
 * Canvas-created x-z nodes start with `y = 0`; x-y nodes start with `z = 0`. The off-plane coordinate remains editable.
-* Supports expose all six degrees of freedom. Nodal and beam point loads expose all three global force and moment axes; distributed beam loads expose the three global force axes supported by PyNite.
+* Supports expose all six degrees of freedom. Nodal and beam point loads expose all three global force and moment axes; distributed beam loads expose the three global force axes, optionally per projected length (snow), and the local axes perpendicular to the beam (wind). For 2D models, dialogs offer only the local axis in the plane.
 * In the future GUI, pressing **F1** while the "Recorded commands" editor is active must show context-sensitive help for the `.mfs` command on the current line or at the cursor. The help may be displayed in the GUI language selected by the user. If no command is active, show the `.mfs` command overview. Do not replace the canvas with this help.
 
 ## 7. Units, axes, conventions
