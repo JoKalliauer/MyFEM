@@ -10,6 +10,7 @@ Last Changes:
 2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the smaller area of the fallback section
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented reinforced circles
+2026-12-23 22:43 CET: Claude Opus 5.6: Documented rolled profiles
 )
 
 # `section`
@@ -88,6 +89,19 @@ If local y and z are not the principal axes, for example for an angle section, t
 product of inertia `I_yz` is not zero. MyFEM ignores it and warns after the
 calculation: the results only hold if the beam is held sideways along its length.
 Loads are assumed to act through the shear centre, as for all sections.
+
+## Rolled profiles
+
+The section dialog of the GUI fills in the values of IPE 80 to 600 and HEA, HEB, and HEM
+100 to 1000. The script then contains plain values, which can be changed.
+
+* MyFEM calculates them from the nominal dimensions of EN 10365, including the fillets.
+  `A`, `I`, and `W_pl` agree with published tables to about 0.5 %. Published values of
+  `I_T` and `I_w` differ among each other by up to about 4 % for small profiles.
+* The web lies in the drawing plane, so the profile bends about its strong axis. For the
+  other direction, exchange `I_yy` with `I_zz` and `W_pl_y` with `W_pl_z`.
+* `A_Vy` and `A_Vz` stay empty: the beam is rigid in shear, see
+  [shear deformation](#shear-deformation).
 
 ## Reinforced circles
 

@@ -30,6 +30,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 15:55 CET: Claude Opus 5.6: Documented the Windows Start menu entry and file association
 2026-12-22 17:21 CET: Claude Opus 5.6: Documented the ConDim export
 2026-12-22 17:51 CET: Claude Opus 5.6: Documented the Export menu and all ConDim positions
+2026-12-23 22:43 CET: Claude Opus 5.6: Documented profiles, generated structures, changes of several beams, and printing
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
 2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
@@ -206,10 +207,23 @@ Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
 
+**Edit > Generate structure** adds a continuous beam, a frame with bays and storeys, a
+frame with a pitched roof, or a truss. Write equal lengths as `3*5` and separate
+different ones by `;`. Structures connect to nodes that already exist at the same place.
+
+The section dialog fills in [rolled profiles](./docs/mfs/section.md#rolled-profiles)
+(IPE, HEA, HEB, HEM), the material dialog common
+[steel and concrete grades](./docs/mfs/material.md#catalogue).
+
+**File > Print** (Ctrl+P) shows a preview of the whole model with the displayed results,
+followed by the script. From there it can also be saved as PDF if the system offers a PDF
+printer.
+
 Ctrl+click nodes and beams, or drag a frame around them, to select several;
 Ctrl+A on the canvas selects all. **Delete** removes the selection. The **Edit**
 menu changes the selection, or the whole model if nothing is selected:
 
+* **Material and section** sets both for several beams at once.
 * **Copy or move** by a distance, **Rotate** about an axis, or **Mirror** in a
   plane. Copies and rotations can be repeated, for example for several bays.
 * A copy uses nodes that already exist at the same place, so it is connected to the

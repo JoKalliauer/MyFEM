@@ -485,6 +485,10 @@ class ModelCanvas2D(QGraphicsView):
         self._lower_diagrams = lower or {}
         self._redraw_model()
 
+    def has_results(self) -> bool:
+        """Return whether the results of a calculation belong to this drawing."""
+        return bool(self._beam_diagrams)
+
     def set_deflections(self, deflections: Deflections) -> None:
         """Set global displacements in mm along the beams."""
         self._deflections = deflections

@@ -36,6 +36,7 @@
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Reduces the area of the default section to 1e4 m²
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Adds bars in circular sections
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Adds distributed loads in local axes and per projected length
+# 2026-12-23 22:41 CET: Claude Opus 5.6: Sets the material and section of several beams
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -44,6 +45,7 @@ import json
 import math
 import re
 import shlex
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
@@ -171,6 +173,35 @@ def _number(value: float | bool | str, key: str) -> float:
 def option_number(text: str, key: str) -> float:
     """Return the value of a number or formula in a command."""
     return _number(_parse_value(text), key)
+
+
+def set_beam_properties(
+    text: str, beam_ids: Iterable[str], properties: dict[str, str]
+) -> str:
+    """Set the ``material`` or ``section`` of several beams.
+
+    ``default`` removes the option. Everything else in the script stays as it is.
+    """
+    wanted = set(beam_ids)
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        source, comment = _split_command_comment(line)
+        tokens = shlex.split(source)
+        if tokens[:1] != ["beam"] or len(tokens) < 4 or tokens[1] not in wanted:
+            continue
+        options = [
+            token for token in tokens[4:] if token.partition("=")[0] not in properties
+        ]
+        chosen = [
+            f"{key}={value}" for key, value in properties.items() if value != "default"
+        ]
+        changed = [*tokens[:4], *chosen, *options]
+        if sorted(changed) != sorted(tokens):
+            indentation = source[: len(source) - len(source.lstrip())]
+            lines[index] = _script_line(changed, indentation, comment)
+    result = "\n".join(lines)
+    compile_commands(result)
+    return result
 
 
 def keep_formulas(tokens: list[str], command: str) -> str:

@@ -52,6 +52,7 @@
 # 2026-12-23 00:55 CET: Claude Opus 5.6: Exports plane frames to IQ 100
 # 2026-12-23 22:19 CET: Claude Opus 5.6: Adds redo and help for the current command (F1)
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Offers snow and wind loads in the load dialogs
+# 2026-12-23 22:41 CET: Claude Opus 5.6: Offers profiles and materials, generates structures, changes several beams, and prints
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -62,7 +63,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -94,6 +95,7 @@ from PySide6.QtGui import (
     QTextCursor,
     QTransform,
 )
+from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -135,6 +137,7 @@ from myfem.buckling_results import (
     read_motions,
     read_plastic_results,
 )
+from myfem.catalogue import MATERIALS, PROFILE_NAMES, profile_values
 from myfem.condim_export import (
     CONCRETES,
     STEELS,
@@ -152,7 +155,9 @@ from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.command_help import CommandHelp, help_page
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
+from myfem.gui.generator_dialog import GeneratorDialog
 from myfem.gui.number_field import FormulaSpinBox
+from myfem.gui.printing import print_model
 from myfem.gui.section_shape import SectionShapeEditor
 from myfem.inca2_export import (
     Inca2Section,
@@ -179,6 +184,7 @@ from myfem.script import (
     keep_formulas,
     model_to_commands,
     option_number,
+    set_beam_properties,
     split_beams_at_node,
     write_model,
 )
@@ -379,6 +385,28 @@ def _projected_box(checked: bool) -> QCheckBox:
         "the horizontal length for FZ, instead of the length of the beam."
     )
     return box
+
+
+def _catalogue_box(name: str, entries: tuple[str, ...]) -> QComboBox:
+    """Return a box that fills the other fields when an entry is chosen."""
+    box = QComboBox()
+    box.setObjectName(name)
+    box.addItem("Choose...", "")
+    for entry in entries:
+        box.addItem(entry, entry)
+    box.setMaxVisibleItems(20)
+    return box
+
+
+def _is_replaceable(
+    identifier: str, entries: Iterable[str], records: list[dict[str, object]]
+) -> bool:
+    """Return whether a catalogue entry may also replace the identifier.
+
+    A single ``default`` may be renamed, because the first definition stays the default.
+    """
+    name = identifier.strip()
+    return name in ("", *entries) or (name == "default" and len(records) == 1)
 
 
 def _load_height_field(value: float) -> QDoubleSpinBox:
@@ -1528,6 +1556,9 @@ class MainWindow(QMainWindow):
         save_action.triggered.connect(lambda: self.save_script())
         save_as_action = file_menu.addAction("Save script &as...")
         save_as_action.triggered.connect(lambda: self.save_script_as())
+        self.print_action = file_menu.addAction("&Print...")
+        self.print_action.setShortcut(QKeySequence("Ctrl+P"))
+        self.print_action.triggered.connect(self.print_preview)
         self.export_menu = file_menu.addMenu("&Export")
         export_teddy_action = self.export_menu.addAction("SOFiSTiK &TEDDY (.dat)...")
         export_teddy_action.triggered.connect(self.export_teddy_dat)
@@ -1548,6 +1579,11 @@ class MainWindow(QMainWindow):
         self.edit_menu = self.menuBar().addMenu("&Edit")
         self.select_all_action = self.edit_menu.addAction("Select &all")
         self.select_all_action.triggered.connect(self.canvas_2d.select_all)
+        self.beams_action = self.edit_menu.addAction("Material and section...")
+        self.beams_action.setToolTip("Change the selected beams, or all beams")
+        self.beams_action.triggered.connect(self.edit_beam_properties)
+        self.generate_action = self.edit_menu.addAction("&Generate structure...")
+        self.generate_action.triggered.connect(self.generate_structure)
         self.edit_menu.addSeparator()
         self.transform_actions = {
             kind: self.edit_menu.addAction(text)
@@ -2726,6 +2762,102 @@ class MainWindow(QMainWindow):
         count = _counted(len(places), len(beams))
         return nodes, beams, places, f"{count}{' (whole model)' if whole else ''}"
 
+    def generate_structure(self) -> None:
+        """Add a continuous beam, frame, or truss to the model."""
+        if self._model_for_dialog() is None:
+            return
+
+        def use(text: str, nodes: list[str], beams: list[str]) -> None:
+            self._replace_script_text(text)
+            self.canvas_2d.select_nodes_and_beams(nodes, beams)
+            self.canvas_2d.zoom_to_model()
+            count = _counted(len(nodes), len(beams))
+            self.statusBar().showMessage(f"Generated {count}.", 5000)
+
+        GeneratorDialog(self, self.script_editor.toPlainText(), use).exec()
+
+    def edit_beam_properties(self) -> None:
+        """Set the material and section of the selected beams, or of all beams."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        _, selected = self.canvas_2d.selected_nodes_and_beams()
+        beams = selected or _record_ids(model, "beams")
+        if not beams:
+            self.statusBar().showMessage("The model has no beams yet.", 5000)
+            return
+        dialog = QDialog(self)
+        dialog.setObjectName("beam_properties_dialog")
+        dialog.setWindowTitle("Material and section")
+        form = QFormLayout(dialog)
+        count = f"{len(beams)} beam{'' if len(beams) == 1 else 's'}"
+        form.addRow("Objects", QLabel(count if selected else f"{count} (whole model)"))
+        boxes = {}
+        for key in ("material", "section"):
+            box = QComboBox(dialog)
+            box.setObjectName(f"beams_{key}")
+            box.addItem("(unchanged)", "")
+            names = _record_ids(model, f"{key}s")
+            for name in ("default", *(name for name in names if name != "default")):
+                box.addItem(name, name)
+            boxes[key] = box
+            form.addRow(key.capitalize(), box)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        properties = {
+            key: box.currentData() for key, box in boxes.items() if box.currentData()
+        }
+        try:
+            text = set_beam_properties(
+                self.script_editor.toPlainText(), beams, properties
+            )
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not change beams", str(error))
+            return
+        if text == self.script_editor.toPlainText():
+            self.statusBar().showMessage("Beams unchanged.", 3000)
+            return
+        self._replace_script_text(text)
+        self.canvas_2d.select_nodes_and_beams([], selected)
+        self.statusBar().showMessage(f"{count} updated.", 3000)
+
+    def print_preview(self) -> None:
+        """Preview and print the drawing as shown, followed by the script."""
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setDocName(self._print_title())
+        preview = QPrintPreviewDialog(printer, self)
+        preview.setObjectName("print_preview")
+        preview.resize(900, 900)
+        preview.paintRequested.connect(self._print_to)
+        preview.exec()
+
+    def _print_title(self) -> str:
+        return self.current_script.name if self.current_script else "Unsaved model"
+
+    def _print_to(self, printer: QPrinter) -> None:
+        results = ""
+        box = self.combination_box
+        if self.canvas_2d.has_results() and box.count():
+            shown = self._active_result_diagram
+            results = f"Results: {box.currentText()}{f', {shown}' if shown else ''}"
+        try:
+            print_model(
+                printer,
+                self.canvas_2d,
+                self._print_title(),
+                results,
+                self.script_editor.toPlainText(),
+            )
+        except RuntimeError as error:
+            QMessageBox.warning(self, "Could not print", str(error))
+
     def scale_selection(self) -> None:
         """Change the size of the selected objects or the whole model."""
         model = self._model_for_dialog()
@@ -3648,6 +3780,8 @@ class MainWindow(QMainWindow):
         poisson_ratio.setObjectName("material_nu")
         density = _number_field(78_500)
         density.setObjectName("material_rho")
+        catalogue = _catalogue_box("material_catalogue", tuple(MATERIALS))
+        form.addRow("Catalogue", catalogue)
         form.addRow("Identifier", identifier)
         form.addRow("E (Pa)", elastic_modulus)
         form.addRow("G (Pa)", shear_modulus)
@@ -3662,6 +3796,24 @@ class MainWindow(QMainWindow):
         strength.setToolTip("Needed for the plastic hinge analysis; 0: not defined")
         form.addRow("Yield strength (Pa)", strength)
         layout.addLayout(form)
+
+        def use_catalogue() -> None:
+            name = catalogue.currentData()
+            if not name:
+                return
+            if _is_replaceable(identifier.text(), MATERIALS, records):
+                identifier.setText(name)
+            for key, field in (
+                ("E", elastic_modulus),
+                ("G", shear_modulus),
+                ("nu", poisson_ratio),
+                ("rho", density),
+                ("alpha", expansion),
+                ("f_y", strength),
+            ):
+                field.setValue(MATERIALS[name].get(key, 0.0))
+
+        catalogue.activated.connect(use_catalogue)
 
         def load_selected() -> None:
             item = list_widget.currentItem()
@@ -3835,6 +3987,11 @@ class MainWindow(QMainWindow):
         i_w = _number_field(0, minimum=0, decimals=12)
         i_w.setObjectName("section_I_w")
         i_w.setToolTip("Only used for buckling; 0 ignores the warping stiffness")
+        catalogue = _catalogue_box("section_catalogue", PROFILE_NAMES)
+        catalogue.setToolTip(
+            "Rolled profile (EN 10365) with its web in the drawing plane"
+        )
+        form.addRow("Rolled profile", catalogue)
         form.addRow("Identifier", identifier)
         form.addRow("A (m²)", area)
         form.addRow("I_yy (m⁴)", i_yy)
@@ -3872,6 +4029,20 @@ class MainWindow(QMainWindow):
             "I_T": i_t,
             **{key: moduli[key] for key in ("W_pl_y", "W_pl_z", "A_web")},
         }
+
+        def use_profile() -> None:
+            name = catalogue.currentData()
+            if not name:
+                return
+            if _is_replaceable(identifier.text(), PROFILE_NAMES, records):
+                identifier.setText(name)
+            replaced.clear()
+            shape_editor.set_shape(None)
+            values = profile_values(name, str(model.get("view_plane", "xz")))
+            for key, field in ({**calculated, "I_w": i_w, **moduli}).items():
+                field.setValue(values.get(key, 0.0))
+
+        catalogue.activated.connect(use_profile)
         # Values in the script that replace those of the shape.
         replaced: dict[str, str] = {}
 
