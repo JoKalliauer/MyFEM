@@ -54,7 +54,8 @@
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Offers snow and wind loads in the load dialogs
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Offers profiles and materials, generates structures, changes several beams, and prints
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the active tool, ends it by a second click, and sets the grid
-# 2026-12-25 03:05 CET: Claude Opus 5.6: Shows the file name in the title
+# 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the file name in the title
+# 2026-12-25 02:52 CET: Claude Opus 5.6: Follows the settings of model RuckZuck
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -687,6 +688,7 @@ class MainWindow(QMainWindow):
     def __init__(self, config_path: Path | None = None) -> None:
         super().__init__()
         self.current_script: Path | None = None
+        self._like_ruckzuck = False
         self._new_model = True
         self._beam_start_node: str | None = None
         self._calculated_script_signature: str | None = None
@@ -893,6 +895,10 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_model(model)
+        like_ruckzuck = "shear_drawing" in model.get("conventions", {})
+        if like_ruckzuck != self._like_ruckzuck:
+            self._like_ruckzuck = like_ruckzuck
+            self._apply_result_preferences()
         self._show_background(model)
         self.second_order_action.setChecked(analysis_order(model) == 2)
         self.buckling_action.setChecked(buckling_mode_count(model) > 0)
@@ -933,7 +939,10 @@ class MainWindow(QMainWindow):
 
         if self._live_temp_directory is not None:
             self._live_temp_directory.cleanup()
-        self._live_temp_directory = tempfile.TemporaryDirectory(prefix="myfem-live-")
+        # A killed calculation can keep its files open for a moment on Windows.
+        self._live_temp_directory = tempfile.TemporaryDirectory(
+            prefix="myfem-live-", ignore_cleanup_errors=True
+        )
         temp_path = Path(self._live_temp_directory.name)
         script_path = temp_path / "live.mfs"
         model_path = temp_path / "live.json"
@@ -1252,7 +1261,7 @@ class MainWindow(QMainWindow):
 
     def _apply_result_preferences(self) -> None:
         """Show the buttons and draw the shear forces as chosen in the settings."""
-        dimension = self._user_config.result_dimension
+        dimension = "2D" if self._like_ruckzuck else self._user_config.result_dimension
         for name, action in self._result_actions.items():
             action.setVisible(
                 name in ("N", "u") or (name in ("V", "M")) == (dimension == "2D")
@@ -1260,7 +1269,9 @@ class MainWindow(QMainWindow):
         active = self._active_result_diagram
         if active is not None and not self._result_actions[active].isVisible():
             self._set_result_diagram(active)
-        self.canvas_2d.set_shear_drawing(self._user_config.shear_drawing)
+        self.canvas_2d.set_shear_drawing(
+            "axes" if self._like_ruckzuck else self._user_config.shear_drawing
+        )
 
     def _set_combination_results(self, results: dict[str, CombinationResult]) -> None:
         """List all load combinations and show the previously chosen one again."""
@@ -1305,7 +1316,7 @@ class MainWindow(QMainWindow):
 
     def _hidden_forces_note(self) -> str:
         """Name internal forces that the 2D buttons do not show."""
-        if self._user_config.result_dimension == "3D":
+        if self._user_config.result_dimension == "3D" and not self._like_ruckzuck:
             return ""
         shown = {self._diagram_component(name) for name in ("N", "V", "M")}
         hidden = sorted(
@@ -2119,7 +2130,8 @@ class MainWindow(QMainWindow):
         for line in self.script_editor.toPlainText().splitlines():
             tokens = shlex.split(line, comments=True)
             if tokens[:1] == ["model"]:
-                return plane if tokens[1:2] == ["2D"] else None
+                planar = [token.lower() for token in tokens[1:2]]
+                return plane if planar in (["2d"], ["ruckzuck"]) else None
         return plane if is_planar(model, plane) else None
 
     def _resolve_duplicate_model_definitions(self, text: str) -> str | None:

@@ -37,6 +37,7 @@
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Adds bars in circular sections
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Adds distributed loads in local axes and per projected length
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Sets the material and section of several beams
+# 2026-12-25 02:52 CET: Claude Opus 5.6: Adds model RuckZuck
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -878,6 +879,7 @@ class CommandScript:
         self._precision: dict[str, object] | None = None
         self._precision_options: set[str] = set()
         self._model_declared = False
+        self._convention_declared = False
         self._analysis: dict[str, object] | None = None
         self._imperfections: list[dict[str, object]] = []
         self._influence_lines: list[dict[str, object]] = []
@@ -928,7 +930,13 @@ class CommandScript:
             raise ValueError(
                 "The model declaration must precede node and beam commands"
             )
-        if args in (
+        if len(args) == 1 and args[0].lower() == "ruckzuck":
+            # The settings of the program RuckZuck: tension is positive, and positive
+            # shear forces are drawn on the side of the reference fiber.
+            conventions = self._data.setdefault("conventions", {"axial": "tension"})
+            conventions["shear_drawing"] = "axes"
+            self._view_plane = "xz"
+        elif args in (
             ["2D", "xz", "x=right", "z=down"],
             ["3D", "xz", "x=right", "z=down"],
         ):
@@ -941,8 +949,8 @@ class CommandScript:
         else:
             raise ValueError(
                 "model syntax: model 2D xz x=right z=down, "
-                "model 2D xy x=right y=up, model 3D xz x=right z=down, or "
-                "model 3D xy x=right y=up"
+                "model 2D xy x=right y=up, model 3D xz x=right z=down, "
+                "model 3D xy x=right y=up, or model RuckZuck"
             )
         self._data["view_plane"] = self._view_plane
         self._model_declared = True
@@ -1175,11 +1183,12 @@ class CommandScript:
         self._loads.append(load)
 
     def _convention(self, args: list[str]) -> None:
-        if "conventions" in self._data:
+        if self._convention_declared:
             raise ValueError("The convention command may only appear once")
         options = _required(_parse_options(args), ("axial",))
-        self._data["conventions"] = {"axial": options["axial"]}
+        self._data.setdefault("conventions", {})["axial"] = options["axial"]
         validate_conventions(self._data)
+        self._convention_declared = True
 
     def _influence(self, args: list[str]) -> None:
         kind = args[0] if args else ""
@@ -1622,6 +1631,10 @@ def model_to_commands(data: object) -> str:
         if plane == "xz"
         else f"model {dimension} xy x=right y=up"
     ]
+    validate_conventions(data)
+    conventions = data.get("conventions", {})
+    if "shear_drawing" in conventions:
+        lines = ["model RuckZuck"]
     for material in records("materials"):
         if material.get("auto_generated"):
             continue
@@ -1796,9 +1809,10 @@ def model_to_commands(data: object) -> str:
             if key in item
         )
         lines.append(_script_line(tokens, ""))
-    if "conventions" in data:
-        validate_conventions(data)
-        lines.append(f"convention axial={data['conventions']['axial']}")
+    if conventions and (
+        "shear_drawing" not in conventions or conventions["axial"] != "tension"
+    ):
+        lines.append(f"convention axial={conventions['axial']}")
     for item in validate_influence_lines(data):
         tokens = [
             "influence",

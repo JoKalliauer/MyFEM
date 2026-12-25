@@ -15,6 +15,7 @@
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for the application and the model format
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Dates the bars of circles as 0.3.2026-12-23_00-50
 # 2026-12-23 22:26 CET: Claude Opus 5.6: Dates snow and wind loads as 0.3.2026-12-23_22-26
+# 2026-12-25 02:52 CET: Claude Opus 5.6: Dates model RuckZuck as 0.3.2026-12-25_02-52
 
 """Shared MyFEM application and model-format version handling."""
 
@@ -23,7 +24,7 @@ from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
 # Version of the model format and of MyFEM itself; pyproject.toml has the same one.
-FORMAT_VERSION = "0.3.2026-12-23_22-26"
+FORMAT_VERSION = "0.3.2026-12-25_02-52"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 09:54 CET: Claude Opus 5.6: Tests the View menu and the example models
+# 2026-12-25 02:52 CET: Claude Opus 5.6: Measures the view in m
 
 """The View menu hides parts of the drawing but never changes the model."""
 
@@ -121,8 +122,10 @@ def test_zoom_shows_the_whole_model(window: MainWindow) -> None:
     window.zoom_action.trigger()
     canvas = window.canvas_2d
     visible = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
-    assert visible.contains(QPointF(-8 * 30, 0)) and visible.contains(QPointF(90, 0))
-    assert visible.width() < 600
+    scale = canvas.pixels_per_meter
+    assert visible.contains(QPointF(-8 * scale, 0))
+    assert visible.contains(QPointF(3 * scale, 0))
+    assert visible.width() < 20 * scale
 
 
 def test_example_models_and_pictures_exist() -> None:

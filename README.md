@@ -34,7 +34,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
 2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
-2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid and moving the drawing with the mouse
+2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid, moving the drawing with the mouse, and the places of texts
 -->
 
 # MyFEM
@@ -187,7 +187,7 @@ Deleting a node also removes connected beams, their loads, nodal loads, and any
 support at the node.
 
 On the first save of a new GUI model, the `.mfs` file receives version/date
-comments and, unless it is declared, `model 2D xz x=right z=down` at the top (`3D` if the model leaves the plane). This metadata is not
+comments and, unless it is declared, `model 2D xz x=right z=down` at the top (`3D` if the model leaves the plane). [`model RuckZuck`](./docs/mfs/model.md#ruckzuck) takes over the settings of that program. This metadata is not
 added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
 
@@ -275,6 +275,10 @@ reference fibers, supports, loads, load values, reactions and their values, and 
 and values of the diagrams. It also hides the script. MyFEM remembers the choice. Hidden
 loads and supports still act; the status bar then names them. **Zoom to model** (Ctrl+0)
 fits the model into the window.
+
+Texts and symbols keep their size when you zoom, and texts move aside so that they do not
+cover each other. If there is no room for a value at a diagram, it is left out: zoom in, or
+point at the beam.
 
 The **grid** covers the whole view, and clicks snap to it. Its lines are 0.5 m apart, and
 further when you zoom out, so it also suits a bridge of 300 m. **Settings > Preferences >

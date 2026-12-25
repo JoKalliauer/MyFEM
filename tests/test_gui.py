@@ -795,7 +795,7 @@ def test_2d_canvas_zooms_with_mouse_wheel(qapp: QApplication) -> None:
     window.show()
     qapp.processEvents()
     canvas = window.canvas_2d
-    initial_scale = canvas.transform().m11()
+    initial_scale = canvas.zoom
     local_position = QPointF(canvas.viewport().rect().center())
     global_position = QPointF(canvas.viewport().mapToGlobal(local_position.toPoint()))
 
@@ -814,11 +814,11 @@ def test_2d_canvas_zooms_with_mouse_wheel(qapp: QApplication) -> None:
         assert event.isAccepted()
 
     send_wheel(120)
-    zoomed_scale = canvas.transform().m11()
+    zoomed_scale = canvas.zoom
     assert zoomed_scale > initial_scale
 
     send_wheel(-120)
-    assert canvas.transform().m11() == pytest.approx(initial_scale)
+    assert canvas.zoom == pytest.approx(initial_scale)
     window.close()
 
 

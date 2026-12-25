@@ -36,13 +36,15 @@
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Hides parts of the drawing and zooms to the model
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Draws distributed loads in local axes and per projected length
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Fits the grid to the view and keeps the axis names visible
-# 2026-12-25 03:05 CET: Claude Opus 5.6: Keeps symbols readable when zoomed out, prefers nodes, and pans with the middle button
+# 2026-12-25 02:45 CET: Claude Opus 5.6: Keeps symbols readable when zoomed out, prefers nodes, and pans with the middle button
+# 2026-12-25 02:52 CET: Claude Opus 5.6: Arranges texts without overlaps, keeps symbols at one size, fills diagrams, and corrects wrong envelope values
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
 import itertools
 import math
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Literal
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, Signal
@@ -64,6 +66,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsItem,
+    QGraphicsLineItem,
+    QGraphicsPathItem,
+    QGraphicsPixmapItem,
     QGraphicsScene,
     QGraphicsSimpleTextItem,
     QGraphicsView,
@@ -107,8 +112,9 @@ _REFERENCE_FIBER_COLOR = "#747c85"
 _REFERENCE_FIBER_OFFSET = 7.0
 _ZOOM_FACTOR = 1.15
 _MIN_ZOOM = 0.2
-_MAX_ZOOM = 8.0
-_MAX_FIT = 2.5
+_MAX_ZOOM = 20.0
+_MAX_FIT = 10.0
+_LARGEST_DIAGRAMS = 2.5  # Diagrams grow up to this zoom.
 _LOAD_COLOR = "#1976d2"
 _LOAD_ARROW_LENGTH = 24.0
 _LOAD_ARROW_HEAD = 7.0
@@ -118,6 +124,8 @@ _REACTION_COLOR = "#2e7d32"
 _REACTION_ARROW_LENGTH = 42.0
 _BUCKLING_COLOR = "#d84315"
 _BUCKLING_AMPLITUDE = 45.0
+_DIAGRAM_HEIGHT = 60.0
+_MIN_POINT_DISTANCE = 12.0  # Closer points of the diagrams are left out.
 _DIAGRAM_COLOR = "#7b1fa2"
 _DEFLECTION_COLOR = "#00796b"
 _EXTEND_SELECTION = (
@@ -133,6 +141,62 @@ def _smooth_path(points: list[QPointF]) -> QPainterPath:
         after = points[min(index + 2, len(points) - 1)]
         path.cubicTo(tail + (tip - before) / 6, tip - (after - tail) / 6, tip)
     return path
+
+
+@dataclass
+class _Label:
+    """A text that is moved until it does not cover other texts."""
+
+    item: QGraphicsSimpleTextItem
+    anchor: QPointF
+    direction: QPointF
+    gap: float
+    rank: float  # Low ranks are placed first.
+    optional: bool = False  # Left out if there is no free place.
+
+
+class _Occupied:
+    """Find texts and lines near a rectangle quickly."""
+
+    _CELL = 32
+
+    def __init__(self) -> None:
+        self._texts: dict[tuple[int, int], list[QRectF]] = {}
+        self._points: dict[tuple[int, int], list[tuple[float, float]]] = {}
+
+    def _cells(self, area: QRectF) -> itertools.product:
+        return itertools.product(
+            range(int(area.left() // self._CELL), int(area.right() // self._CELL) + 1),
+            range(int(area.top() // self._CELL), int(area.bottom() // self._CELL) + 1),
+        )
+
+    def add_text(self, area: QRectF) -> None:
+        for cell in self._cells(area):
+            self._texts.setdefault(cell, []).append(area)
+
+    def add_point(self, x: float, y: float) -> None:
+        cell = int(x // self._CELL), int(y // self._CELL)
+        self._points.setdefault(cell, []).append((x, y))
+
+    def covers_text(self, area: QRectF) -> bool:
+        return any(
+            area.intersects(other)
+            for cell in self._cells(area)
+            for other in self._texts.get(cell, ())
+        )
+
+    def points_in(self, area: QRectF) -> int:
+        left, right, top, bottom = (
+            area.left(),
+            area.right(),
+            area.top(),
+            area.bottom(),
+        )
+        return sum(
+            left <= x <= right and top <= y <= bottom
+            for cell in self._cells(area)
+            for x, y in self._points.get(cell, ())
+        )
 
 
 def _major_factor(step: float) -> int:
@@ -198,6 +262,8 @@ class ModelCanvas2D(QGraphicsView):
         self._pixels_per_meter = _PIXELS_PER_METER
         self._model_area = _DEFAULT_AREA
         self._pan_start: tuple[QPointF, QPointF] | None = None
+        self._labels: list[_Label] = []
+        self._diagram_height = _DIAGRAM_HEIGHT
         self.setObjectName("model_canvas_2d")
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
@@ -268,7 +334,8 @@ class ModelCanvas2D(QGraphicsView):
     def zoom(self) -> float:
         """The scale of the drawing; 1 shows 30 pixels per meter.
 
-        Below 1, only the coordinates shrink, so symbols and texts stay readable.
+        Only the coordinates are scaled, so symbols and texts keep their size, and
+        zooming in makes room between them.
         """
         return self.transform().m11() * self._pixels_per_meter / _PIXELS_PER_METER
 
@@ -276,12 +343,11 @@ class ModelCanvas2D(QGraphicsView):
         self, zoom: float, place: QPointF, pixel: QPointF | None = None
     ) -> None:
         """Set the zoom and show a place in m at a pixel, by default the middle."""
-        self._set_pixels_per_meter(_PIXELS_PER_METER * min(1.0, zoom))
-        scale = max(1.0, zoom)
-        self.setTransform(QTransform.fromScale(scale, scale))
+        self._set_pixels_per_meter(_PIXELS_PER_METER * zoom)
+        self.resetTransform()
         center = place * self._pixels_per_meter
         if pixel is not None:
-            center += (QRectF(self.viewport().rect()).center() - pixel) / scale
+            center += QRectF(self.viewport().rect()).center() - pixel
         self._move_to(center)
 
     def _set_pixels_per_meter(self, value: float) -> None:
@@ -697,7 +763,7 @@ class ModelCanvas2D(QGraphicsView):
 
     def zoom_to_model(self) -> None:
         """Show the whole model with its loads and results."""
-        # Symbols keep their size when zoomed out, so the bounds depend on the zoom.
+        # Symbols keep their size, so the bounds depend on the zoom.
         for _ in range(8):
             area = QRectF()
             for item in self._scene.items():
@@ -803,21 +869,146 @@ class ModelCanvas2D(QGraphicsView):
             item.setData(0, "axes")
         self.place_axis_names()
 
-    def _add_label(self, text: str, part: str) -> QGraphicsSimpleTextItem:
-        """Add a text that belongs to one of the VIEW_PARTS."""
+    def _add_label(
+        self,
+        text: str,
+        part: str,
+        color: str,
+        anchor: QPointF,
+        direction: QPointF,
+        gap: float = 4.0,
+    ) -> None:
+        """Add a text of one of the VIEW_PARTS, preferably in this direction."""
         label = self._scene.addSimpleText(text)
         label.setData(0, part)
+        label.setBrush(QColor(color))
         label.setVisible(part not in self._hidden)
-        return label
+        rank = {"node_names": 0, "reaction_values": 2}.get(part, 3)
+        self._labels.append(_Label(label, anchor, direction, gap, rank))
+
+    def _suitable_diagram_height(self) -> float:
+        """Return a height at which the diagrams of a truss do not mix."""
+        height = self._enlarged(_DIAGRAM_HEIGHT)
+        beams_at: dict[str, int] = {}
+        for _, start, end in self._beam_endpoints:
+            for node in (start, end):
+                beams_at[node] = beams_at.get(node, 0) + 1
+        if max(beams_at.values(), default=0) < 3:
+            return height
+        lengths = sorted(
+            math.hypot(along.x(), along.y())
+            for _, start, end in self._beam_endpoints
+            for along in [self._node_positions[end] - self._node_positions[start]]
+        )
+        return min(height, max(10.0, 0.35 * lengths[len(lengths) // 2]))
+
+    def _enlarged(self, size: float) -> float:
+        """Let the size of results grow with the zoom, within limits."""
+        return size * max(1.0, min(_LARGEST_DIAGRAMS, self.zoom))
+
+    def _occupied(self) -> _Occupied:
+        """Collect the lines and fixed texts that labels should avoid."""
+        occupied = _Occupied()
+        moving = {id(label.item) for label in self._labels}
+        lines: list[tuple[QPointF, QPointF]] = []
+        for item in self._scene.items():
+            if not item.isVisible() or item.data(0) in ("axes", "grid", "result_fill"):
+                continue
+            if isinstance(item, QGraphicsSimpleTextItem):
+                if id(item) not in moving:
+                    occupied.add_text(item.sceneBoundingRect())
+            elif isinstance(item, QGraphicsLineItem):
+                line = item.line()
+                lines.append((item.mapToScene(line.p1()), item.mapToScene(line.p2())))
+            elif isinstance(item, QGraphicsPathItem):
+                path = item.path()
+                points = [
+                    item.mapToScene(path.pointAtPercent(index / 60))
+                    for index in range(61)
+                ]
+                lines.extend(itertools.pairwise(points))
+            elif not isinstance(item, QGraphicsPixmapItem):
+                box = item.sceneBoundingRect()
+                if max(box.width(), box.height()) < 60:
+                    for x in (box.left() + 1, box.center().x(), box.right() - 1):
+                        for y in (box.top() + 1, box.center().y(), box.bottom() - 1):
+                            occupied.add_point(x, y)
+        lengths = [math.hypot((b - a).x(), (b - a).y()) for a, b in lines]
+        step = max(6.0, sum(lengths) / 8000)
+        for (start, end), length in zip(lines, lengths, strict=True):
+            count = max(1, round(length / step))
+            for index in range(count + 1):
+                point = start + (end - start) * (index / count)
+                occupied.add_point(point.x(), point.y())
+        return occupied
+
+    def _arrange_labels(self) -> None:
+        """Place all texts beside each other, near the objects they belong to."""
+        labels = [label for label in self._labels if label.item.isVisible()]
+        if not labels:
+            return
+        occupied = self._occupied()
+        for label in sorted(labels, key=lambda label: label.rank):
+            size = label.item.boundingRect()
+            width, height = size.width(), size.height()
+            angle = math.atan2(label.direction.y(), label.direction.x())
+            best: tuple[float, QRectF] | None = None
+            far = (0, 10, 22, 36) if label.optional else (0, 10, 22, 36, 52, 70, 90)
+            for extra, turn in itertools.product(far, (0, 1, -1, 2, -2, 3, -3, 4)):
+                price = 0.3 * extra + 1.5 * abs(turn)
+                if best is not None and price >= best[0]:
+                    continue
+                x = math.cos(angle + turn * math.pi / 4)
+                y = math.sin(angle + turn * math.pi / 4)
+                largest = max(abs(x), abs(y))
+                # The box touches a circle around the anchor from outside.
+                center = label.anchor + QPointF(
+                    x * (label.gap + extra) + x / largest * width / 2,
+                    y * (label.gap + extra) + y / largest * height / 2,
+                )
+                area = QRectF(0, 0, width, height)
+                area.moveCenter(center)
+                if occupied.covers_text(area):
+                    continue
+                price += 2.0 * occupied.points_in(area)
+                if best is None or price < best[0]:
+                    best = price, area
+                if price == 0:
+                    break
+            if best is None:
+                if label.optional:
+                    self._scene.removeItem(label.item)
+                    continue
+                best = self._place_beside(label, occupied)
+            area = best[1]
+            label.item.setPos(area.topLeft())
+            occupied.add_text(area)
+            if label.item.data(0) == "result_value":
+                paper = self._scene.addRect(
+                    area, QPen(Qt.PenStyle.NoPen), QBrush(QColor(255, 255, 255, 190))
+                )
+                paper.setData(0, "result_fill")
+                paper.setZValue(1)
+
+    @staticmethod
+    def _place_beside(label: _Label, occupied: _Occupied) -> tuple[float, QRectF]:
+        """Find a free place further away, in rows above each other."""
+        area = label.item.boundingRect()
+        area.moveCenter(label.anchor)
+        while occupied.covers_text(area):
+            area.translate(0, -area.height())
+        return 0.0, area
 
     def _clear_scene(self) -> None:
         self._axis_names = []
+        self._labels = []
         self._scene.clear()
 
     def _redraw_model(self) -> None:
         self._clear_scene()
         self._draw_background()
         name = self._result_diagram
+        self._diagram_height = self._suitable_diagram_height()
         largest = max(
             (
                 abs(value)
@@ -968,22 +1159,21 @@ class ModelCanvas2D(QGraphicsView):
                 node_pen,
                 QColor("#f2a541" if is_pending else _NODE_COLOR),
             )
-            label = self._add_label(identifier, "node_names")
-            label.setBrush(QColor("#24364b"))
-            support = support_states.get(identifier)
-            if support is None:
-                label.setPos(position.x() + 8, position.y() - 18)
-            else:
-                dx, projected_translation, projected_rotation = support
-                if (dx and not projected_translation) or (
-                    projected_rotation and not (dx and projected_translation)
-                ):
-                    label.setPos(
-                        position.x() - 8 - label.boundingRect().width(),
-                        position.y() - 22,
-                    )
-                else:
-                    label.setPos(position.x() + 8, position.y() - 22)
+            dx, projected_translation, projected_rotation = support_states.get(
+                identifier, (False, False, False)
+            )
+            left = (dx and not projected_translation) or (
+                projected_rotation and not (dx and projected_translation)
+            )
+            self._add_label(
+                identifier,
+                "node_names",
+                "#24364b",
+                position,
+                QPointF(-1 if left else 1, -1),
+                8.0,
+            )
+        self._arrange_labels()
 
     def _draw_result_diagram(
         self,
@@ -1003,9 +1193,30 @@ class ModelCanvas2D(QGraphicsView):
             self._diagram_point(beam_id, start, end, sample, largest)
             for sample in samples
         ]
+        fill = QColor(_DIAGRAM_COLOR)
+        fill.setAlpha(28)
+        area = self._scene.addPolygon(
+            QPolygonF([start, *points, end]), QPen(Qt.PenStyle.NoPen), QBrush(fill)
+        )
+        area.setData(0, "result_fill")
+        area.setZValue(-0.5)
+        edge = QPen(QColor(_DIAGRAM_COLOR), 1)
+        edge.setCosmetic(True)
+        for node, point in ((start, points[0]), (end, points[-1])):
+            path = QPainterPath(node)
+            path.lineTo(point)
+            self._scene.addPath(path, edge).setData(0, "result_edge")
         for tail, tip in itertools.pairwise(points):
             self._scene.addLine(tail.x(), tail.y(), tip.x(), tip.y(), pen)
-        for point in () if "diagram_points" in self._hidden else points:
+        length = math.hypot(end.x() - start.x(), end.y() - start.y())
+        first, last = samples[0], samples[-1]
+        slope = (last[1] - first[1]) / ((last[0] - first[0]) or 1)
+        straight = all(
+            abs(first[1] + slope * (position - first[0]) - value) < 0.005 * largest
+            for position, value in samples
+        )
+        needless = straight or length / 10 < _MIN_POINT_DISTANCE
+        for point in () if needless or "diagram_points" in self._hidden else points:
             self._scene.addEllipse(
                 QRectF(point.x() - 2.5, point.y() - 2.5, 5, 5), pen, brush
             )
@@ -1024,7 +1235,7 @@ class ModelCanvas2D(QGraphicsView):
         along = end - start
         length = math.hypot(along.x(), along.y())
         height = value * self._diagram_side(beam_id, str(self._result_diagram))
-        offset = 60.0 * height / largest if largest > 1e-12 else 0.0
+        offset = self._diagram_height * height / largest if largest > 1e-12 else 0.0
         offset += math.copysign(beyond, height)
         normal = QPointF(-along.y(), along.x()) / length
         return start + along * min(max(position / 10, 0.0), 1.0) + normal * offset
@@ -1047,17 +1258,31 @@ class ModelCanvas2D(QGraphicsView):
             return
         exact = self._extremes.get(beam_id, {}).get(str(self._result_diagram))
         shown = list(samples)
-        if max(values) - min(values) < 0.005 * limit:
+        highest, lowest = values.index(max(values)), values.index(min(values))
+        # An envelope has its own lines for the maxima and the minima.
+        use_highest = (
+            upper if self._lower_diagrams else values[highest] >= -values[lowest]
+        )
+        if values[highest] * values[lowest] > 0 and (
+            values[highest] - values[lowest] < max(0.005 * limit, 0.05 * largest)
+        ):
+            # One value is enough for an almost constant diagram: the extreme one.
             chosen = [len(samples) // 2]
+            value = values[highest if use_highest else lowest]
+            if exact is not None:
+                value = exact[0 if use_highest else 1]
+            shown[chosen[0]] = (samples[chosen[0]][0], value)
         else:
-            highest, lowest = values.index(max(values)), values.index(min(values))
             chosen = [highest, lowest, 0, len(samples) - 1]
             if self._lower_diagrams:
                 chosen.pop(1 if upper else 0)
             if exact is not None:
-                if highest in chosen:
+                # The extremes hold for the whole envelope: the line of the maxima
+                # must not get the minimum of the beam, and vice versa.
+                envelope = bool(self._lower_diagrams)
+                if upper or not envelope:
                     shown[highest] = (samples[highest][0], exact[0])
-                if lowest in chosen:
+                if not (upper and envelope):
                     shown[lowest] = (samples[lowest][0], exact[1])
         written: list[tuple[float, float]] = []
         for index in chosen:
@@ -1072,41 +1297,36 @@ class ModelCanvas2D(QGraphicsView):
             outside = self._diagram_point(
                 beam_id, start, end, samples[index], largest, 1.0
             )
-            self._draw_value(tip, outside - tip, f"{value:.2f}", _DIAGRAM_COLOR)
+            self._draw_value(
+                tip,
+                outside - tip,
+                f"{value:.2f}",
+                _DIAGRAM_COLOR,
+                2 - abs(value) / largest,
+            )
 
     def _draw_value(
-        self, tip: QPointF, direction: QPointF, text: str, color: str
+        self,
+        tip: QPointF,
+        direction: QPointF,
+        text: str,
+        color: str,
+        rank: float = 1.0,
     ) -> None:
-        """Write a value beside ``tip``, further outside if there is text already."""
-        label = QGraphicsSimpleTextItem(text)
-        label.setData(0, "result_value")
-        label.setBrush(QColor(color))
-        label.setZValue(2)
-        for distance in (11.0, 20.0, 29.0, 38.0):
-            place = tip + direction * distance
-            label.setPos(place - label.boundingRect().center())
-            texts = [
-                item
-                for item in self._scene.items(label.sceneBoundingRect())
-                if isinstance(item, QGraphicsSimpleTextItem) and item.isVisible()
-            ]
-            if not texts:
-                break
-            # Beams that meet at a node often have the same value there.
-            if any(
-                item.data(0) == "result_value"
-                and item.text() == text
-                and (item.pos() - label.pos()).manhattanLength() < 2
-                for item in texts
-            ):
-                return
-        paper = self._scene.addRect(
-            label.sceneBoundingRect(),
-            QPen(Qt.PenStyle.NoPen),
-            QBrush(QColor(255, 255, 255, 190)),
-        )
-        paper.setZValue(1)
-        self._scene.addItem(label)
+        """Write a value beside ``tip``; large values with a low rank come first."""
+        # Beams that meet at a node often have the same value there.
+        if any(
+            label.optional
+            and label.item.text() == text
+            and (label.anchor - tip).manhattanLength() < 3
+            for label in self._labels
+        ):
+            return
+        item = self._scene.addSimpleText(text)
+        item.setData(0, "result_value")
+        item.setBrush(QColor(color))
+        item.setZValue(2)
+        self._labels.append(_Label(item, tip, direction, 4.0, rank, optional=True))
 
     def _draw_deflections(self) -> None:
         """Draw the deflection line; its largest displacement has a fixed size."""
@@ -1135,7 +1355,7 @@ class ModelCanvas2D(QGraphicsView):
             places = [
                 start
                 + (end - start) * point[0]
-                + projected(point) * (_BUCKLING_AMPLITUDE / largest)
+                + projected(point) * (self._enlarged(_BUCKLING_AMPLITUDE) / largest)
                 for point in self._deflections[beam_id]
             ]
             self._scene.addPath(_smooth_path(places), pen).setData(0, "deflection")
@@ -1241,7 +1461,7 @@ class ModelCanvas2D(QGraphicsView):
                 points.append(
                     start
                     + (end - start) * fraction
-                    + QPointF(dx, vertical) * _BUCKLING_AMPLITUDE
+                    + QPointF(dx, vertical) * self._enlarged(_BUCKLING_AMPLITUDE)
                 )
             if len(points) < 2:
                 continue
@@ -1296,7 +1516,9 @@ class ModelCanvas2D(QGraphicsView):
         positions = self._node_positions.values()
         label.setPos(
             min(position.x() for position in positions),
-            max(position.y() for position in positions) + _BUCKLING_AMPLITUDE + 20,
+            max(position.y() for position in positions)
+            + self._enlarged(_BUCKLING_AMPLITUDE)
+            + 20,
         )
 
     def _draw_distributed_load(
@@ -1465,9 +1687,11 @@ class ModelCanvas2D(QGraphicsView):
         )
         if load.get("reference") == "projected":
             label_text += " (projected)"
-        label = self._add_label(label_text, "load_values")
-        label.setBrush(QColor(_LOAD_COLOR))
-        label.setPos(midpoint.x() + 6, midpoint.y() - 28)
+        tail = (tail_points[0] + tail_points[-1]) / 2
+        outside = tail - midpoint
+        if outside.manhattanLength() < 1:
+            outside = QPointF(0, -1)
+        self._add_label(label_text, "load_values", _LOAD_COLOR, tail, outside)
 
     @staticmethod
     def _is_number(value: object) -> bool:
@@ -1508,7 +1732,7 @@ class ModelCanvas2D(QGraphicsView):
                 pen,
                 QBrush(Qt.BrushStyle.NoBrush),
             )
-            label_position = QPointF(position.x() + 11, position.y() - 20)
+            anchor, direction_out, gap = position, QPointF(1, -1), 14.0
         else:
             sign = 1 if value >= 0 else -1
             dx = screen_vector[0] * sign
@@ -1540,7 +1764,7 @@ class ModelCanvas2D(QGraphicsView):
                 pen,
                 QBrush(QColor(_LOAD_COLOR)),
             )
-            label_position = QPointF(position.x() + 6, position.y() - 24)
+            anchor, direction_out, gap = tail, tail - position, 4.0
 
         if direction.startswith("M"):
             unit = "kN·m" if abs(value) >= 1000 else "N·m"
@@ -1549,11 +1773,14 @@ class ModelCanvas2D(QGraphicsView):
             unit = "kN" if abs(value) >= 1000 else "N"
             shown_value = abs(value) / 1000 if abs(value) >= 1000 else abs(value)
         sign = "+" if value >= 0 else "-"
-        label = self._add_label(
-            f"{direction} {sign}{shown_value:.3g} {unit}", "load_values"
+        self._add_label(
+            f"{direction} {sign}{shown_value:.3g} {unit}",
+            "load_values",
+            _LOAD_COLOR,
+            anchor,
+            direction_out,
+            gap,
         )
-        label.setBrush(QColor(_LOAD_COLOR))
-        label.setPos(label_position)
 
     def _draw_support_reactions(self, position: QPointF, fx: float, fz: float) -> None:
         reaction_pen = QPen(QColor(_REACTION_COLOR), 2.5)
@@ -1576,9 +1803,13 @@ class ModelCanvas2D(QGraphicsView):
                 reaction_pen,
                 reaction_brush,
             )
-            label = self._add_label(f"Rx = {fx:.2f} kN", "reaction_values")
-            label.setBrush(QColor(_REACTION_COLOR))
-            label.setPos(tail.x() - 34, tail.y() - 34)
+            self._add_label(
+                f"Rx = {fx:.2f} kN",
+                "reaction_values",
+                _REACTION_COLOR,
+                tail,
+                tail - tip,
+            )
 
         if abs(fz) > 1e-12:
             length = _REACTION_ARROW_LENGTH * max(0.35, abs(fz) / max_value)
@@ -1595,9 +1826,13 @@ class ModelCanvas2D(QGraphicsView):
                 reaction_brush,
             )
             vertical_axis = "Rz" if self._view_plane == "xz" else "Ry"
-            label = self._add_label(f"{vertical_axis} = {fz:.2f} kN", "reaction_values")
-            label.setBrush(QColor(_REACTION_COLOR))
-            label.setPos(tail.x() + 8, tail.y() - 18)
+            self._add_label(
+                f"{vertical_axis} = {fz:.2f} kN",
+                "reaction_values",
+                _REACTION_COLOR,
+                tail,
+                tail - tip,
+            )
 
     def _draw_reaction_arrow(
         self,

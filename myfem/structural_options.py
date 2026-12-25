@@ -17,6 +17,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Validates support rotations and background images
 # 2026-12-22 09:38 CET: Claude Opus 5.6: Validates section shapes
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Validates local and projected distributed loads
+# 2026-12-25 02:52 CET: Claude Opus 5.6: Validates the drawing of shear forces
 
 """Shared validation of optional structural model fields.
 
@@ -276,10 +277,19 @@ def validate_thermal_expansion(material: dict[str, object]) -> None:
 
 
 def validate_conventions(data: dict[str, object]) -> None:
-    """Check the optional sign convention of a model."""
+    """Check the optional sign and drawing conventions of a model."""
     conventions = data.get("conventions", {"axial": "tension"})
-    if not isinstance(conventions, dict) or set(conventions) != {"axial"}:
-        raise TypeError("Model conventions must be an object with the field 'axial'")
+    if not isinstance(conventions, dict) or set(conventions) - {"shear_drawing"} != {
+        "axial"
+    }:
+        raise TypeError(
+            "Model conventions must be an object with the field 'axial' and "
+            "optionally 'shear_drawing'"
+        )
+    if conventions.get("shear_drawing", "axes") != "axes":
+        raise ValueError("The convention shear_drawing must be 'axes' if it is given")
+    if "shear_drawing" in conventions and data.get("view_plane", "xz") != "xz":
+        raise ValueError("The convention shear_drawing needs the x-z plane")
     if conventions["axial"] not in ("tension", "compression"):
         raise ValueError(
             "convention axial= must name the positive axial force: tension or "

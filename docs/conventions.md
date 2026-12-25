@@ -16,6 +16,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-22 02:11 CET: Claude Opus 5.6: Documents deflections, envelopes, and the diagram scale
 2026-12-22 09:39 CET: Claude Opus 5.6: Documents the axes of section shapes
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
+2026-12-25 02:52 CET: Claude Opus 5.6: Mentions model RuckZuck and the height of diagrams
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -132,8 +133,10 @@ message names internal forces that are not shown.
   upward support force at the start is drawn upwards, and every further force
   moves the line in its own direction. The alternative draws them along the local
   axis (TU Graz), so a positive `Vz` is drawn towards +z.
+  [`model RuckZuck`](mfs/model.md#ruckzuck) always uses the alternative.
 * `N` and `T` are drawn towards the reference fiber if positive.
-* All beams of a model share one scale, set by the largest value of the diagram.
+* All beams of a model share one scale, set by the largest value of the diagram. In
+  trusses and frames with short beams, the diagrams are lower, so that they do not mix.
 * The envelope shows the largest and smallest value of all load combinations at each
   position. It has no reactions or deflections, because their components belong
   together.

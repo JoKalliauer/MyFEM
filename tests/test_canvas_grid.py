@@ -6,7 +6,8 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Tests the grid, the axis names, and ending a tool
-# 2026-12-25 03:05 CET: Claude Opus 5.6: Tests zooming out, panning, selecting nodes, and the title
+# 2026-12-25 02:45 CET: Claude Opus 5.6: Tests zooming out, panning, selecting nodes, and the title
+# 2026-12-25 02:52 CET: Claude Opus 5.6: Tests the places of texts, envelopes, and model RuckZuck
 
 """Tests of the grid, the axes, the view, and selecting on the canvas."""
 
@@ -21,10 +22,12 @@ from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QGraphicsEllipseItem,
+    QGraphicsSimpleTextItem,
 )
 
 from myfem.config import UserConfig, load_user_config, save_user_config
 from myfem.gui.main_window import MainWindow
+from myfem.script import compile_commands, model_to_commands
 
 _BRIDGE = "model 2D xz x=right z=down\nnode A x=0 z=0\nnode B x=300 z=0\nbeam 1 A B"
 _GRID_COLORS = {QColor("#e5eaf0").rgb(), QColor("#d0d9e3").rgb()}
@@ -266,3 +269,172 @@ def test_title_shows_the_file_name(window: MainWindow, tmp_path: Path) -> None:
     window.script_editor.document().setModified(False)
     window.new_script()
     assert window.windowTitle() == "New model[*] - MyFEM"
+
+
+_TRUSS = """
+material S E=210E9 G=81E9 nu=0.3 rho=78500
+section Q A=0.002 I_yy=4E-6 I_zz=4E-6 I_T=1E-7
+node A x=0 z=0
+node B x=3 z=0
+node C x=6 z=0
+node D x=3 z=-2
+beam 1 A B release_end=Ry
+beam 2 B C
+beam 3 A D release_start=Ry
+beam 4 D C release_start=Ry release_end=Ry
+beam 5 B D release_start=Ry release_end=Ry
+support A DX=true DZ=true RY=false
+support C DX=false DZ=true RY=false
+load node D direction=FX value=3000 case=W
+load node D direction=FZ value=-20000 case=W
+load node B direction=FX value=2000 case=G
+load node B direction=FZ value=9000 case=G
+combination G G=1
+combination GW G=1 W=1.5
+"""
+
+
+def _texts(window: MainWindow) -> list[QGraphicsSimpleTextItem]:
+    return [
+        item
+        for item in window.canvas_2d.scene().items()
+        if isinstance(item, QGraphicsSimpleTextItem)
+        and item.isVisible()
+        and item.data(0) != "axes"
+    ]
+
+
+def _assert_no_overlap(window: MainWindow) -> None:
+    texts = _texts(window)
+    for index, text in enumerate(texts):
+        for other in texts[index + 1 :]:
+            assert not text.sceneBoundingRect().intersects(other.sceneBoundingRect()), (
+                f"{text.text()} covers {other.text()}"
+            )
+
+
+@pytest.mark.parametrize("steps", [-12, -5, 0, 6])
+def test_texts_do_not_cover_each_other(
+    window: MainWindow, tmp_path: Path, steps: int
+) -> None:
+    window.script_editor.setPlainText(_TRUSS)
+    window.current_script = tmp_path / "truss.mfs"
+    assert window.calculate()
+    _wheel(window, steps, QPoint(200, 100))
+    names = {"A", "B", "C", "D"}
+    loads = {"FX +3 kN", "FZ -20 kN", "FX +2 kN", "FZ +9 kN"}
+    for diagram in (None, "N", "M", "V", "u"):
+        window._set_result_diagram(diagram or "N")
+        for index in range(window.combination_box.count()):
+            window._choose_combination(index)
+            _assert_no_overlap(window)
+            # Loads and names are never left out.
+            assert names | loads <= {item.text() for item in _texts(window)}
+
+
+def test_envelope_labels_show_maximum_and_minimum(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    window.script_editor.setPlainText(_TRUSS)
+    window.current_script = tmp_path / "truss.mfs"
+    assert window.calculate()
+    window._set_result_diagram("N")
+    window._choose_combination(window.combination_box.count() - 1)
+    window.zoom_action.trigger()
+    canvas = window.canvas_2d
+    shown = {item.text() for item in _texts(window) if item.data(0) == "result_value"}
+    expected = set()
+    for beam in "12345":
+        single = [
+            window._results[name].diagrams[beam]["N"][5][1] for name in ("G", "GW")
+        ]
+        assert canvas._extremes[beam]["N"] == pytest.approx((max(single), min(single)))
+        expected |= {f"{value:.2f}" for value in single if abs(value) >= 0.005}
+    assert shown == expected
+
+
+def test_envelope_labels_belong_to_their_line(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    source = Path(__file__).parents[1] / "docs" / "screenshots" / "models" / "frame.mfs"
+    window.script_editor.setPlainText(source.read_text(encoding="utf-8"))
+    window.current_script = tmp_path / "frame.mfs"
+    assert window.calculate()
+    window._set_result_diagram("M")
+    window._choose_combination(window.combination_box.count() - 1)
+    window.zoom_action.trigger()
+    canvas = window.canvas_2d
+    lines = [
+        (beam, diagrams[canvas._result_diagram])
+        for lines_of_all in (canvas._beam_diagrams, canvas._lower_diagrams)
+        for beam, diagrams in lines_of_all.items()
+    ]
+    largest = max(abs(value) for _, line in lines for _, value in line)
+    ends = {beam: (start, end) for beam, start, end in canvas._beam_endpoints}
+    checked = 0
+    for label in canvas._labels:
+        if label.item.data(0) != "result_value":
+            continue
+        # Values of the curve points that are drawn exactly where the label belongs.
+        values = [
+            sample[1]
+            for beam, line in lines
+            for sample in line
+            if (
+                canvas._diagram_point(
+                    beam,
+                    canvas._node_positions[ends[beam][0]],
+                    canvas._node_positions[ends[beam][1]],
+                    sample,
+                    largest,
+                )
+                - label.anchor
+            ).manhattanLength()
+            < 0.01
+        ]
+        number = float(label.item.text())
+        # The exact extreme may lie between two points of the curve.
+        assert any(abs(number - value) < 0.03 * largest for value in values)
+        checked += 1
+    assert checked >= 8
+
+
+def test_ruckzuck_settings_replace_the_preferences(window: MainWindow) -> None:
+    window._user_config.result_dimension = "3D"
+    window._apply_result_preferences()
+    canvas = window.canvas_2d
+    beam = "node A x=0 z=0\nnode B x=3 z=0\nbeam 1 A B"
+    for name in ("RuckZuck", "Ruckzuck"):
+        window.script_editor.setPlainText(f"model {name}\n{beam}")
+        assert canvas._shear_drawing == "axes"
+        assert window._result_actions["V"].isVisible()
+        assert not window._result_actions["Vz"].isVisible()
+        model = compile_commands(window.script_editor.toPlainText())
+        assert window._plane_if_2d(model) == "xz"
+        window.script_editor.setPlainText(f"model 2D xz x=right z=down\n{beam}")
+        assert canvas._shear_drawing == "forces"
+        assert window._result_actions["Vz"].isVisible()
+
+
+@pytest.mark.parametrize(
+    "convention", ["", "convention axial=tension", "convention axial=compression"]
+)
+@pytest.mark.parametrize("first", [True, False])
+def test_ruckzuck_model_survives_json(convention: str, first: bool) -> None:
+    lines = [convention, "model RuckZuck"] if first else ["model RuckZuck", convention]
+    model = compile_commands("\n".join([*lines, "node A x=0 z=0"]))
+    axial = "compression" if "compression" in convention else "tension"
+    assert model["view_plane"] == "xz"
+    assert model["conventions"] == {"axial": axial, "shear_drawing": "axes"}
+    commands = model_to_commands(model)
+    assert "model RuckZuck" in commands.splitlines()
+    assert compile_commands(commands)["conventions"] == model["conventions"]
+
+
+def test_wrong_ruckzuck_conventions_are_rejected() -> None:
+    with pytest.raises(ValueError, match="may only appear once"):
+        compile_commands("model RuckZuck\nmodel 2D xz x=right z=down")
+    model = compile_commands("model RuckZuck\nnode A x=0 z=0")
+    model["view_plane"] = "xy"
+    with pytest.raises(ValueError, match="x-z plane"):
+        model_to_commands(model)
