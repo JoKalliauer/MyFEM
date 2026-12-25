@@ -40,6 +40,7 @@
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Prints which loads give the extreme values of envelopes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Takes the solver of models that do not name one
+# 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -112,6 +113,7 @@ from Pynite.Member3D import Member3D
 from scipy.linalg import cholesky, eigh, solve_triangular
 from scipy.optimize import nnls
 from scipy.sparse import csc_matrix, diags
+from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import LinearOperator, eigsh, splu, spsolve
 
 MODEL_DATA = json.loads($model_data)
@@ -124,6 +126,8 @@ BEAM_SEGMENTS = 8
 # Every element of a beam with a varying section has a constant one.
 VARYING_SEGMENTS = 40
 MAX_EIGENVALUES = 300
+# Buckling lengths use this many modes of every part that buckles independently.
+LENGTH_MODES = 10
 PLASTIC = MODEL_DATA.get("analysis", {}).get("plastic", False)
 MODEL_WARNINGS = $model_warnings
 # A hinge between two nodes is only found at a node, so loaded beams need many.
@@ -2584,16 +2588,23 @@ def _describe_mode(model: FEModel3D, shape: np.ndarray) -> str:
 
 
 def _buckling_modes(model: FEModel3D, combination: dict, wanted: int) -> list[tuple]:
-    """Return (load factor, nodal displacements) of the lowest buckling modes.
+    """Return (load factor, nodal displacements) of the lowest buckling modes."""
+    modes, _ = _lowest_modes(model, *_stability_matrices(model, combination), wanted)
+    return modes[:wanted]
+
+
+def _lowest_modes(
+    model: FEModel3D, elastic, geometric, free: np.ndarray, wanted: int
+) -> tuple[list[tuple], float]:
+    """Return at least the wanted modes, and the factor up to which none is missing.
 
     (Ke + factor * Kg) * shape = 0 is solved for 1 / factor, because Ke is
     positive definite while Kg is not. Only positive factors are of interest:
     negative ones belong to reversed loads.
     """
-    elastic, geometric, free = _stability_matrices(model, combination)
     size = len(free)
     if not size or not np.abs(geometric.data).any():
-        return []
+        return [], np.inf
     stress, magnitude = -geometric, abs(geometric)
     longest = max(member.L() for member in model.members.values())
     count = min(size, wanted + 2)
@@ -2628,8 +2639,152 @@ def _buckling_modes(model: FEModel3D, combination: dict, wanted: int) -> list[tu
                 shape[:, :3] = 0.0
             modes.append((1.0 / value, shape))
         if len(modes) >= wanted or complete or count >= MAX_EIGENVALUES:
-            return modes[:wanted]
+            return modes, np.inf if complete else 1.0 / values[-1]
         count = min(size, 2 * count)
+
+
+def _separate_modes(
+    model: FEModel3D, combination: dict
+) -> tuple[list[tuple], list[tuple[set[int], float]]]:
+    """Return the modes of all parts that buckle independently, lowest first.
+
+    A flat structure buckles in its plane and out of it independently. Solved
+    together, the modes of the weaker direction would hide those of the other one.
+    The second result lists the nodes of each part and the factor up to which none
+    of its modes is missing.
+    """
+    elastic, geometric, free = _stability_matrices(model, combination)
+    if not len(free):
+        return [], []
+    scale = diags(1.0 / np.sqrt(elastic.diagonal()))
+    links = 0
+    for matrix in (elastic, geometric):
+        size = abs(scale @ matrix @ scale).tocsr()
+        # Smaller values are rounding errors of the directions.
+        size.data[size.data <= 1e-9 * size.data.max(initial=0.0)] = 0.0
+        size.eliminate_zeros()
+        links = links + size
+    modes, limits = [], []
+    count, part_of = connected_components(links, directed=False)
+    for number in range(count):
+        chosen = np.flatnonzero(part_of == number)
+        unknowns = free[chosen]
+        moved = unknowns[(unknowns < len(model.nodes) * 6) & (unknowns % 6 < 3)]
+        if not len(moved):
+            continue  # Pure twist
+        found, limit = _lowest_modes(
+            model,
+            elastic[chosen][:, chosen],
+            geometric[chosen][:, chosen],
+            unknowns,
+            LENGTH_MODES,
+        )
+        modes += found
+        limits.append(({int(unknown) // 6 for unknown in moved}, limit))
+    return sorted(modes, key=lambda mode: mode[0]), limits
+
+
+def _buckling_lengths(
+    model: FEModel3D, combination: dict
+) -> list[tuple[str, float, list[tuple]]]:
+    """Return the compression of each beam and its buckling about local y and z.
+
+    Each axis has (length, load factor, mode, with twist). The mode is the lowest
+    one in which the beam bends or leans about this axis. That is never too short: a
+    beam that only restrains others gets a longer length. Without such a mode, the
+    factor is the one up to which no mode is missing, and the mode is 0.
+    """
+    combination_id = combination["id"]
+    modes, limits = _separate_modes(model, combination)
+    limit = 1e-9 * _force_scale(model, combination_id)["force"]
+    compressed = {}
+    for beam in MODEL_DATA["beams"]:
+        member = model.members[beam["id"]]
+        if not member.active[combination_id]:
+            continue
+        parts = member.sub_members.values()
+        largest = max(
+            _axial(part, beam["id"], position, combination_id)
+            for part in parts
+            for position in (0.0, part.L())
+        )
+        if largest > limit:
+            stiffness = [
+                min(part.material.E * getattr(part.section, name) for part in parts)
+                for name in ("Iy", "Iz")
+            ]
+            compressed[beam["id"]] = largest, stiffness
+    moving = []
+    for _, shape in modes:
+        slopes, bends = {}, {}
+        for beam in MODEL_DATA["beams"]:
+            nodes = _nodes_along(model, beam["id"])
+            places = np.array([position for position, _ in nodes]) * beam["length"]
+            axes = model.members[beam["id"]].T()[:3, :3]
+            across = np.array([axes @ shape[node.ID, :3] for _, node in nodes])
+            for axis, direction in enumerate((2, 1)):  # Bending about y moves along z.
+                slope = np.diff(across[:, direction]) / np.diff(places)
+                middle = (places[1:] + places[:-1]) / 2
+                bend = np.diff(slope) / np.diff(middle)
+                slopes[beam["id"], axis] = np.abs(slope).max()
+                bends[beam["id"], axis] = np.abs(bend).max(initial=0.0)
+        least = 1e-6 / max(beam["length"] for beam in MODEL_DATA["beams"])
+        moving.append(
+            {
+                key
+                for values in (slopes, bends)
+                for key, value in values.items()
+                if value > max(0.1 * max(values.values()), least)
+            }
+        )
+    result = []
+    for beam_id, (force, stiffness) in compressed.items():
+        axes = []
+        for axis, bending in enumerate(stiffness):
+            number = next(
+                (n for n, found in enumerate(moving, 1) if (beam_id, axis) in found), 0
+            )
+            twist = False
+            if number:
+                factor, shape = modes[number - 1]
+                twist = "twist" in _describe_mode(model, shape)
+            else:
+                nodes = {node.ID for _, node in _nodes_along(model, beam_id)}
+                factor = min(
+                    (limit for moved, limit in limits if moved & nodes), default=np.inf
+                )
+            length = np.pi * np.sqrt(bending / (factor * force))
+            axes.append((length, factor, number, twist))
+        result.append((beam_id, force, axes))
+    return result
+
+
+def _print_buckling_lengths(lengths: list[tuple], printed: list[float]) -> None:
+    """Print the buckling lengths in m and forces in kN of all compressed beams.
+
+    ``printed`` holds the load factors of the modes that are already printed.
+    """
+    if not lengths:
+        return
+    print("Buckling lengths Lcr for bending about the local axes y and z:")
+    for beam_id, force, axes in lengths:
+        texts = []
+        for name, (length, factor, number, twist) in zip("yz", axes):
+            if not np.isfinite(factor):
+                texts.append(f"{name}: no buckling")
+                continue
+            critical = factor * force
+            below, above = ("=", "=") if number else ("<", ">")
+            place = "higher mode" if number else "no mode found"
+            if 0 < number <= len(printed) and np.isclose(
+                factor, printed[number - 1], rtol=1e-4
+            ):
+                place = f"mode {number}"
+            texts.append(
+                f"{name}: Lcr {below} {length:.5g} m, Ncr {above} "
+                f"{critical / 1000:.5g} kN, {place}{' with twist' if twist else ''}"
+            )
+        print(f"  length {beam_id}: N = {force / 1000:.5g} kN; {'; '.join(texts)}")
 
 
 def solve_buckling(result_model: FEModel3D, combination: dict, wanted: int):
@@ -2671,6 +2826,9 @@ def print_buckling(result_model: FEModel3D) -> None:
                     for beam in MODEL_DATA["beams"]
                 }
             )
+        _print_buckling_lengths(
+            _buckling_lengths(model, combination), [factor for factor, _ in modes]
+        )
         if modes and modes[0][0] <= 1.0:
             print(
                 f"WARNING: The loads of {combination_id} exceed the critical "

@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Checks buckling loads and shapes against theory
 # 2026-12-22 00:06 CET: Claude Opus 5.6: Moves models that buckle laterally to test_lateral_buckling.py
+# 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 
 """Linear buckling analysis against closed-form solutions of Euler columns."""
 
@@ -16,7 +17,11 @@ from pathlib import Path
 
 import pytest
 
-from myfem.buckling_results import BucklingResult, read_buckling_results
+from myfem.buckling_results import (
+    BucklingLength,
+    BucklingResult,
+    read_buckling_results,
+)
 from myfem.pynite_export import generate_and_run
 from myfem.script import compile_commands, model_to_commands, write_model
 
@@ -231,3 +236,81 @@ def test_invalid_analysis_commands_are_rejected(command: str, message: str) -> N
 def test_assumed_default_section_is_rejected() -> None:
     with pytest.raises(ValueError, match="Buckling analysis needs a defined"):
         compile_commands(f"{PINNED}analysis buckling=1\n")
+
+
+def _lengths(result: BucklingResult) -> dict[tuple[str, str], BucklingLength]:
+    return {(entry.beam, entry.axis): entry for entry in result.lengths}
+
+
+@pytest.mark.parametrize(
+    ("end", "releases", "ratio"),
+    (
+        ("DX=false DZ=true RY=true", "", 0.5),
+        ("DX=false DZ=true RY=true", " release_end=Ry,Rz", 0.6992),
+        (None, "", 2.0),
+    ),
+)
+def test_lengths_of_euler_columns(
+    tmp_path: Path, end: str | None, releases: str, ratio: float
+) -> None:
+    support = f"support N2 {end}\n" if end else ""
+    (result,) = _run(
+        tmp_path,
+        f"{COLUMN}beam B1 N1 N2{releases}\nsupport N1 DX=true DZ=true RY=true\n"
+        f"{support}{COMPRESSION}analysis buckling=1\n",
+    )
+    lengths = _lengths(result)
+    assert len(result.modes) == 1  # More modes are only used for the lengths.
+    for axis, inertia in (("y", I_YY), ("z", I_ZZ)):
+        entry = lengths["B1", axis]
+        assert entry.length == pytest.approx(ratio * LENGTH, rel=2e-3)
+        critical = math.pi**2 * E * inertia / entry.length**2 / 1000
+        assert entry.critical == pytest.approx(critical, rel=1e-3)
+        assert not entry.twist
+    assert lengths["B1", "z"].mode == 1
+    assert lengths["B1", "y"].mode is None  # Not printed
+    assert not lengths["B1", "y"].limit
+
+
+def test_lengths_of_a_sway_frame(tmp_path: Path) -> None:
+    """Pinned feet: k * tan(k * h) = 6 * I_beam / (I_column * width)."""
+    height, width = 4.0, 6.0
+    (result,) = _run(
+        tmp_path,
+        f"node A x=0 z=0\nnode B x=0 z={-height}\nnode C x={width} z={-height}\n"
+        f"node D x={width} z=0\nbeam C1 A B\nbeam R B C\nbeam C2 D C\n"
+        "support A DX=true DZ=true DY=true RY=false RZ=true\n"
+        "support D DX=true DZ=true DY=true RY=false RZ=true\n"
+        "support B DX=false DZ=false DY=true RY=false\n"
+        "support C DX=false DZ=false DY=true RY=false\n"
+        f"load node B direction=FZ value={FORCE} case=default\n"
+        f"load node C direction=FZ value={FORCE} case=default\n"
+        "analysis buckling=2\n",
+    )
+    low, high = 1e-6, math.pi / 2 / height - 1e-9
+    for _ in range(60):
+        middle = (low + high) / 2
+        if middle * math.tan(middle * height) < 6 / width:
+            low = middle
+        else:
+            high = middle
+    lengths = _lengths(result)
+    for column in ("C1", "C2"):
+        entry = lengths[column, "y"]
+        assert entry.length == pytest.approx(math.pi / low, rel=5e-3)
+        assert entry.length > 2 * height
+    assert ("R", "y") not in lengths  # No compression
+
+
+def test_length_of_an_independent_beam(tmp_path: Path) -> None:
+    """A short strut beside a slender one buckles only in a very high mode."""
+    (result,) = _run(
+        tmp_path,
+        f"{PINNED}{COMPRESSION}node N3 x=0 z=9\nnode N4 x=1 z=9\nbeam B2 N3 N4\n"
+        "support N3 DX=true DZ=true RY=false\nsupport N4 DX=false DZ=true RY=false\n"
+        "load node N4 direction=FX value=-1000 case=default\nanalysis buckling=2\n",
+    )
+    entry = _lengths(result)["B2", "y"]
+    assert entry.mode is None
+    assert entry.length == pytest.approx(1.0, rel=1e-3)
+    assert _lengths(result)["B1", "y"].length == pytest.approx(LENGTH, rel=1e-3)

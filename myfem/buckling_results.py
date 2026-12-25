@@ -8,6 +8,7 @@
 # 2026-12-21 23:59 CET: Claude Opus 5.6: Reads buckling modes from solver output
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Reads mechanism motions and influence lines
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Reads plastic hinges and collapse loads
+# 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 
 """Read buckling shapes, mechanism motions, and influence lines from ``.out``."""
 
@@ -25,6 +26,11 @@ _MODE = re.compile(
     r"Mode (?P<number>\d+): critical load factor (?P<factor>\S+), mainly (?P<place>.+)"
 )
 _SHAPE = re.compile(r"  shape (?P<beam>.+?): (?P<points>.+)")
+_LENGTH = re.compile(r"  length (?P<beam>.+?): N = (?P<force>\S+) kN; (?P<axes>.+)")
+_AXIS = re.compile(
+    r"(?P<axis>[yz]): Lcr (?P<sign>[=<]) (?P<length>\S+) m, Ncr [=>] (?P<critical>\S+) kN, "
+    r"(?:mode (?P<mode>\d+)|higher mode|no mode found)(?P<twist> with twist)?"
+)
 _TORSION = re.compile(
     r"Torsional buckling .*critical load factor (?P<factor>\S+) at beam (?P<beam>.+)"
 )
@@ -49,11 +55,30 @@ class BucklingMode:
 
 
 @dataclass
+class BucklingLength:
+    """Buckling length of a beam for bending about its local axis y or z.
+
+    ``mode`` is None if the mode is not among the printed ones. With ``limit``, no
+    calculated mode bends the beam about this axis: ``length`` in m is then an upper
+    and ``critical`` in kN a lower limit.
+    """
+
+    beam: str
+    axis: str
+    length: float
+    critical: float
+    mode: int | None
+    twist: bool = False
+    limit: bool = False
+
+
+@dataclass
 class BucklingResult:
     """Buckling modes of one load combination, in ascending order."""
 
     combination: str
     modes: list[BucklingMode] = field(default_factory=list)
+    lengths: list[BucklingLength] = field(default_factory=list)
     torsional_factor: float | None = None
     warnings: list[str] = field(default_factory=list)
 
@@ -201,6 +226,24 @@ def read_buckling_results(output_path: Path) -> list[BucklingResult]:
             if not results[-1].modes:
                 raise ValueError(f"Could not parse buckling shape line: {line}")
             results[-1].modes[-1].shape[match["beam"]] = points
+        elif match := _LENGTH.fullmatch(line):
+            for text in match["axes"].split("; "):
+                if text.endswith(": no buckling"):
+                    continue
+                axis = _AXIS.fullmatch(text)
+                if axis is None:
+                    raise ValueError(f"Could not parse buckling length line: {line}")
+                results[-1].lengths.append(
+                    BucklingLength(
+                        match["beam"],
+                        axis["axis"],
+                        float(axis["length"]),
+                        float(axis["critical"]),
+                        int(axis["mode"]) if axis["mode"] else None,
+                        bool(axis["twist"]),
+                        axis["sign"] == "<",
+                    )
+                )
         elif match := _TORSION.fullmatch(line):
             results[-1].torsional_factor = float(match["factor"])
         elif line.startswith(_WARNING):

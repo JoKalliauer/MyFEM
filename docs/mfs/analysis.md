@@ -13,6 +13,7 @@ Last Changes:
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
+2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 )
 
 # `analysis`
@@ -137,6 +138,38 @@ its real size and sign are undetermined.
 * Plate buckling, yielding, and imperfections are not covered. The critical load
   is not a design resistance.
 * Every beam needs a defined cross section.
+
+### Buckling lengths
+
+The same calculation lists the buckling (effective) length of every compressed beam:
+
+```text
+Buckling lengths Lcr for bending about the local axes y and z:
+  length B1: N = 1000 kN; y: Lcr = 12 m, Ncr = 3622.9 kN, mode 1; z: Lcr = 5.9985 m, Ncr = 4932.5 kN, mode 2
+```
+
+`N` is the largest compression of the beam, `Ncr = factor * N` its axial force when the
+structure buckles, and `Lcr = pi * sqrt(E * I / Ncr)` the length of a column with pinned ends
+and the same critical force.
+
+* The factor belongs to the lowest mode in which the beam bends or leans about the
+  axis by at least 10 % of the most affected beam.
+* Parts that buckle independently are searched separately, with at least 10 modes each,
+  even if `buckling` prints fewer. In a flat structure, these are the modes in the plane and
+  out of it. `higher mode` means that the mode is not among the printed ones.
+* A buckling length belongs to its load combination, because the whole structure buckles at
+  once. A beam with a small `N` gets a long `Lcr`, often much longer than the beam, if it
+  only restrains or follows the others. This is on the safe side, but no property of the beam.
+* `Lcr < 3 m, Ncr > 500 kN, no mode found` means that no calculated mode bends the beam
+  about this axis. The values are limits. `no buckling` means that there is no such mode.
+* In the GUI, the text beside a shape lists the lengths that belong to it. All lengths are in
+  the `.out` file.
+* `with twist` marks lateral-torsional or flexural-torsional buckling. `Lcr` then also contains
+  the twist and is no pure flexural buckling length.
+* With a varying axial force or section, `Lcr` belongs to the largest `N` and the smallest `I`.
+* Split columns: every part is a beam of its own and gets the length of the whole column.
+* The lengths are for a design with first-order forces. Second-order forces with imperfections
+  already contain the effect.
 
 ## Mechanisms
 

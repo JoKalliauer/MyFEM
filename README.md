@@ -48,6 +48,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
+2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 -->
 
 # MyFEM
@@ -212,7 +213,7 @@ prescribed displacement for each restrained one. Supports can also be
 [inclined](./docs/mfs/support.md#inclined-supports). **Load** can add the
 self-weight of all beams. **Analysis > Second-order analysis (P-Delta)** switches
 between first- and second-order theory. **Analysis > Buckling analysis** calculates
-critical load factors and buckling shapes, including lateral-torsional
+critical load factors, buckling shapes, and buckling lengths, including lateral-torsional
 buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections**
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
 
@@ -444,7 +445,8 @@ forces at the same place. Forces that are zero everywhere are left out.
   and otherwise 1.
 * "Bottom" (`unten`) is the local +z side for `My` and the local -y side for `Mz`: the
   lower side of a beam drawn from left to right.
-* Buckling lengths are 0.
+* Buckling lengths are 0. MyFEM calculates them with the
+  [buckling analysis](docs/mfs/analysis.md#buckling-lengths); enter them in ConDim.
 
 ## Extensions for other programs
 

@@ -70,6 +70,7 @@
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 # 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 # 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
+# 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -275,6 +276,8 @@ _ALPHA_CC = (
     "and Austria, 0.85 in Germany"
 )
 _DEFAULT_BUCKLING_MODES = 3
+# More buckling lengths would cover the drawing.
+_CAPTION_LENGTHS = 4
 _RESULT_BUTTONS = {
     "N": "Axial force",
     "V": "Shear force in the displayed plane",
@@ -1565,6 +1568,19 @@ class MainWindow(QMainWindow):
                     f"{result.combination}, buckling mode {mode.number}: "
                     f"critical load factor {mode.factor:.4g}, mainly {mode.place}"
                 )
+                lengths = [
+                    f"{entry.beam} (about {entry.axis}) {entry.length:.4g} m"
+                    for entry in result.lengths
+                    if entry.mode == mode.number
+                ]
+                if lengths:
+                    caption += "\nBuckling lengths: " + ", ".join(
+                        lengths[:_CAPTION_LENGTHS]
+                    )
+                    if len(lengths) > _CAPTION_LENGTHS:
+                        caption += ", ..."
+                if result.lengths:
+                    caption += "\nAll buckling lengths are in the .out file."
                 box.addItem(
                     f"{result.combination} mode {mode.number}: "
                     f"factor {mode.factor:.4g}",
@@ -5862,7 +5878,8 @@ class MainWindow(QMainWindow):
         if export.skipped:
             notes.append("Not exported:\n" + "\n".join(export.skipped))
         notes.append(
-            "Buckling lengths are 0. The design must be verified by a qualified person."
+            "Buckling lengths are 0; enter them in ConDim. "
+            "The design must be verified by a qualified person."
         )
         QMessageBox.warning(self, "ConDim export", "\n\n".join(notes))
         return True
