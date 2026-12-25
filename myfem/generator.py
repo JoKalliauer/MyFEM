@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Creates continuous beams, frames, gable frames, and trusses
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Creates trusses whose nodes are all hinged
 
 """Common plane structures as script commands.
 
@@ -30,6 +31,7 @@ class Structure:
     places: list[Place] = field(default_factory=list)
     beams: list[tuple[int, int]] = field(default_factory=list)
     hinged: set[int] = field(default_factory=set)  # beams with hinges at both ends
+    hinged_nodes: set[int] = field(default_factory=set)  # hinge all their beams
     supports: dict[int, str] = field(default_factory=dict)
 
 
@@ -77,10 +79,13 @@ def gable_frame(span: float, eaves: float, ridge: float, base: str) -> Structure
     )
 
 
-def truss(span: float, height: float, panels: int) -> Structure:
+def truss(
+    span: float, height: float, panels: int, all_hinged: bool = False
+) -> Structure:
     """Return a truss with parallel chords and diagonals that form triangles.
 
-    The chords run through; the diagonals are hinged at both ends.
+    The chords run through and only the diagonals are hinged at both ends, unless
+    ``all_hinged`` makes every node a hinge.
     """
     _check_lengths((span, height), "Span and height")
     if panels < 2:
@@ -97,7 +102,10 @@ def truss(span: float, height: float, panels: int) -> Structure:
     first = len(result.beams)
     for i in range(panels):
         result.beams += [(i, top + i), (top + i, i + 1)]
-    result.hinged = set(range(first, len(result.beams)))
+    if all_hinged:
+        result.hinged_nodes = set(range(len(result.places)))
+    else:
+        result.hinged = set(range(first, len(result.beams)))
     return result
 
 
@@ -126,7 +134,7 @@ def add_structure(
     node_names = _free_names("N", {node["id"] for node in model["nodes"]})
     beam_names = _free_names("B", {beam["id"] for beam in model["beams"]})
     lines, nodes, beams = [], [], []
-    for x, height in structure.places:
+    for index, (x, height) in enumerate(structure.places):
         place = (x + origin[0], height + origin[1])
         name = next((n for at, n in existing if math.dist(at, place) < 1e-6), None)
         if name is None:
@@ -135,7 +143,8 @@ def add_structure(
                 f"x={_text(place[0])}",
                 f"{height_axis}={_text(upward * place[1])}",
             )
-            lines.append(["node", name, *values])
+            hinge = ("hinge=true",) if index in structure.hinged_nodes else ()
+            lines.append(["node", name, *values, *hinge])
         nodes.append(name)
     for index, (start, end) in enumerate(structure.beams):
         ends = nodes[start], nodes[end]

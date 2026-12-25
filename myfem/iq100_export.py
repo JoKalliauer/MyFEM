@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 00:34 CET: Claude Opus 5.6: Writes plane frames for IQ 100
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Exports local and projected distributed loads
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Exports nodes with hinge=true
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -27,6 +28,7 @@ from itertools import pairwise
 
 from myfem.beam_results import CombinationResult
 from myfem.distributed_loads import with_global_loads
+from myfem.node_hinges import with_node_hinges
 from myfem.structural_options import analysis_order
 
 _TOLERANCE = 1e-9
@@ -86,7 +88,7 @@ def iq100_file(
     A ``ValueError`` names everything in the model that IQ 100 or this export lacks.
     """
     plane = _PLANES[model["view_plane"]]
-    model = with_global_loads(model)
+    model = with_node_hinges(with_global_loads(model), hold_nodes=False)
     second_order = analysis_order(model) == 2
     if second_order and result is None:
         raise ValueError("Second-order theory in IQ 100 needs the axial forces")

@@ -17,6 +17,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-22 09:39 CET: Claude Opus 5.6: Documents the axes of section shapes
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
 2026-12-25 02:52 CET: Claude Opus 5.6: Mentions model RuckZuck and the height of diagrams
+2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -74,7 +75,7 @@ axes: counterclockwise for a positive `rotate_RY` in the x-z view and a positive
 Beam releases use the local beam axes (`Dx` ... `Rz`). For beams in the x-z
 plane, local y is normal to the plane, so `Ry` is the in-plane hinge; in the
 x-y plane it is `Rz`. The canvas marks in-plane hinges with an open circle next
-to the released end.
+to the released end. A [hinged node](mfs/node.md#hinged-nodes) is itself an open circle.
 
 Support springs and prescribed displacements use the global axes, or the turned axes
 of an inclined support. A positive

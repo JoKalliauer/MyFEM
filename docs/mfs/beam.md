@@ -5,6 +5,7 @@ Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the beam command and duplicate beam handling
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents end releases and one-sided axial behavior
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents elastic bedding
+2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
 )
 
 # `beam`
@@ -39,6 +40,9 @@ The usual hinge is `Ry` in the x-z plane and `Rz` in the x-y plane.
 ```text
 beam B1 N1 N2 release_end=Ry
 ```
+
+To hinge all beams at a node, use [`hinge=true` of the node](node.md#hinged-nodes)
+instead.
 
 At least one member or support must still hold the rotation of each node. If
 every beam end at a node is released, use a rigid end for one of them;

@@ -1,0 +1,180 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-25
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Releases all beams at hinged nodes and shares nodal moments
+
+"""Nodes that connect all their beams by a hinge.
+
+The model file only marks the node with ``"hinge": true``. This module turns the mark
+into beam releases, which is what the solver understands.
+
+No beam holds the rotation of such a node any more. The node itself is therefore
+restrained against rotation; as nothing transfers a moment to it, this has no effect on
+the beams. For the same reason a moment cannot act on the node: it is applied in equal
+parts to the beam ends beside the hinge.
+"""
+
+import math
+
+from myfem.structural_options import AXIAL_FLAGS, is_planar
+
+_AXES = ("X", "Y", "Z")
+
+
+def _hinged_nodes(data: dict[str, object]) -> set[str]:
+    return {node["id"] for node in data["nodes"] if node.get("hinge")}
+
+
+def _free_rotations(data: dict[str, object], planar: bool) -> dict[str, list[str]]:
+    """Return the hinged rotations of each node that its support leaves free."""
+    normal = "RY" if data["view_plane"] == "xz" else "RZ"
+    rotations = [normal] if planar else [f"R{axis}" for axis in _AXES]
+    supports = {support["node"]: support for support in data["supports"]}
+    result = {}
+    for name in _hinged_nodes(data):
+        support = supports.get(name, {})
+        result[name] = [
+            dof
+            for dof in rotations
+            if not support.get(dof) and dof not in support.get("springs", {})
+        ]
+    return result
+
+
+def _shared_moments(data: dict[str, object]) -> list[dict[str, object]]:
+    """Return the nodal moments that have to act on the beam ends instead."""
+    if not _hinged_nodes(data):
+        return []
+    free = _free_rotations(data, is_planar(data, str(data["view_plane"])))
+    connected = {beam[key] for beam in data["beams"] for key in _ENDS}
+    return [
+        load
+        for load in data["loads"]
+        if load["type"] == "node"
+        and load["node"] in connected
+        and f"R{load['direction'][1]}" in free.get(load["node"], ())
+        and load["direction"][0] == "M"
+        and load["value"]
+    ]
+
+
+_ENDS = {"node_start": "releases_start", "node_end": "releases_end"}
+
+
+def with_node_hinges(
+    data: dict[str, object], hold_nodes: bool = True
+) -> dict[str, object]:
+    """Return a model in which beam releases replace the hinges of the nodes.
+
+    In a 2D model, the hinge turns in the drawing plane; in a 3D model, it is a ball
+    joint. ``hold_nodes=False`` leaves one beam rigidly connected instead of
+    restraining the node, for programs that hold the node by its beams.
+    """
+    hinged = _hinged_nodes(data)
+    if not hinged:
+        return data
+    in_xz = data["view_plane"] == "xz"
+    planar = is_planar(data, str(data["view_plane"]))
+    free = _free_rotations(data, planar)
+    bending = (("Ry",) if in_xz else ("Rz",)) if planar else ("Ry", "Rz")
+    beams = [dict(beam) for beam in data["beams"]]
+    ends: dict[str, list[tuple[dict[str, object], str]]] = {}
+    for beam in beams:
+        for node_key, key in _ENDS.items():
+            if beam[node_key] in hinged:
+                ends.setdefault(beam[node_key], []).append((beam, key))
+
+    rigid = set()
+    if not hold_nodes:
+        for name, connections in ends.items():
+            for beam, key in connections:
+                if free[name] and not set(bending) & set(beam.get(key, [])):
+                    rigid.add((beam["id"], key))
+                    break
+    for connections in ends.values():
+        for beam, key in connections:
+            if (beam["id"], key) in rigid:
+                continue
+            released = {*beam.get(key, []), *bending}
+            other = next(item for item in _ENDS.values() if item != key)
+            # Hinges at both ends would let the beam spin about its axis.
+            if not planar and "Rx" not in beam.get(other, []):
+                released.add("Rx")
+            beam[key] = sorted(released)
+    if not planar:
+        _check_torque(data, hinged)
+
+    loads = []
+    shared = [id(load) for load in _shared_moments(data)]
+    for load in data["loads"]:
+        if id(load) not in shared:
+            loads.append(load)
+            continue
+        name = load["node"]
+        if not planar:
+            raise ValueError(
+                f"The moment {load['direction']} cannot act on node {name!r}, because "
+                "all its beams are hinged. Apply it to the end of a beam with "
+                "'load point'"
+            )
+        takers = [
+            (beam, key)
+            for beam, key in ends[name]
+            if not any(beam.get(flag) for flag in AXIAL_FLAGS)
+        ]
+        if not takers:
+            raise ValueError(
+                f"The moment {load['direction']} cannot act on node {name!r}: it is a "
+                "hinge of beams that act in tension or compression only"
+            )
+        loads += [
+            {
+                "type": "beam_point",
+                "beam": beam["id"],
+                "direction": load["direction"],
+                "value": load["value"] / len(takers),
+                "position": 0.0 if key == "releases_start" else beam["length"],
+                "case": load["case"],
+            }
+            for beam, key in takers
+        ]
+    nodes = [
+        {**node, "held_rotations": free[node["id"]]}
+        if hold_nodes and node["id"] in hinged
+        else node
+        for node in data["nodes"]
+    ]
+    return {**data, "nodes": nodes, "beams": beams, "loads": loads}
+
+
+def _check_torque(data: dict[str, object], hinged: set[str]) -> None:
+    """Reject moments about the axis of a beam between two ball joints."""
+    places = {node["id"]: [node[axis] for axis in "xyz"] for node in data["nodes"]}
+    beams = {beam["id"]: beam for beam in data["beams"]}
+    for load in data["loads"]:
+        if load["type"] != "beam_point" or load["direction"][0] != "M":
+            continue
+        beam = beams[load["beam"]]
+        start, end = beam["node_start"], beam["node_end"]
+        if not {start, end} <= hinged or not load["value"]:
+            continue
+        index = _AXES.index(load["direction"][1])
+        along = abs(places[end][index] - places[start][index])
+        if along > 1e-9 * math.dist(places[start], places[end]):
+            raise ValueError(
+                f"The moment {load['direction']} twists beam {beam['id']!r}, which can "
+                "spin about its axis between two hinged nodes"
+            )
+
+
+def hinge_warnings(data: dict[str, object]) -> list[str]:
+    """Describe where a nodal moment acts on beam ends instead."""
+    return [
+        f"All beams at node {name} are hinged, so its moment acts in equal parts on the "
+        "ends of these beams."
+        for name in dict.fromkeys(load["node"] for load in _shared_moments(data))
+    ]

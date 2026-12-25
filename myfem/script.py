@@ -38,6 +38,7 @@
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Adds distributed loads in local axes and per projected length
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Sets the material and section of several beams
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Adds model RuckZuck
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinge= of nodes
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -51,6 +52,7 @@ from pathlib import Path
 from typing import Literal
 
 from myfem.formula import evaluate_formula, pi_text
+from myfem.node_hinges import with_node_hinges
 from myfem.section_shapes import (
     BAR_FIELDS,
     SHAPE_FIELDS,
@@ -66,6 +68,7 @@ from myfem.structural_options import (
     STRAIN_LOADS,
     analysis_order,
     buckling_mode_count,
+    is_planar,
     plastic_analysis,
     validate_background,
     validate_beam_options,
@@ -198,6 +201,26 @@ def set_beam_properties(
         ]
         changed = [*tokens[:4], *chosen, *options]
         if sorted(changed) != sorted(tokens):
+            indentation = source[: len(source) - len(source.lstrip())]
+            lines[index] = _script_line(changed, indentation, comment)
+    result = "\n".join(lines)
+    compile_commands(result)
+    return result
+
+
+def set_node_hinges(text: str, node_ids: Iterable[str], hinged: bool) -> str:
+    """Connect all beams at the nodes by a hinge, or rigidly again."""
+    wanted = set(node_ids)
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        source, comment = _split_command_comment(line)
+        tokens = shlex.split(source)
+        if tokens[:1] != ["node"] or len(tokens) < 2 or tokens[1] not in wanted:
+            continue
+        changed = [token for token in tokens if token.partition("=")[0] != "hinge"]
+        if hinged:
+            changed.append("hinge=true")
+        if changed != tokens:
             indentation = source[: len(source) - len(source.lstrip())]
             lines[index] = _script_line(changed, indentation, comment)
     result = "\n".join(lines)
@@ -1006,11 +1029,18 @@ class CommandScript:
             raise ValueError("node requires an identifier")
         required_axes = ("x", "z") if self._view_plane == "xz" else ("x", "y")
         optional_axes = ("y",) if self._view_plane == "xz" else ("z",)
-        options = _required(_parse_options(args[1:]), required_axes, optional_axes)
+        options = _required(
+            _parse_options(args[1:]), required_axes, (*optional_axes, "hinge")
+        )
+        hinge = options.get("hinge", False)
+        if not isinstance(hinge, bool):
+            raise TypeError("Option 'hinge' must be true or false")
         node: dict[str, object] = {"id": args[0]}
         node["x"] = _number(options["x"], "x")
         node["y"] = _number(options.get("y", 0.0), "y")
         node["z"] = _number(options.get("z", 0.0), "z")
+        if hinge:
+            node["hinge"] = True
         existing = next(
             (item for item in self._nodes if item.get("id") == args[0]), None
         )
@@ -1018,7 +1048,7 @@ class CommandScript:
             if existing == node:
                 return
             raise ValueError(
-                f"Node {args[0]!r} is already defined with different coordinates"
+                f"Node {args[0]!r} is already defined with different coordinates or hinge"
             )
         _record(self._nodes, node)
 
@@ -1524,6 +1554,7 @@ class CommandScript:
         if self._background is not None:
             model["background"] = self._background
         validate_background(model)
+        with_node_hinges(model)  # Rejects moments that no beam can take.
         return model
 
 
@@ -1555,33 +1586,6 @@ def compile_commands(text: str, source_name: str = "<commands>") -> dict[str, ob
 def compile_script(source: Path) -> dict[str, object]:
     """Compile a command script file into a MyFEM model dictionary."""
     return compile_commands(source.read_text(encoding="utf-8"), source_name=str(source))
-
-
-def is_planar(data: dict[str, object], plane: str) -> bool:
-    """Return whether nodes, supports, and loads all stay in the drawing plane."""
-    axis = "y" if plane == "xz" else "z"
-    turning = {f"R{other}" for other in "XYZ" if other != axis.upper()}
-    outside = {f"D{axis.upper()}", *turning}
-    # The local axis of the same name is normal to the plane as well.
-    forces = {f"F{axis.upper()}", f"F{axis}", *(f"M{name[1]}" for name in turning)}
-
-    def records(key: str) -> list[dict[str, object]]:
-        value = data.get(key)
-        return [item for item in value if isinstance(item, dict)] if value else []
-
-    return (
-        not any(node.get(axis) for node in records("nodes"))
-        and all(
-            support.get(dof, True) for support in records("supports") for dof in outside
-        )
-        and not any(
-            support.get(key, {}).get(dof)
-            for support in records("supports")
-            for key in ("displacements", "rotation")
-            for dof in outside
-        )
-        and not any(load.get("direction") in forces for load in records("loads"))
-    )
 
 
 def model_to_commands(data: object) -> str:
@@ -1675,6 +1679,8 @@ def model_to_commands(data: object) -> str:
             option(node, "y", kind),
             option(node, "z", kind),
         ]
+        if node.get("hinge"):
+            tokens.append("hinge=true")
         lines.append(_script_line(tokens, ""))
     for beam in records("beams"):
         kind = f"Beam {beam.get('id', '')!r}"

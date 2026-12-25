@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Asks for the dimensions of a common structure
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Offers trusses with hinged nodes
 
 """Dialog that adds a common structure to the script."""
 
@@ -38,7 +39,7 @@ _FIELDS = {
     "beam": ("spans",),
     "frame": ("bays", "storeys", "base"),
     "gable": ("span", "eaves", "ridge", "base"),
-    "truss": ("span", "height", "panels"),
+    "truss": ("span", "height", "panels", "nodes"),
 }
 
 
@@ -93,7 +94,8 @@ class GeneratorDialog(QDialog):
             ("ridge", "Ridge height above base (m)", 6.0),
             ("height", "Height (m)", 1.5),
             ("panels", "Panels", 6),
-            ("base", "Column bases", None),
+            ("nodes", "Nodes", (("Continuous chords", False), ("All hinged", True))),
+            ("base", "Column bases", (("Fixed", "fixed"), ("Pinned", "pinned"))),
             ("x", "Left end x (m)", 0.0),
             ("level", "Height of the base (m)", 0.0),
         ):
@@ -114,11 +116,11 @@ class GeneratorDialog(QDialog):
         self._kind.currentIndexChanged.connect(self._show_fields)
         self._show_fields()
 
-    def _add_field(self, key: str, label: str, value: str | float | None) -> None:
-        if value is None:
+    def _add_field(self, key: str, label: str, value: str | float | tuple) -> None:
+        if isinstance(value, tuple):
             field = QComboBox(self)
-            field.addItem("Fixed", "fixed")
-            field.addItem("Pinned", "pinned")
+            for text, data in value:
+                field.addItem(text, data)
         elif isinstance(value, str):
             field = QLineEdit(value, self)
         elif isinstance(value, int):
@@ -156,7 +158,12 @@ class GeneratorDialog(QDialog):
             return gable_frame(
                 span, fields["eaves"].value(), fields["ridge"].value(), base
             )
-        return truss(span, fields["height"].value(), fields["panels"].value())
+        return truss(
+            span,
+            fields["height"].value(),
+            fields["panels"].value(),
+            fields["nodes"].currentData(),
+        )
 
     def _apply(self) -> None:
         origin = self._fields["x"].value(), self._fields["level"].value()

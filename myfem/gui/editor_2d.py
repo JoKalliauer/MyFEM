@@ -38,6 +38,7 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Fits the grid to the view and keeps the axis names visible
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Keeps symbols readable when zoomed out, prefers nodes, and pans with the middle button
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Arranges texts without overlaps, keeps symbols at one size, fills diagrams, and corrects wrong envelope values
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Draws hinged nodes as open circles
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -284,6 +285,7 @@ class ModelCanvas2D(QGraphicsView):
         self._support_turns: dict[str, float] = {}
         self._background: tuple[QPixmap, float, float, float, float] | None = None
         self._beam_hinges: dict[str, tuple[bool, bool]] = {}
+        self._hinged_nodes: set[str] = set()
         self._loads: list[dict[str, object]] = []
         self._local_axes: dict[str, tuple[Vector, Vector, Vector]] = {}
         self._support_reactions: dict[str, tuple[float, float]] = {}
@@ -522,6 +524,7 @@ class ModelCanvas2D(QGraphicsView):
         self._support_springs = {}
         self._support_turns = {}
         self._beam_hinges = {}
+        self._hinged_nodes = set()
         self._loads = []
         self._support_reactions = {}
         self._beam_diagrams = {}
@@ -567,6 +570,8 @@ class ModelCanvas2D(QGraphicsView):
             vertical = z if self._view_plane == "xz" else -y
             place = QPointF(float(x), float(vertical))
             self._node_places[identifier] = place
+            if record.get("hinge"):
+                self._hinged_nodes.add(identifier)
             self._node_positions[identifier] = place * self._pixels_per_meter
 
         for record in beam_records:
@@ -1157,7 +1162,13 @@ class ModelCanvas2D(QGraphicsView):
             self._scene.addEllipse(
                 QRectF(position.x() - 5, position.y() - 5, 10, 10),
                 node_pen,
-                QColor("#f2a541" if is_pending else _NODE_COLOR),
+                QColor(
+                    "#f2a541"
+                    if is_pending
+                    else "#ffffff"
+                    if identifier in self._hinged_nodes
+                    else _NODE_COLOR
+                ),
             )
             dx, projected_translation, projected_rotation = support_states.get(
                 identifier, (False, False, False)
@@ -1872,7 +1883,10 @@ class ModelCanvas2D(QGraphicsView):
         )
 
     def _draw_hinges(self) -> None:
-        """Mark in-plane moment releases with open circles beside the nodes."""
+        """Mark in-plane moment releases with open circles beside the nodes.
+
+        A node that hinges all its beams is itself drawn as an open circle.
+        """
         pen = QPen(QColor("#26384d"), 1.5)
         for beam_id, start_id, end_id in self._beam_endpoints:
             ends = (self._node_positions[start_id], self._node_positions[end_id])

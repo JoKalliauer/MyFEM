@@ -17,6 +17,7 @@ Last Changes:
 2026-12-23 00:50 CET: Claude Opus 5.6: Dates the bars of circles as 0.3.2026-12-23_00-50
 2026-12-23 22:26 CET: Claude Opus 5.6: Dates snow and wind loads as 0.3.2026-12-23_22-26
 2026-12-25 02:52 CET: Claude Opus 5.6: Dates model RuckZuck as 0.3.2026-12-25_02-52
+2026-12-25 03:17 CET: Claude Opus 5.6: Dates hinged nodes as 0.3.2026-12-25_03-15
 )
 
 # `format_version`
@@ -24,7 +25,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-25_02-52"
+"format_version": "0.3.2026-12-25_03-15"
 ```
 
 | Type | Required | Default |
@@ -50,5 +51,6 @@ sections. Version `0.3.2026-12-22_01-49` adds `rotation` of supports and
 sections. Version `0.3.2026-12-23_00-50` adds `bars`, `bar_d`, and `bar_distance` to circular
 shapes. Version `0.3.2026-12-23_22-26` adds `reference` and the local directions `Fy` and
 `Fz` of distributed loads. Version `0.3.2026-12-25_02-52` adds `shear_drawing` to `conventions`; its only
-value `axes` draws positive shear forces along the local axis. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+value `axes` draws positive shear forces along the local axis. Version
+`0.3.2026-12-25_03-15` adds `hinge` of nodes. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

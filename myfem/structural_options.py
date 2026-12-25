@@ -18,6 +18,7 @@
 # 2026-12-22 09:38 CET: Claude Opus 5.6: Validates section shapes
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Validates local and projected distributed loads
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Validates the drawing of shear forces
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Contains is_planar, which script.py had before
 
 """Shared validation of optional structural model fields.
 
@@ -57,6 +58,33 @@ def _is_finite_number(value: object) -> bool:
         isinstance(value, (int, float))
         and not isinstance(value, bool)
         and math.isfinite(value)
+    )
+
+
+def is_planar(data: dict[str, object], plane: str) -> bool:
+    """Return whether nodes, supports, and loads all stay in the drawing plane."""
+    axis = "y" if plane == "xz" else "z"
+    turning = {f"R{other}" for other in "XYZ" if other != axis.upper()}
+    outside = {f"D{axis.upper()}", *turning}
+    # The local axis of the same name is normal to the plane as well.
+    forces = {f"F{axis.upper()}", f"F{axis}", *(f"M{name[1]}" for name in turning)}
+
+    def records(key: str) -> list[dict[str, object]]:
+        value = data.get(key)
+        return [item for item in value if isinstance(item, dict)] if value else []
+
+    return (
+        not any(node.get(axis) for node in records("nodes"))
+        and all(
+            support.get(dof, True) for support in records("supports") for dof in outside
+        )
+        and not any(
+            support.get(key, {}).get(dof)
+            for support in records("supports")
+            for key in ("displacements", "rotation")
+            for dof in outside
+        )
+        and not any(load.get("direction") in forces for load in records("loads"))
     )
 
 

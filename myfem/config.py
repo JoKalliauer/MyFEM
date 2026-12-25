@@ -12,6 +12,7 @@
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Stores the angle unit of the dialogs
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Stores the hidden parts of the view
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Stores the grid spacing
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Stores the font of the script window
 
 """Load and save MyFEM user configuration."""
 
@@ -21,6 +22,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+from myfem.fonts import SCRIPT_FONTS
 
 
 @dataclass
@@ -41,6 +44,9 @@ class UserConfig:
     hidden_parts: list[str] = field(default_factory=list)
     # Distance of the grid lines in m; 0 fits it to the zoom.
     grid_step: float = 0.0
+    # Font of the script window; empty and 0 keep the font of the program.
+    script_font: str = ""
+    script_font_size: int = 0
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -69,6 +75,10 @@ def load_user_config(path: Path) -> UserConfig:
         or not (math.isfinite(grid_step) and 0.001 <= grid_step <= 1000)
     ):
         grid_step = 0.0
+    font = data.get("view", {}).get("script_font")
+    size = data.get("view", {}).get("script_font_size")
+    if isinstance(size, bool) or not isinstance(size, int) or not 6 <= size <= 48:
+        size = 0
     angle_unit = data.get("input", {}).get("angle_unit")
     return UserConfig(
         angle_unit=angle_unit if angle_unit in ("deg", "gon", "tau") else "rad",
@@ -76,6 +86,8 @@ def load_user_config(path: Path) -> UserConfig:
         compression_positive=results.get("compression_positive") is True,
         shear_drawing="axes" if results.get("shear_drawing") == "axes" else "forces",
         grid_step=float(grid_step),
+        script_font=font if font in SCRIPT_FONTS else "",
+        script_font_size=size,
         hidden_parts=[item for item in hidden if isinstance(item, str)],
         recent_files=recent_paths[:10],
     )
@@ -99,6 +111,8 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
         "[view]",
         f"hidden = {json.dumps(config.hidden_parts, ensure_ascii=False)}",
         f"grid_step = {config.grid_step}",
+        f"script_font = {json.dumps(config.script_font)}",
+        f"script_font_size = {config.script_font_size}",
         "",
         "[recent_files]",
         f"paths = {json.dumps(config.recent_files[:10], ensure_ascii=False)}",

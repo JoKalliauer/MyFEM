@@ -56,6 +56,7 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the active tool, ends it by a second click, and sets the grid
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the file name in the title
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Follows the settings of model RuckZuck
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinged nodes, the script font, and Settings > Extensions
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -86,6 +87,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QCloseEvent,
     QDesktopServices,
+    QFont,
+    QFontInfo,
     QIcon,
     QImageReader,
     QKeyEvent,
@@ -154,10 +157,16 @@ from myfem.config import (
     load_user_config,
     save_user_config,
 )
+from myfem.fonts import SCRIPT_FONTS, installed_files
 from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.command_help import CommandHelp, help_page
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
+from myfem.gui.extensions_dialog import (
+    ExtensionsDialog,
+    load_fonts,
+    script_font_family,
+)
 from myfem.gui.generator_dialog import GeneratorDialog
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.printing import print_model
@@ -171,6 +180,7 @@ from myfem.inca2_export import (
 from myfem.intersect import intersect_beams
 from myfem.iq100_export import file_names as iq100_file_names
 from myfem.iq100_export import iq100_file
+from myfem.node_hinges import hinge_warnings
 from myfem.pynite_export import (
     CalculationError,
     generate_and_run,
@@ -188,6 +198,7 @@ from myfem.script import (
     model_to_commands,
     option_number,
     set_beam_properties,
+    set_node_hinges,
     split_beams_at_node,
     write_model,
 )
@@ -269,7 +280,7 @@ _GUI_INSTRUCTIONS = (
     "Supports expose all six translational and rotational restraints, or only the "
     "three in the drawing plane unless the script declares 'model 3D', plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
-    "directions, and can be inclined. Beams accept end releases (hinges) in local directions and can "
+    "directions, and can be inclined. A node can be a hinge for all its beams (right-click it; also for several selected nodes). Beams accept end releases (hinges) in local directions and can "
     "act in tension or compression only. Analysis > Second-order analysis switches "
     "to P-Delta theory. Analysis > Buckling analysis calculates critical load factors; "
     "choose the displayed buckling shape in the toolbar. Analysis > Imperfections adds "
@@ -382,6 +393,17 @@ def _add_distributed_directions(
     for name in ("Fz", "Fy"):
         if not two_dimensional or name in (in_plane, current):
             box.addItem(f"{name} (perpendicular to beam)", name)
+
+
+def _hinge_box(checked: bool) -> QCheckBox:
+    box = QCheckBox("Hinge: connect all beams without moments")
+    box.setObjectName("node_hinge")
+    box.setChecked(checked)
+    box.setToolTip(
+        "Also holds for beams that are added later. A moment on the node then acts in "
+        "equal parts on the ends of its beams."
+    )
+    return box
 
 
 def _projected_box(checked: bool) -> QCheckBox:
@@ -722,6 +744,10 @@ class MainWindow(QMainWindow):
         self.script_editor.setPlaceholderText(
             "Recorded model commands will appear here."
         )
+        self._program_font = QFont(self.script_editor.font())
+        self._font_folder = self._config_path.parent / "fonts"
+        load_fonts(installed_files(self._font_folder))
+        self._apply_script_font()
         self.script_editor.document().modificationChanged.connect(
             self.setWindowModified
         )
@@ -1018,8 +1044,10 @@ class MainWindow(QMainWindow):
         self._set_combination_results(results)
         self._calculated_script_signature = signature
         self._set_buckling_results(buckling, influence, plastic=plastic)
-        warnings = section_warnings(model) + [
-            text for result in (*buckling, *plastic) for text in result.warnings
+        warnings = [
+            *section_warnings(model),
+            *hinge_warnings(model),
+            *(text for result in (*buckling, *plastic) for text in result.warnings),
         ]
         if warnings:
             self.statusBar().showMessage("Warning: " + " ".join(warnings))
@@ -1509,6 +1537,20 @@ class MainWindow(QMainWindow):
         delete_action.setObjectName("delete_node_context_action")
         edit_action = menu.addAction("Edit node")
         edit_action.setObjectName("edit_node_context_action")
+        selected, _ = self.canvas_2d.selected_nodes_and_beams()
+        nodes = selected if node_id in selected else [node_id]
+        hinge_action = menu.addAction(
+            "Hinge" if len(nodes) == 1 else f"Hinge at {len(nodes)} nodes"
+        )
+        hinge_action.setObjectName("hinge_node_context_action")
+        hinge_action.setCheckable(True)
+        hinge_action.setChecked(
+            all(node.get("hinge") for node in model["nodes"] if node["id"] in nodes)
+        )
+        hinge_action.triggered.connect(
+            lambda checked: self.set_node_hinges(nodes, checked)
+        )
+        menu.setStyle(self._menu_style)
         menu.addSeparator()
         support_action = menu.addAction(
             "Edit support" if has_support else "Add support"
@@ -1530,6 +1572,16 @@ class MainWindow(QMainWindow):
 
     def _execute_context_menu(self, menu: QMenu, position: QPoint) -> None:
         menu.exec(position)
+
+    def set_node_hinges(self, nodes: list[str], hinged: bool) -> None:
+        """Connect all beams at the nodes by a hinge, or rigidly again."""
+        try:
+            text = set_node_hinges(self.script_editor.toPlainText(), nodes, hinged)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not change the nodes", str(error))
+            return
+        self._replace_script_text(text)
+        self.canvas_2d.select_nodes_and_beams(nodes, [])
 
     def delete_node(self, node_id: str) -> None:
         try:
@@ -1699,6 +1751,8 @@ class MainWindow(QMainWindow):
         self.settings_menu = self.menuBar().addMenu("&Settings")
         self.settings_action = self.settings_menu.addAction("&Preferences...")
         self.settings_action.triggered.connect(self.show_preferences)
+        self.extensions_action = self.settings_menu.addAction("&Extensions...")
+        self.extensions_action.triggered.connect(self.show_extensions)
 
         self.help_menu = self.menuBar().addMenu("&Help")
         self.instructions_action = self.help_menu.addAction("&GUI instructions...")
@@ -1911,6 +1965,20 @@ class MainWindow(QMainWindow):
     def show_gui_instructions(self) -> None:
         QMessageBox.information(self, "GUI instructions", _GUI_INSTRUCTIONS)
 
+    def show_extensions(self) -> None:
+        """Install optional parts, for now free fonts."""
+        ExtensionsDialog(self, self._font_folder).exec()
+        self._apply_script_font()
+
+    def _apply_script_font(self) -> None:
+        """Show the script in the chosen font, or in the best existing one."""
+        font = QFont(self._program_font)
+        if self._user_config.script_font:
+            font.setFamily(script_font_family(self._user_config.script_font))
+        if self._user_config.script_font_size:
+            font.setPointSize(self._user_config.script_font_size)
+        self.script_editor.setFont(font)
+
     def show_preferences(self) -> None:
         dialog = QDialog(self)
         dialog.setWindowTitle("MyFEM settings")
@@ -1974,6 +2042,25 @@ class MainWindow(QMainWindow):
             "0 fits the grid to the zoom. Clicks snap to the grid. A fixed grid is "
             "hidden while its lines are too close together, but clicks still snap."
         )
+        script_font = QComboBox(dialog)
+        script_font.setObjectName("script_font")
+        script_font.addItem(f"Program font: {self._program_font.family()}", "")
+        for family in SCRIPT_FONTS:
+            existing = script_font_family(family)
+            missing = "" if existing == family else f" (missing, shows {existing})"
+            script_font.addItem(f"{family}{missing}", family)
+        script_font.setCurrentIndex(script_font.findData(self._user_config.script_font))
+        script_font.setToolTip("Settings > Extensions installs missing free fonts")
+        font_size = QSpinBox(dialog)
+        font_size.setObjectName("script_font_size")
+        font_size.setRange(6, 48)
+        font_size.setSuffix(" pt")
+        program_size = QFontInfo(self._program_font).pointSize()
+        font_size.setValue(self._user_config.script_font_size or program_size)
+        font_row = QHBoxLayout()
+        font_row.addWidget(script_font, 1)
+        font_row.addWidget(font_size)
+        form.addRow("Script font:", font_row)
         form.addRow("Grid:", grid_step)
         form.addRow("Angles in dialogs:", angle_unit)
         form.addRow("Result diagrams:", dimension)
@@ -1994,6 +2081,10 @@ class MainWindow(QMainWindow):
 
         self._user_config.grid_step = grid_step.value()
         self.canvas_2d.set_grid_step(self._user_config.grid_step)
+        self._user_config.script_font = script_font.currentData()
+        size = font_size.value()
+        self._user_config.script_font_size = 0 if size == program_size else size
+        self._apply_script_font()
         self._user_config.angle_unit = angle_unit.currentData()
         self._user_config.result_dimension = dimension.currentData()
         self._user_config.compression_positive = axial.currentData()
@@ -2157,7 +2248,7 @@ class MainWindow(QMainWindow):
         ) -> tuple[str, str, tuple[object, ...]] | None:
             command, identifier = tokens[:2]
             if command == "node":
-                options = parse_options(tokens[2:], {"x", "y", "z"})
+                options = parse_options(tokens[2:], {"x", "y", "z", "hinge"})
                 if options is None or not {"x", "z"}.issubset(options):
                     return None
                 try:
@@ -2169,7 +2260,8 @@ class MainWindow(QMainWindow):
                     return None
                 if not all(math.isfinite(value) for value in coordinates):
                     return None
-                return command, identifier, coordinates
+                hinge = options.get("hinge", "false").lower()
+                return command, identifier, (*coordinates, hinge)
 
             if command == "beam":
                 if len(tokens) < 4:
@@ -2386,6 +2478,8 @@ class MainWindow(QMainWindow):
         form.addRow("X", x_field)
         form.addRow("Y", y_field)
         form.addRow("Z", z_field)
+        hinge = _hinge_box(node.get("hinge", False))
+        form.addRow("", hinge)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -2399,12 +2493,17 @@ class MainWindow(QMainWindow):
         updated_x = float(x) if x_field.value() == displayed_x else x_field.value()
         updated_y = float(y) if y_field.value() == displayed_y else y_field.value()
         updated_z = float(z) if z_field.value() == displayed_z else z_field.value()
-        self._replace_node_command(node_id, updated_x, updated_y, updated_z)
+        self._replace_node_command(
+            node_id, updated_x, updated_y, updated_z, hinge.isChecked()
+        )
 
-    def _replace_node_command(self, node_id: str, x: float, y: float, z: float) -> None:
+    def _replace_node_command(
+        self, node_id: str, x: float, y: float, z: float, hinge: bool
+    ) -> None:
         command = (
             f"node {_script_token(node_id)} x={_format_number(x)} "
             f"y={_format_number(y)} z={_format_number(z)}"
+            f"{' hinge=true' if hinge else ''}"
         )
         self._replace_model_command("node", node_id, command, "node")
 
@@ -3684,6 +3783,8 @@ class MainWindow(QMainWindow):
         form.addRow("X", x_field)
         form.addRow("Y", y_field)
         form.addRow("Z", z_field)
+        hinge = _hinge_box(False)
+        form.addRow("", hinge)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -3700,6 +3801,7 @@ class MainWindow(QMainWindow):
             f"x={_format_number(x_field.value())} "
             f"y={_format_number(y_field.value())} "
             f"z={_format_number(z_field.value())}"
+            f"{' hinge=true' if hinge.isChecked() else ''}"
         )
         plane = model.get("view_plane", "xz")
         coordinate = z_field.value() if plane == "xz" else y_field.value()
@@ -5120,8 +5222,10 @@ class MainWindow(QMainWindow):
         self._set_combination_results(results)
         self._calculated_script_signature = self.script_editor.toPlainText()
         self._set_buckling_results(buckling, influence, plastic=plastic)
-        warnings = section_warnings(model_data) + [
-            text for result in (*buckling, *plastic) for text in result.warnings
+        warnings = [
+            *section_warnings(model_data),
+            *hinge_warnings(model_data),
+            *(text for result in (*buckling, *plastic) for text in result.warnings),
         ]
         if warnings:
             QMessageBox.warning(self, "Check the results", "\n\n".join(warnings))

@@ -35,6 +35,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
 2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
 2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid, moving the drawing with the mouse, and the places of texts
+2026-12-25 03:17 CET: Claude Opus 5.6: Documented hinged nodes, the script font, and Settings > Extensions
 -->
 
 # MyFEM
@@ -191,7 +192,8 @@ comments and, unless it is declared, `model 2D xz x=right z=down` at the top (`3
 added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
 
-Beam dialogs offer end releases (hinges) and tension- or compression-only
+For a truss, make its nodes [hinges](./docs/mfs/node.md#hinged-nodes): select them, right-click
+one, and choose **Hinge**. Beam dialogs offer end releases (hinges) and tension- or compression-only
 behavior. Support dialogs offer a spring stiffness for each free direction and a
 prescribed displacement for each restrained one. Supports can also be
 [inclined](./docs/mfs/support.md#inclined-supports). **Load** can add the
@@ -211,8 +213,13 @@ and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
 
 **Edit > Generate structure** adds a continuous beam, a frame with bays and storeys, a
-frame with a pitched roof, or a truss. Write equal lengths as `3*5` and separate
+frame with a pitched roof, or a truss, with continuous chords or hinged nodes. Write equal lengths as `3*5` and separate
 different ones by `;`. Structures connect to nodes that already exist at the same place.
+
+**Settings > Preferences** sets the font and size of the script window. If the chosen font is
+missing, MyFEM uses the best existing one and shows its name. **Settings > Extensions** downloads
+the free fonts Liberation Mono and DejaVu Sans Mono for MyFEM; this works the same on Linux,
+Windows, and macOS.
 
 The section dialog fills in [rolled profiles](./docs/mfs/section.md#rolled-profiles)
 (IPE, HEA, HEB, HEM), the material dialog common

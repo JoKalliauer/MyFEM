@@ -32,6 +32,7 @@
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Prints the deflection line of each beam
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Warns about sections with a product of inertia
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Solves distributed loads in local axes and per projected length
+# 2026-12-25 03:17 CET: Claude Opus 5.6: Solves nodes with hinge=true
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -45,6 +46,7 @@ from pathlib import Path
 from string import Template
 
 from myfem.distributed_loads import with_true_lengths
+from myfem.node_hinges import hinge_warnings, with_node_hinges
 from myfem.section_shapes import section_warnings
 from myfem.structural_options import (
     STRAIN_LOADS,
@@ -105,7 +107,7 @@ BUCKLING_MODES = MODEL_DATA.get("analysis", {}).get("buckling_modes", 0)
 BEAM_SEGMENTS = 8
 MAX_EIGENVALUES = 300
 PLASTIC = MODEL_DATA.get("analysis", {}).get("plastic", False)
-SECTION_WARNINGS = $section_warnings
+MODEL_WARNINGS = $model_warnings
 # A hinge between two nodes is only found at a node, so loaded beams need many.
 PLASTIC_SEGMENTS = 40
 MAX_PLASTIC_STEPS = 2000
@@ -651,6 +653,10 @@ def build_model(
         model.nodes[support["node"]].is_turned = False
         for direction, value in support.get("displacements", {}).items():
             model.def_node_disp(support["node"], direction, value)
+    # No beam holds the rotation of a hinged node (see its beam releases).
+    for node in MODEL_DATA["nodes"]:
+        for direction in node.get("held_rotations", []):
+            setattr(model.nodes[node["id"]], f"support_{direction}", True)
 
     _add_inner_nodes(model, subdivided, fractions or {})
     for node_name, springs in _node_springs(model).items():
@@ -2372,7 +2378,7 @@ def main() -> None:
 
         scales = _result_scales(model)
         log_file.write(_normalize_statics_output(analysis_output.getvalue(), scales))
-        for text in SECTION_WARNINGS:
+        for text in MODEL_WARNINGS:
             log_file.write(f"WARNING: {text}\\n")
         with redirect_stdout(log_file):
             print_results(model, scales)
@@ -2445,6 +2451,9 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
             and math.isfinite(value)
         )
 
+    for node in nodes:
+        if isinstance(node, dict) and not isinstance(node.get("hinge", False), bool):
+            raise TypeError(f"Node {node.get('id')!r} hinge must be true or false")
     for beam in beams_by_id.values():
         validate_beam_options(beam)
     supports = data.get("supports", [])
@@ -2680,7 +2689,8 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
     data = _ensure_precision(data)
     data = _ensure_default_combination(data)
     data, combination_comment = _strip_combination_metadata(data)
-    data = with_true_lengths(data)
+    warnings = section_warnings(data) + hinge_warnings(data)
+    data = with_node_hinges(with_true_lengths(data))
 
     now = datetime.now().astimezone()
     model_data = json.dumps(data, allow_nan=False, separators=(",", ":"))
@@ -2689,7 +2699,7 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
         created_time=now.strftime("%Y-%m-%d %H:%M %Z"),
         output_log=_output_log_expression(python_path, log_path),
         model_data=repr(model_data),
-        section_warnings=repr(section_warnings(data)),
+        model_warnings=repr(warnings),
         combination_comment=combination_comment,
     )
     python_path.write_text(source, encoding="utf-8")
