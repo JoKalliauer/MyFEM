@@ -217,8 +217,8 @@ frame with a pitched roof, or a truss, with continuous chords or hinged nodes. W
 different ones by `;`. Structures connect to nodes that already exist at the same place.
 
 **Settings > Preferences** sets the font and size of the script window. If the chosen font is
-missing, MyFEM uses the best existing one and shows its name. **Settings > Extensions** downloads
-the free fonts Liberation Mono and DejaVu Sans Mono for MyFEM; this works the same on Linux,
+missing, MyFEM uses the best existing one and shows its name. **Settings > Extensions > Fonts**
+downloads the free fonts Liberation Mono and DejaVu Sans Mono for MyFEM; this works the same on Linux,
 Windows, and macOS.
 
 The section dialog fills in [rolled profiles](./docs/mfs/section.md#rolled-profiles)

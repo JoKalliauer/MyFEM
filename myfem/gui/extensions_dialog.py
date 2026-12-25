@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Shows and installs free fonts
+# 2026-12-25 03:28 CET: Claude Opus 5.6: Lists the fonts below the extension Fonts
 
 """Dialog that adds optional parts to MyFEM; for now free fonts."""
 
@@ -14,13 +15,15 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QDialog,
     QDialogButtonBox,
-    QGridLayout,
     QLabel,
     QMessageBox,
     QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -64,50 +67,50 @@ class ExtensionsDialog(QDialog):
         self.setWindowTitle("Extensions")
         self._folder = folder
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("<b>Free fonts for the script window</b>"))
-        grid = QGridLayout()
-        layout.addLayout(grid)
-        self._rows: dict[str, tuple[QLabel, QPushButton]] = {}
-        for row, font in enumerate(FREE_FONTS):
-            name = QLabel(f'{font.family}<br><a href="{font.project}">Project</a>')
-            name.setOpenExternalLinks(True)
-            state = QLabel()
+        self.tree = QTreeWidget(self)
+        self.tree.setHeaderLabels(["Extension", "License", "State", ""])
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        layout.addWidget(self.tree)
+        fonts = QTreeWidgetItem(self.tree, ["Fonts"])
+        self._rows: dict[str, tuple[QTreeWidgetItem, QPushButton]] = {}
+        for font in FREE_FONTS:
+            item = QTreeWidgetItem(fonts, [font.family, font.license])
+            item.setToolTip(0, font.project)
+            item.setToolTip(1, font.license)
             button = QPushButton("Install")
             button.setObjectName(f"install_{font.family.replace(' ', '')}")
             button.clicked.connect(lambda _=False, font=font: self._install(font))
-            license_text = QLabel(font.license)
-            license_text.setWordWrap(True)
-            for column, widget in enumerate((name, license_text, state, button)):
-                grid.addWidget(widget, row, column)
-            self._rows[font.family] = state, button
-        grid.setColumnStretch(1, 1)
+            self.tree.setItemWidget(item, 3, button)
+            self._rows[font.family] = item, button
+        fonts.setExpanded(True)
         note = QLabel(
             f"Install downloads the font from its project into {folder}. Only MyFEM "
             "uses it, and no administrator rights are needed. On Linux, the packages "
-            "fonts-liberation and fonts-dejavu install the fonts for all programs.\n\n"
-            "Courier New can be used if the computer has it. Its license does not "
-            "allow MyFEM to install it; Liberation Mono has the same character widths."
+            "fonts-liberation and fonts-dejavu install the fonts for all programs."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(620, 300)
+        self.resize(860, 300)
         self._update()
 
     def _update(self) -> None:
         own = {file.parent.name for file in installed_files(self._folder)}
-        for family, (state, button) in self._rows.items():
+        for family, (item, button) in self._rows.items():
             missing = script_font_family(family) != family
-            state.setText(
+            item.setText(
+                2,
                 "Not installed"
                 if missing
                 else "Installed for MyFEM"
                 if family.replace(" ", "") in own
-                else "Installed on this computer"
+                else "Installed on this computer",
             )
             button.setEnabled(missing)
+        for column in range(self.tree.columnCount()):
+            self.tree.resizeColumnToContents(column)
 
     def _install(self, font: FreeFont) -> None:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)

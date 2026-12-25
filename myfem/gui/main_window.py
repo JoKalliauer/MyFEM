@@ -2050,7 +2050,10 @@ class MainWindow(QMainWindow):
             missing = "" if existing == family else f" (missing, shows {existing})"
             script_font.addItem(f"{family}{missing}", family)
         script_font.setCurrentIndex(script_font.findData(self._user_config.script_font))
-        script_font.setToolTip("Settings > Extensions installs missing free fonts")
+        script_font.setToolTip(
+            "Settings > Extensions > Fonts installs Liberation Mono and DejaVu Sans "
+            "Mono. Courier New is not free, so it is only used if the computer has it."
+        )
         font_size = QSpinBox(dialog)
         font_size.setObjectName("script_font_size")
         font_size.setRange(6, 48)
