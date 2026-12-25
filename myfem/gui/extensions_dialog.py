@@ -8,14 +8,15 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Shows and installs free fonts
 # 2026-12-25 03:28 CET: Claude Opus 5.6: Lists the fonts below the extension Fonts
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Shows the programs that extensions use
+# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 
 """Dialog with the optional parts of MyFEM: free fonts and other programs."""
 
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtCore import QByteArray, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -168,15 +169,27 @@ class ExtensionsDialog(QDialog):
             field.setObjectName(f"program_{extension.id}")
             field.setToolTip(f"Empty restores the usual place: {extension.program}")
             self._fields[extension.id] = field, extension.program
-            self._program_form.addRow(
-                f"{extension.name}:",
-                self._row(
-                    field,
-                    lambda name=extension.name, field=field: self._choose_program(
-                        name, field
-                    ),
+            row = self._row(
+                field,
+                lambda name=extension.name, field=field: self._choose_program(
+                    name, field
                 ),
             )
+            if extension.website:
+                button = QPushButton("Get...", row)
+                button.setObjectName(f"get_{extension.id}")
+                button.setAutoDefault(False)
+                button.setToolTip(
+                    f"Opens {extension.website}. Unpack the program anywhere, then "
+                    "choose it here."
+                )
+                button.clicked.connect(
+                    lambda _=False, address=extension.website: QDesktopServices.openUrl(
+                        QUrl(address)
+                    )
+                )
+                row.layout().addWidget(button)
+            self._program_form.addRow(f"{extension.name}:", row)
         if not self._fields:
             self._program_form.addRow(
                 QLabel("No extension for this computer was found in the folder.")

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 18:17 CET: Claude Opus 5.6: Checks the solver setting, extensions, and design places
+# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 
 """Extensions that use other programs, tested with small scripts instead of them."""
 
@@ -13,15 +14,25 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLineEdit, QMessageBox
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+)
 
 from myfem.beam_results import read_beam_results
 from myfem.condim_export import Forces, concrete_grade, place_members
 from myfem.config import UserConfig, load_user_config, save_user_config
+from myfem.crack_width import CrackInput
 from myfem.extensions import find_extensions
 from myfem.gui.extension_run import ExtensionError, run_extension
-from myfem.gui.main_window import MainWindow
-from myfem.gui.reinforcement_dialog import ReinforcementDialog
+from myfem.gui.extensions_dialog import ExtensionsDialog
+from myfem.gui.main_window import MainWindow, _crack_choices
+from myfem.gui.reinforcement_dialog import CrackBox, ReinforcementDialog
 from myfem.pynite_export import generate_and_run
 from myfem.reinforcement import (
     Design,
@@ -52,12 +63,16 @@ from pathlib import Path
 Path(__file__).with_name("got.json").write_text(json.dumps(sys.argv[1:]))
 design = json.loads(Path(sys.argv[sys.argv.index("--design") + 1]).read_text())
 assert Path(sys.argv[sys.argv.index("--results") + 1]).is_file()
+cracks = Path(sys.argv[sys.argv.index("--cracks") + 1])
+Path(__file__).with_name("cracks.json").write_text(cracks.read_text())
 write_design(
     Path(sys.argv[sys.argv.index("--output") + 1]),
     Design("Fake", (Required("B1", 0.5, design["load_factor"], 0.0),), (), ("Note",)),
 )
 """
-_FAILS = """import argparse
+_FAILS = """import argparse, json, sys
+from pathlib import Path
+Path(__file__).with_name("got.json").write_text(json.dumps(sys.argv[1:]))
 argparse.ArgumentParser().error("no license")
 """
 
@@ -261,8 +276,71 @@ def test_reinforcement_from_the_extensions_menu(
         "0.00",
     ]
     assert not dialog.plot.grab().isNull()
+    assert dialog.table.columnCount() == 8
+    # Crack widths are proposed for SLS, which has no factor above 1.
+    cracks = json.loads(Path(folder / "inca2" / "cracks.json").read_text())
+    assert cracks == {
+        "combinations": ["SLS"],
+        "diameter": 16.0,
+        "spacing": 0.0,
+        "area": 0.0,
+    }
     assert not window.determine_reinforcement(condim)
+    assert "--cracks" not in json.loads((folder / "condim" / "got.json").read_text())
     assert problems == ["CONDIM: no license"]
+    _close(window)
+
+
+def test_crack_input_and_results(qapp: QApplication) -> None:
+    combinations = [
+        {"id": "U", "cases": {"G": 1.35}},
+        {"id": "S1", "cases": {"G": 1, "Q": 0.3}},
+        {"id": "S2", "cases": {"G": 1}},
+    ]
+    choices = _crack_choices({"load_combinations": combinations})
+    assert choices == [
+        ("All without a factor above 1", ("S1", "S2")),
+        ("S1", ("S1",)),
+        ("S2", ("S2",)),
+        ("U (with a factor above 1)", ("U",)),
+    ]
+    box = CrackBox(choices)
+    assert box.crack_input() is None
+    assert not box.diameter.isEnabled()
+    box.combination.setCurrentIndex(1)
+    box.diameter.setValue(12)
+    assert box.crack_input() == CrackInput(("S1", "S2"), 12.0)
+    box.bars.setCurrentIndex(1)
+    assert box.crack_input() == CrackInput(("S1", "S2"), 12.0, spacing=150.0)
+    box.bars.setCurrentIndex(2)
+    assert box.crack_input() == CrackInput(("S1", "S2"), 12.0, area=10.0)
+
+    found = Required("B1", 0.5, 9.6, 0.0, None, None, "U", "", 0.338, 327.0, "5 Ø16")
+    dialog = ReinforcementDialog(None, Design("INCA2", (found,)), {"B1": 6.0})
+    texts = [dialog.table.item(0, column).text() for column in (8, 9, 10)]
+    assert texts == ["327", "0.338", "5 Ø16"]
+    assert not dialog.plot.grab().isNull()
+
+
+def test_free_program_has_a_get_button(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, site = tmp_path / "extensions", "https://example.org/inca2"
+    _extension(folder, "inca2", "reinforcement", "", f'website = "{site}"\n')
+    _extension(folder, "condim", "reinforcement", "", 'website = "file:///C:/x"\n')
+    assert [item.website for item in find_extensions(folder)] == ["", site]
+    opened: list[str] = []
+    monkeypatch.setattr(
+        QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True
+    )
+    dialog = ExtensionsDialog(None, tmp_path, str(folder))
+    assert dialog.findChild(QPushButton, "get_condim") is None
+    dialog.findChild(QPushButton, "get_inca2").click()
+    window = _window(tmp_path, monkeypatch)
+    menus = {a.text(): a.menu() for a in window.programs_menu.actions() if a.menu()}
+    assert len(menus["CONDIM"].actions()) == 1
+    menus["INCA2"].actions()[1].trigger()
+    assert opened == [site, site]
     _close(window)
 
 

@@ -45,6 +45,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 2026-12-25 08:46 CET: Claude Opus 5.6: Mentions installable programs
 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
+2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 -->
 
 # MyFEM
@@ -457,16 +458,34 @@ each program.
 * **Extensions > ConDim** and **Extensions > INCA2 > Determine reinforcement** design the concrete
   beams and show the required reinforcement as a diagram and a table. ConDim also designs the
   stirrups, INCA2 also bending about both axes and polygons.
+* **INCA2** also gives the [crack widths](#crack-widths). It is freeware: **Get...** in
+  **Settings > Extensions** opens its download page.
 
 Only a few places are designed, because each one takes time: both ends of the beam, the largest
 moment, and the places with the forces that the exports use. For a simple beam with a uniform
 load, these are both ends and the middle. The dashed lines between them are no design. At each
 place, all load combinations count, but not the limits of envelopes. Smallest reinforcement (in
-INCA2), the shift of the tensile force, anchorage, crack widths, and deflections are not included.
+INCA2), the shift of the tensile force, anchorage, and deflections are not included.
 The design must be verified by a qualified person.
 
 An extension is a subfolder with a file `extension.toml`, described in
 [extensions.py](myfem/extensions.py).
+
+### Crack widths
+
+With INCA2, MyFEM calculates crack widths directly by EN 1992-1-1, 7.3.4. The dialog asks for
+
+* the **combination**: EN 1992-1-1 uses the quasi-permanent one for reinforced concrete. MyFEM
+  proposes all combinations without a factor above 1. The load safety factor does not apply.
+* the **bar diameter**, and the **existing bars**: as many whole bars as required, a spacing, or
+  an area. Spacing and area apply to both sides of all beams, even if more is required.
+
+INCA2 calculates the strains of the cracked section with elastic materials, without tension in
+the concrete and without creep. The equations are in [crack_width.py](myfem/crack_width.py), with
+the recommended values `k3 = 3.4` and `k4 = 0.425`, long-term load (`kt = 0.4`), and ribbed bars.
+**National Annexes can have other values.** The cover is the edge distance minus half the diameter,
+and all bars of a side are in one row. There is no crack width for circles, bending about both
+axes, and an inclined neutral axis; the table names the reason.
 
 ## INCA2 export
 

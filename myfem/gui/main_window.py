@@ -67,6 +67,7 @@
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
+# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -168,6 +169,7 @@ from myfem.config import (
     load_user_config,
     save_user_config,
 )
+from myfem.crack_width import CrackInput
 from myfem.envelopes import envelope_warnings
 from myfem.extensions import IQ100, Extension, default_folder, find_extensions
 from myfem.fonts import SCRIPT_FONTS, installed_files
@@ -185,7 +187,7 @@ from myfem.gui.generator_dialog import GeneratorDialog
 from myfem.gui.icons import ICON_SIZE, material_icon, pointer_icon, section_icon
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.printing import print_model
-from myfem.gui.reinforcement_dialog import ReinforcementDialog
+from myfem.gui.reinforcement_dialog import CrackBox, ReinforcementDialog
 from myfem.gui.section_shape import SectionShapeEditor
 from myfem.inca2_export import (
     Inca2Section,
@@ -400,6 +402,28 @@ def _load_icon(filename: str, directory: Path = _ICON_DIRECTORY) -> QIcon:
     if not icon_path.is_file():
         raise FileNotFoundError(f"Required GUI icon not found: {icon_path}")
     return QIcon(str(icon_path))
+
+
+_FACTORED = " (with a factor above 1)"
+
+
+def _crack_choices(
+    model: dict[str, object],
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Return the combinations for crack widths, those of service loads first."""
+    combinations = model.get("load_combinations") or [{"id": "SLS", "cases": {}}]
+    names = [str(item["id"]) for item in combinations]
+    service = tuple(
+        name
+        for name, item in zip(names, combinations, strict=True)
+        if max(map(abs, item["cases"].values()), default=0) <= 1
+    )
+    choices = [(name, (name,)) for name in names if name in service]
+    if len(service) > 1:
+        choices.insert(0, ("All without a factor above 1", service))
+    return choices + [
+        (name + _FACTORED, (name,)) for name in names if name not in service
+    ]
 
 
 def _number_field(
@@ -1901,6 +1925,13 @@ class MainWindow(QMainWindow):
                 action.triggered.connect(
                     lambda _=False, item=extension: self.determine_reinforcement(item)
                 )
+                if extension.website and not Path(self._program(extension)).is_file():
+                    get = menu.addAction(f"&Get {extension.name}...")
+                    get.triggered.connect(
+                        lambda _=False, address=extension.website: (
+                            QDesktopServices.openUrl(QUrl(address))
+                        )
+                    )
         if self.programs_menu.isEmpty():
             missing = self.programs_menu.addAction("ConDim and INCA2 (not installed)")
             missing.setEnabled(False)
@@ -5578,16 +5609,18 @@ class MainWindow(QMainWindow):
             ]
             if not grades:
                 raise ValueError("The model has no beams of concrete.")
-            design = self._ask_concrete_design(
+            answer = self._ask_concrete_design(
                 f"{extension.name}: determine reinforcement",
                 "Designed are both ends of each beam, the largest moment, and the "
                 "places that the export would use.",
                 None in grades,
                 default_load_factor(model),
                 extension.id == "inca2",
+                _crack_choices(model) if extension.id == "inca2" else None,
             )
-            if design is None:
+            if answer is None:
                 return False
+            design, cracks = answer
             with tempfile.TemporaryDirectory(
                 prefix="myfem-design-", ignore_cleanup_errors=True
             ) as folder:
@@ -5596,6 +5629,12 @@ class MainWindow(QMainWindow):
                 files[1].write_text(
                     json.dumps(dataclasses.asdict(design)), encoding="utf-8"
                 )
+                more = []
+                if cracks is not None:
+                    more = ["--cracks", str(Path(folder, "c.json"))]
+                    Path(more[1]).write_text(
+                        json.dumps(dataclasses.asdict(cracks)), encoding="utf-8"
+                    )
                 finished = run_extension(
                     self,
                     extension,
@@ -5605,6 +5644,7 @@ class MainWindow(QMainWindow):
                         *("--program", self._program(extension)),
                         *("--design", str(files[1])),
                         *("--output", str(files[2])),
+                        *more,
                     ],
                     f"{extension.name} works without showing its window...",
                 )
@@ -5687,7 +5727,7 @@ class MainWindow(QMainWindow):
                 self, title, f"No beam can be exported to ConDim.\n\n{reasons}"
             )
             return False
-        design = self._ask_concrete_design(
+        answer = self._ask_concrete_design(
             "Export to ConDim",
             f"{len(export.members)} cross sections in ConDim, "
             f"{len(export.skipped)} groups of beams not exported.\n"
@@ -5695,8 +5735,9 @@ class MainWindow(QMainWindow):
             not all(member.concrete for member in export.members),
             default_load_factor(model),
         )
-        if design is None:
+        if answer is None:
             return False
+        design, _ = answer
         suggested_path = (
             self.current_script.with_name(f"{self.current_script.stem}_ConDim.txt")
             if self.current_script is not None
@@ -6030,8 +6071,12 @@ class MainWindow(QMainWindow):
         ask_grade: bool,
         load_factor: float,
         ask_alpha: bool = False,
-    ) -> ConcreteDesign | None:
-        """Ask for the input that a design needs in addition to the model."""
+        crack_choices: list[tuple[str, tuple[str, ...]]] | None = None,
+    ) -> tuple[ConcreteDesign, CrackInput | None] | None:
+        """Ask for the input that a design needs in addition to the model.
+
+        Crack widths are only offered with ``crack_choices``.
+        """
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
         form = QFormLayout(dialog)
@@ -6069,6 +6114,11 @@ class MainWindow(QMainWindow):
             alpha_cc.setParent(dialog)
             alpha_cc.hide()
         form.addRow("Load safety factor:", factor)
+        cracks = None if crack_choices is None else CrackBox(crack_choices)
+        if cracks is not None:
+            if crack_choices and not crack_choices[0][0].endswith(_FACTORED):
+                cracks.combination.setCurrentIndex(1)
+            form.addRow(cracks)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -6077,7 +6127,7 @@ class MainWindow(QMainWindow):
         form.addRow(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
-        return ConcreteDesign(
+        design = ConcreteDesign(
             concrete.currentText(),
             steel.currentText(),
             top.value(),
@@ -6085,6 +6135,7 @@ class MainWindow(QMainWindow):
             factor.value(),
             alpha_cc.value(),
         )
+        return design, None if cracks is None else cracks.crack_input()
 
     def _confirm_discard(self) -> bool:
         if not self.script_editor.document().isModified():

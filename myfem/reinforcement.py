@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 18:03 CET: Claude Opus 5.6: Chooses the places of a design and reads its results
+# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 
 """Places at which a design program determines the reinforcement, and its results.
 
@@ -16,7 +17,7 @@ The extensions for ConDim and INCA2 use them and write a JSON file for MyFEM.
 
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -42,6 +43,8 @@ class Required:
     ``bottom`` and ``top`` are areas in cm² at the side of local +z and -z, for bending
     about z at the side of -y and +y. ``around`` is an area spread over the whole edge.
     ``stirrups`` is in cm²/m for each of two legs, None if they were not designed.
+    ``crack_width`` in mm and ``steel_stress`` in N/mm² belong to service loads and the
+    bars in ``bars``, which also says why there is no crack width.
     """
 
     beam: str
@@ -52,6 +55,9 @@ class Required:
     stirrups: float | None = None
     combination: str = ""
     note: str = ""
+    crack_width: float | None = None
+    steel_stress: float | None = None
+    bars: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,9 +71,15 @@ class Design:
 
 
 def design_places(
-    model: dict[str, object], results: dict[str, CombinationResult], beam: str
+    model: dict[str, object],
+    results: dict[str, CombinationResult],
+    beam: str,
+    service: Collection[str] = (),
 ) -> list[DesignPlace]:
-    """Return the places of a beam that need a design, from its start to its end."""
+    """Return the places of a beam that need a design, from its start to its end.
+
+    The extremes of the combinations in ``service`` get places of their own.
+    """
     compression = model.get("conventions", {}).get("axial") == "compression"
     states = [
         (name, place, state)
@@ -95,9 +107,12 @@ def design_places(
         lambda s: -s.N,
     ]
     places = {0.0, 1.0}
-    for value in wanted:
+    serving = [state for state in states if state[0] in service]
+    searched = [(states, value) for value in wanted]
+    searched += [(serving, value) for value in wanted[:5] if serving]
+    for among, value in searched:
         # Of equal forces, the one with the largest moment counts, as in the exports.
-        _, place, state = max(states, key=lambda s: (value(s[2]), moment(s[2])))
+        _, place, state = max(among, key=lambda s: (value(s[2]), moment(s[2])))
         known = any(abs(other - place) < _SAME_PLACE for other in places)
         if value(state) > ROUNDING and not known:
             places.add(place)

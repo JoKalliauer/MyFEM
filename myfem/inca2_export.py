@@ -10,6 +10,7 @@
 #   and the bars of circles instead of DXF files
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Marks concrete, so that INCA2 can design, and takes bars
+# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 
 """Write cross sections with their extreme internal forces as INCA2 files.
 
@@ -38,6 +39,7 @@ from myfem.condim_export import (
     member_name,
     varying_beams,
 )
+from myfem.crack_width import mean_strengths
 from myfem.section_shapes import Point, bar_points, shape_centroid, shape_outlines
 
 _MAX_POINTS = 99  # per polygon; INCA2 rejects 100
@@ -137,12 +139,15 @@ def inca2_file(
     design: ConcreteDesign,
     bars: tuple[Bar, ...] = (),
     ratios: tuple[float, float] = (10, 0.5),
+    cracked: bool = False,
 ) -> bytes:
     """Return the INCA2 file with design values of the materials and forces.
 
     ``bars`` replaces the bars of the shape, measured from its centroid. INCA2 can
     design each of their groups, which are numbered from 1. ``ratios`` are the largest
-    and smallest reinforcement ratio of such a design in %.
+    and smallest reinforcement ratio of such a design in %. ``cracked`` replaces the
+    design values by elastic materials without tension in the concrete, for the stresses
+    at a crack under service loads.
     """
     if design.load_factor <= 0:
         raise ValueError("The load factor must be positive.")
@@ -162,6 +167,10 @@ def inca2_file(
     else:
         grade = item.concrete or design.concrete
         limits, curve = _concrete(grade, design.alpha_cc)
+        if cracked:
+            _, modulus = mean_strengths(int(re.match(r"C(\d+)", grade)[1]))
+            materials = [_elastic(f"{design.steel}, elastic", _STEEL_E)]
+            curve = _elastic(f"{grade.rstrip('/')}, cracked", modulus * 1000, True)
         materials.append(curve)
 
     title = f"MyFEM: {item.section}, {item.beams}".encode("cp1252", "replace")[:65]
@@ -268,6 +277,16 @@ def _steel(name: str, strength: float, stiffness: float) -> bytes:
     curve = [strength, strain, 1.0, strength, max(strain + 5, _STEEL_LIMIT), strength]
     turned = [value if index == 2 else -value for index, value in enumerate(curve)]
     return _material(name, turned, curve)
+
+
+def _elastic(name: str, stiffness: float, concrete: bool = False) -> bytes:
+    """Return a straight line, for concrete without tension; stiffness in kN/m²."""
+    strain = _STEEL_LIMIT
+    stress = stiffness * strain / 1000
+    curve = [stress, strain, 1.0, stress, strain + 5, stress]
+    turned = [value if index == 2 else -value for index, value in enumerate(curve)]
+    tension = [0.0, 0.0, 1.0, 0.0, 5.0, 0.0] if concrete else curve
+    return _material(name, turned, tension, concrete)
 
 
 def _material(

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 18:14 CET: Claude Opus 5.6: Shows the reinforcement that a design program determined
+# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 
 """Window with the required reinforcement along the beams."""
 
@@ -18,6 +19,9 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QTableWidget,
@@ -26,9 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from myfem.crack_width import CrackInput
 from myfem.reinforcement import Design, Required
 
 _BARS, _STIRRUPS = QColor("#2f7ed8"), QColor("#d8762f")
+_CRACKS = QColor("#b0413e")
 _COLUMNS = (
     "Beam",
     "x [m]",
@@ -39,6 +45,69 @@ _COLUMNS = (
     "Combination",
     "Note",
 )
+_CRACK_COLUMNS = ("Steel stress [N/mm²]", "Crack width [mm]", "Bars at the crack")
+
+
+class CrackBox(QGroupBox):
+    """Input for the crack widths; ``choices`` are names with their combinations."""
+
+    def __init__(self, choices: list[tuple[str, tuple[str, ...]]]) -> None:
+        super().__init__("Crack widths, calculated directly by EN 1992-1-1, 7.3.4")
+        form = QFormLayout(self)
+        self.combination = QComboBox(self)
+        self.combination.setObjectName("crack_combination")
+        self.combination.addItem("Do not determine", ())
+        for name, combinations in choices:
+            self.combination.addItem(name, combinations)
+        self.combination.setToolTip(
+            "EN 1992-1-1 uses the quasi-permanent combination for reinforced concrete. "
+            "The load safety factor does not apply to crack widths."
+        )
+        self.diameter = QDoubleSpinBox(self)
+        self.diameter.setObjectName("crack_diameter")
+        self.diameter.setDecimals(1)
+        self.diameter.setRange(4, 50)
+        self.diameter.setValue(CrackInput(()).diameter)
+        self.bars = QComboBox(self)
+        self.bars.setObjectName("crack_bars")
+        self.bars.addItems(
+            ["As required, in whole bars", "Spacing [mm]", "Area of each side [cm²]"]
+        )
+        self.value = QDoubleSpinBox(self)
+        self.value.setObjectName("crack_value")
+        self.value.setRange(0.01, 10_000)
+        self.value.setValue(150)
+        row = QHBoxLayout()
+        row.addWidget(self.bars, 1)
+        row.addWidget(self.value)
+        form.addRow("Combination:", self.combination)
+        form.addRow("Bar diameter [mm]:", self.diameter)
+        form.addRow("Existing bars:", row)
+        for box in (self.combination, self.bars):
+            box.currentIndexChanged.connect(self._enable)
+        self.bars.currentIndexChanged.connect(
+            lambda index: self.value.setValue(10 if index == 2 else 150)
+        )
+        self._enable()
+
+    def _enable(self) -> None:
+        wanted = bool(self.combination.currentData())
+        self.diameter.setEnabled(wanted)
+        self.bars.setEnabled(wanted)
+        self.value.setEnabled(wanted and self.bars.currentIndex() > 0)
+
+    def crack_input(self) -> CrackInput | None:
+        """Return the input, or None if no crack widths are wanted."""
+        combinations = self.combination.currentData()
+        if not combinations:
+            return None
+        index, value = self.bars.currentIndex(), self.value.value()
+        return CrackInput(
+            tuple(combinations),
+            self.diameter.value(),
+            value if index == 1 else 0.0,
+            value if index == 2 else 0.0,
+        )
 
 
 class ReinforcementPlot(QWidget):
@@ -60,7 +129,8 @@ class ReinforcementPlot(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), self.palette().color(QPalette.ColorRole.Base))
         stirrups = any(item.stirrups is not None for item in self._required)
-        height = self.height() / (2 if stirrups else 1)
+        cracks = any(item.crack_width is not None for item in self._required)
+        height = self.height() / (1 + stirrups + cracks)
         bars: list[tuple[int, Callable[[Required], float | None]]] = [
             (1, lambda item: item.top if item.around is None else item.around),
             (-1, lambda item: item.bottom),
@@ -70,6 +140,11 @@ class ReinforcementPlot(QWidget):
             self._draw(
                 painter, height, height, "Stirrups [cm²/m per leg]", _STIRRUPS,
                 [(1, lambda item: item.stirrups)],
+            )  # fmt: skip
+        if cracks:
+            self._draw(
+                painter, height * (1 + stirrups), height, "Crack width [mm]", _CRACKS,
+                [(1, lambda item: item.crack_width)],
             )  # fmt: skip
 
     def _draw(self, painter, start, height, title, color, series) -> None:
@@ -145,9 +220,11 @@ class ReinforcementDialog(QDialog):
                 "Only the marked places are designed; the dashed lines just join them."
             )
         )
-        self.table = QTableWidget(len(design.required), len(_COLUMNS), self)
+        cracks = any(item.bars for item in design.required)
+        columns = _COLUMNS + (_CRACK_COLUMNS if cracks else ())
+        self.table = QTableWidget(len(design.required), len(columns), self)
         self.table.setObjectName("reinforcement_table")
-        self.table.setHorizontalHeaderLabels(_COLUMNS)
+        self.table.setHorizontalHeaderLabels(columns)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().hide()
         for index, item in enumerate(design.required):
@@ -158,10 +235,13 @@ class ReinforcementDialog(QDialog):
                 *("" if area is None else f"{area:.2f}" for area in areas),
                 item.combination,
                 item.note,
-            )
+                "" if item.steel_stress is None else f"{item.steel_stress:.0f}",
+                "" if item.crack_width is None else f"{item.crack_width:.3f}",
+                item.bars,
+            )[: len(columns)]
             for column, text in enumerate(texts):
                 cell = QTableWidgetItem(text)
-                if 1 <= column <= 5:
+                if 1 <= column <= 5 or 8 <= column <= 9:
                     cell.setTextAlignment(
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                     )

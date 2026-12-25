@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 18:03 CET: Claude Opus 5.6: Finds extensions that let MyFEM use other programs
+# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 
 """Find the extensions that let MyFEM use other programs, such as IQ 100.
 
@@ -17,6 +18,7 @@ An extension is a folder with a file ``extension.toml``:
     script = "iq100_solver.py"   # run with the Python of MyFEM
     program = 'C:\\...\\iq100.exe'  # usual place of the program
     platform = "win32"           # sys.platform on which it works
+    website = "https://..."      # optional, where everybody can get the program
 
 MyFEM starts the script as a process of its own and exchanges only files with it.
 """
@@ -41,6 +43,7 @@ class Extension:
     kind: str
     script: Path
     program: str
+    website: str = ""
 
 
 def default_folder(project: Path) -> Path:
@@ -61,6 +64,9 @@ def find_extensions(folder: Path, platform: str = sys.platform) -> list[Extensio
             continue
         identifier, name, kind, script, program = texts
         path = manifest.parent / script
+        website = data.get("website", "")
+        if not isinstance(website, str) or not website.startswith("https://"):
+            website = ""
         if (
             kind in _KINDS
             and data.get("platform", platform) == platform
@@ -68,6 +74,6 @@ def find_extensions(folder: Path, platform: str = sys.platform) -> list[Extensio
             and path.is_file()
         ):
             found.setdefault(
-                identifier, Extension(identifier, name, kind, path, program)
+                identifier, Extension(identifier, name, kind, path, program, website)
             )
     return sorted(found.values(), key=lambda item: item.name.casefold())
