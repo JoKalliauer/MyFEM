@@ -6,16 +6,22 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Tests the grid, the axis names, and ending a tool
+# 2026-12-25 03:05 CET: Claude Opus 5.6: Tests zooming out, panning, selecting nodes, and the title
 
-"""Tests of the grid and the axes on the canvas."""
+"""Tests of the grid, the axes, the view, and selecting on the canvas."""
 
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDoubleSpinBox,
+    QGraphicsEllipseItem,
+)
 
 from myfem.config import UserConfig, load_user_config, save_user_config
 from myfem.gui.main_window import MainWindow
@@ -81,9 +87,11 @@ def test_grid_covers_a_long_bridge(window: MainWindow) -> None:
     window.script_editor.setPlainText(_BRIDGE)
     window.zoom_action.trigger()
     visible = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
-    assert visible.contains(QPointF(0, 0)) and visible.contains(QPointF(9000, 0))
+    assert visible.contains(QPointF(0, 0)) and visible.contains(
+        QPointF(300 * canvas.pixels_per_meter, 0)
+    )
     assert canvas.grid_step in (5, 10, 20)
-    assert canvas.grid_step * 30 * canvas.transform().m11() >= 12
+    assert canvas.grid_step * 30 * canvas.zoom >= 12
     columns = _grid_columns(window)
     assert columns[0] < 60 and columns[-1] > canvas.viewport().width() - 60
     assert 10 < len(columns) < canvas.viewport().width() / 3
@@ -161,3 +169,100 @@ def test_second_click_ends_a_tool(window: MainWindow) -> None:
     node.trigger()
     window.select_shortcut.activated.emit()
     assert window.canvas_2d.mode == "select" and not node.isChecked()
+
+
+def _wheel(window: MainWindow, steps: int, pixel: QPoint) -> None:
+    viewport = window.canvas_2d.viewport()
+    event = QWheelEvent(
+        QPointF(pixel),
+        QPointF(viewport.mapToGlobal(pixel)),
+        QPoint(),
+        QPoint(0, 120 * steps),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.ScrollUpdate,
+        False,
+    )
+    QApplication.sendEvent(viewport, event)
+
+
+def _place(window: MainWindow, pixel: QPoint) -> QPointF:
+    canvas = window.canvas_2d
+    return canvas.mapToScene(pixel) / canvas.pixels_per_meter
+
+
+def test_symbols_keep_their_size_when_zoomed_out(window: MainWindow) -> None:
+    canvas = window.canvas_2d
+    window.script_editor.setPlainText(_BRIDGE)
+    window.zoom_action.trigger()
+    assert canvas.zoom < 0.2 and canvas.transform().m11() == 1
+    nodes = [
+        canvas.mapFromScene(item.sceneBoundingRect()).boundingRect()
+        for item in canvas.scene().items()
+        if isinstance(item, QGraphicsEllipseItem)
+    ]
+    assert len(nodes) == 2 and all(10 <= node.width() <= 14 for node in nodes)
+    place = canvas.mapFromScene(QPointF(300 * canvas.pixels_per_meter - 9, 0))
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=place)
+    assert canvas.selected_object() == ("node", "B")
+
+
+@pytest.mark.parametrize("steps", [-12, -3, 5])
+def test_wheel_keeps_the_place_under_the_mouse(window: MainWindow, steps: int) -> None:
+    pixel = QPoint(200, 100)
+    before, zoom = _place(window, pixel), window.canvas_2d.zoom
+    _wheel(window, steps, pixel)
+    after = _place(window, pixel)
+    tolerance = 2 / (30 * window.canvas_2d.zoom)  # two pixels in m
+    assert (after - before).manhattanLength() < 2 * tolerance
+    _wheel(window, -steps, pixel)
+    assert window.canvas_2d.zoom == pytest.approx(zoom, rel=1e-6) or steps == -12
+
+
+@pytest.mark.parametrize("zoom", [-6, 0, 4])
+def test_middle_button_moves_and_shows_everything(
+    window: MainWindow, zoom: int
+) -> None:
+    canvas, viewport = window.canvas_2d, window.canvas_2d.viewport()
+    window.script_editor.setPlainText("node A x=0 z=0\nnode B x=6 z=0\nbeam 1 A B")
+    window.add_node_action.trigger()
+    _wheel(window, zoom, QPoint(300, 200))
+    middle, start = Qt.MouseButton.MiddleButton, QPoint(300, 200)
+    text = window.script_editor.toPlainText()
+    for _ in range(4):  # Further than the area around the model.
+        grabbed = _place(window, start)
+        QTest.mousePress(viewport, middle, pos=start)
+        QTest.mouseMove(viewport, start + QPoint(250, 150))
+        moved = _place(window, start + QPoint(250, 150))
+        assert (moved - grabbed).manhattanLength() * 30 * canvas.zoom < 5
+        QTest.mouseRelease(viewport, middle, pos=start + QPoint(250, 150))
+    assert canvas.mode == "node" and window.script_editor.toPlainText() == text
+    assert canvas.cursor().shape() == Qt.CursorShape.CrossCursor
+
+    QTest.mouseDClick(viewport, middle, pos=start)
+    visible = canvas.mapToScene(viewport.rect()).boundingRect()
+    assert visible.contains(QPointF(0, 0))
+    assert visible.contains(QPointF(6 * canvas.pixels_per_meter, 0))
+
+
+def test_node_is_preferred_to_beams_and_loads(window: MainWindow) -> None:
+    canvas = window.canvas_2d
+    window.script_editor.setPlainText(
+        "node A x=0 z=0\nnode B x=6 z=0\nnode C x=6.5 z=0\n"
+        "beam 1 A B\nbeam 2 B C\nload node A direction=FZ value=1000 case=default"
+    )
+    assert canvas._object_at(QPointF(9, 0)) == ("node", "A")
+    assert canvas._object_at(QPointF(0, -4)) == ("node", "A")
+    assert canvas._object_at(QPointF(0, -18)) == ("load", "0")
+    assert canvas._object_at(QPointF(40, 2)) == ("beam", "1")
+    # A beam of only 15 pixels can still be selected in its middle.
+    assert canvas._object_at(QPointF(187.5, 0)) == ("beam", "2")
+
+
+def test_title_shows_the_file_name(window: MainWindow, tmp_path: Path) -> None:
+    assert window.windowTitle() == "New model[*] - MyFEM"
+    window.current_script = tmp_path / "bridge.mfs"
+    assert window.windowTitle() == "bridge.mfs[*] - MyFEM"
+    window.script_editor.document().setModified(False)
+    window.new_script()
+    assert window.windowTitle() == "New model[*] - MyFEM"

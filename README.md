@@ -34,7 +34,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
 2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
-2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid
+2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid and moving the drawing with the mouse
 -->
 
 # MyFEM
@@ -168,7 +168,9 @@ support distributed moments. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
 dialog. Press
-**Esc**, or click the pressed icon again, to return to Select mode. Scroll the mouse wheel to zoom the canvas.
+**Esc**, or click the pressed icon again, to return to Select mode. Scroll the mouse wheel to zoom the canvas,
+drag with the middle button to move it, and double-click the middle button to show the
+whole model. Near a node, a click selects the node rather than a beam or load.
 Click a node, beam, or support to select it;
 the selected object is highlighted. Double-click to edit it. Node coordinates,
 beam endpoints and material/section references, and support restraints can be

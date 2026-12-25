@@ -6,7 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Prints the drawing and the script
-# 2026-12-25 02:45 CET: Claude Opus 5.6: Restores the places of the axis names
+# 2026-12-25 03:05 CET: Claude Opus 5.6: Restores the zoom after drawing
 
 """Print the drawing with the shown results, followed by the script."""
 
@@ -30,9 +30,8 @@ def _drawing(canvas: ModelCanvas2D) -> QImage:
     size = canvas.viewport().size()
     image = QImage(size * _IMAGE_SCALE, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.white)
-    view = canvas.transform()
-    bars = canvas.horizontalScrollBar(), canvas.verticalScrollBar()
-    places = [bar.value() for bar in bars]
+    view = canvas.view_state()
+    canvas.zoom_to_model()
     # Cosmetic pens keep their width in pixels, so they would become too thin.
     pens = [
         (item, item.pen())
@@ -42,7 +41,6 @@ def _drawing(canvas: ModelCanvas2D) -> QImage:
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     try:
-        canvas.zoom_to_model()
         for item, pen in pens:
             thick = QPen(pen)
             thick.setWidthF(max(1.0, pen.widthF()) * _IMAGE_SCALE)
@@ -52,10 +50,7 @@ def _drawing(canvas: ModelCanvas2D) -> QImage:
         painter.end()
         for item, pen in pens:
             item.setPen(pen)
-        canvas.setTransform(view)
-        for bar, place in zip(bars, places, strict=True):
-            bar.setValue(place)
-        canvas.place_axis_names()
+        canvas.restore_view(view)
     return image
 
 

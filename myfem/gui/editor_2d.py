@@ -36,6 +36,7 @@
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Hides parts of the drawing and zooms to the model
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Draws distributed loads in local axes and per projected length
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Fits the grid to the view and keeps the axis names visible
+# 2026-12-25 03:05 CET: Claude Opus 5.6: Keeps symbols readable when zoomed out, prefers nodes, and pans with the middle button
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -57,6 +58,7 @@ from PySide6.QtGui import (
     QPixmap,
     QPolygonF,
     QResizeEvent,
+    QTransform,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
@@ -92,20 +94,21 @@ VIEW_PARTS = {
     "diagram_points": "&Points of the diagrams",
     "result_values": "Values at the &diagrams",
 }
-_PIXELS_PER_METER = 30.0
+_PIXELS_PER_METER = 30.0  # at zoom 1
 _GRID_STEP = 0.5  # m, finest automatic grid
 _MIN_GRID_PIXELS = 12.0  # Closer lines on the screen are left out.
 _ENDLESS = 1e6
 _NODE_SNAP_RADIUS = 15.0
 _BEAM_NODE_SNAP_RADIUS = 2 * _NODE_SNAP_RADIUS
-_SCENE_RECT = QRectF(-900, -600, 1800, 1200)
+_NODE_DISC = 6.0  # A click here always means the node.
+_NODE_PRIORITY_RADIUS = 11.0  # A click here means the node, not a beam or load.
+_DEFAULT_AREA = QRectF(-30, -20, 60, 40)  # m
 _REFERENCE_FIBER_COLOR = "#747c85"
 _REFERENCE_FIBER_OFFSET = 7.0
 _ZOOM_FACTOR = 1.15
 _MIN_ZOOM = 0.2
 _MAX_ZOOM = 8.0
 _MAX_FIT = 2.5
-_KEEP_RATIO = Qt.AspectRatioMode.KeepAspectRatio
 _LOAD_COLOR = "#1976d2"
 _LOAD_ARROW_LENGTH = 24.0
 _LOAD_ARROW_HEAD = 7.0
@@ -157,7 +160,7 @@ class _Grid(QGraphicsItem):
     ) -> None:
         area = option.exposedRect
         scale = self._canvas.transform().m11()
-        minor = self._canvas.grid_step * _PIXELS_PER_METER
+        minor = self._canvas.grid_step * self._canvas.pixels_per_meter
         major = minor * _major_factor(self._canvas.grid_step)
         for step, color in ((minor, "#e5eaf0"), (major, "#d0d9e3")):
             if step * scale < _MIN_GRID_PIXELS:
@@ -192,18 +195,22 @@ class ModelCanvas2D(QGraphicsView):
         super().__init__()
         self._view_plane: Literal["xz", "xy"] = "xz"
         self._axis_names: list[QGraphicsSimpleTextItem] = []
+        self._pixels_per_meter = _PIXELS_PER_METER
+        self._model_area = _DEFAULT_AREA
+        self._pan_start: tuple[QPointF, QPointF] | None = None
         self.setObjectName("model_canvas_2d")
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
-        self.setSceneRect(_SCENE_RECT)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setBackgroundBrush(QColor("#fbfcfe"))
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        # Bars that come and go would shift the drawing while zooming.
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self._mode: Literal["select", "node", "beam", "measure"] = "select"
-        self._node_positions: dict[str, QPointF] = {}
+        self._node_places: dict[str, QPointF] = {}  # m, to the right and down
+        self._node_positions: dict[str, QPointF] = {}  # in the scene
         self._beam_endpoints: list[tuple[str, str, str]] = []
         self._supports: list[tuple[str, bool, bool, bool]] = []
         self._support_springs: dict[str, tuple[bool, ...]] = {}
@@ -237,7 +244,7 @@ class ModelCanvas2D(QGraphicsView):
         self.setMinimumSize(360, 300)
         self.viewport().setMouseTracking(True)
         self.set_model(None)
-        self.centerOn(0, 0)
+        self._move_to(QPointF(0, 0))
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y() or event.pixelDelta().y()
@@ -246,30 +253,94 @@ class ModelCanvas2D(QGraphicsView):
             return
 
         steps = max(-20.0, min(20.0, delta / 120.0))
-        current_scale = self.transform().m11()
-        target_scale = min(
-            _MAX_ZOOM,
-            max(self._min_zoom(), current_scale * (_ZOOM_FACTOR**steps)),
-        )
-        scale_factor = target_scale / current_scale
-        if scale_factor != 1.0:
-            self.scale(scale_factor, scale_factor)
-            self.place_axis_names()
+        zoom = self.zoom * _ZOOM_FACTOR**steps
+        pixel = event.position()
+        place = self.mapToScene(pixel.toPoint()) / self._pixels_per_meter
+        self._set_view(max(self._min_zoom(), min(_MAX_ZOOM, zoom)), place, pixel)
         event.accept()
+
+    @property
+    def pixels_per_meter(self) -> float:
+        """The scale of the scene, without the transformation of the view."""
+        return self._pixels_per_meter
+
+    @property
+    def zoom(self) -> float:
+        """The scale of the drawing; 1 shows 30 pixels per meter.
+
+        Below 1, only the coordinates shrink, so symbols and texts stay readable.
+        """
+        return self.transform().m11() * self._pixels_per_meter / _PIXELS_PER_METER
+
+    def _set_view(
+        self, zoom: float, place: QPointF, pixel: QPointF | None = None
+    ) -> None:
+        """Set the zoom and show a place in m at a pixel, by default the middle."""
+        self._set_pixels_per_meter(_PIXELS_PER_METER * min(1.0, zoom))
+        scale = max(1.0, zoom)
+        self.setTransform(QTransform.fromScale(scale, scale))
+        center = place * self._pixels_per_meter
+        if pixel is not None:
+            center += (QRectF(self.viewport().rect()).center() - pixel) / scale
+        self._move_to(center)
+
+    def _set_pixels_per_meter(self, value: float) -> None:
+        if value == self._pixels_per_meter:
+            return
+        self._pixels_per_meter = value
+        self._node_positions = {
+            name: place * value for name, place in self._node_places.items()
+        }
+        self._redraw_model()
+
+    def _move_to(self, center: QPointF) -> None:
+        """Show a point of the scene in the middle, also outside of the model."""
+        scale = self.transform().m11()
+        size = self.viewport().size()
+        visible = QRectF(0, 0, size.width() / scale, size.height() / scale)
+        visible.moveCenter(center)
+        area = self._model_area
+        factor = self._pixels_per_meter
+        whole = QRectF(area.topLeft() * factor, area.size() * factor)
+        self.setSceneRect(whole.united(visible))
+        self.centerOn(center)
+        self.place_axis_names()
+
+    def view_state(self) -> tuple[float, QTransform, QRectF, int, int]:
+        """Return the zoom and place of the view for restore_view()."""
+        return (
+            self._pixels_per_meter,
+            self.transform(),
+            self.sceneRect(),
+            self.horizontalScrollBar().value(),
+            self.verticalScrollBar().value(),
+        )
+
+    def restore_view(self, state: tuple[float, QTransform, QRectF, int, int]) -> None:
+        """Return to a view that was read with view_state()."""
+        pixels_per_meter, transform, area, across, down = state
+        self._set_pixels_per_meter(pixels_per_meter)
+        self.setTransform(transform)
+        self.setSceneRect(area)
+        self.horizontalScrollBar().setValue(across)
+        self.verticalScrollBar().setValue(down)
+        self.place_axis_names()
 
     def _min_zoom(self) -> float:
         """Return the smallest scale, which still allows seeing a large model."""
-        area, size = self.sceneRect(), self.viewport().size()
-        return min(
-            _MIN_ZOOM, size.width() / area.width(), size.height() / area.height()
+        size = self.viewport().size()
+        width, height = (
+            length * _PIXELS_PER_METER
+            for length in (self._model_area.width(), self._model_area.height())
         )
+        return min(_MIN_ZOOM, size.width() / width, size.height() / height)
 
     @property
     def grid_step(self) -> float:
         """The distance of the grid lines in m, to which clicks snap."""
         if self._fixed_grid_step:
             return self._fixed_grid_step
-        smallest = _MIN_GRID_PIXELS / (_PIXELS_PER_METER * self.transform().m11())
+        smallest = _MIN_GRID_PIXELS / (_PIXELS_PER_METER * self.zoom)
         step, factors = _GRID_STEP, itertools.cycle((2, 2, 2.5))
         while step < smallest:
             step *= next(factors)
@@ -284,7 +355,7 @@ class ModelCanvas2D(QGraphicsView):
         """Return the nearest grid point in m, to the right and down."""
         step = self.grid_step
         x, down = (
-            round(round(value / _PIXELS_PER_METER / step) * step, 6)
+            round(round(value / self._pixels_per_meter / step) * step, 6)
             for value in (position.x(), position.y())
         )
         return x, down
@@ -316,13 +387,15 @@ class ModelCanvas2D(QGraphicsView):
 
     def _fit_scene_rect(self) -> None:
         """Let the view scroll over the whole model and some space around it."""
-        area = QPolygonF(list(self._node_positions.values())).boundingRect()
+        area = QPolygonF(list(self._node_places.values())).boundingRect()
         margin = max(area.width(), area.height()) / 2
-        area = _SCENE_RECT.united(area.adjusted(-margin, -margin, margin, margin))
-        if area != self.sceneRect():
-            center = self.mapToScene(self.viewport().rect().center())
-            self.setSceneRect(area)
-            self.centerOn(center)
+        area = _DEFAULT_AREA.united(area.adjusted(-margin, -margin, margin, margin))
+        if area != self._model_area:
+            self._model_area = area
+            self._move_to(self._center())
+
+    def _center(self) -> QPointF:
+        return self.mapToScene(self.viewport().rect().center())
 
     def set_background_image(
         self,
@@ -347,9 +420,9 @@ class ModelCanvas2D(QGraphicsView):
         image, x, coordinate, width, opacity = self._background
         item = self._scene.addPixmap(image)
         item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
-        item.setScale(width * _PIXELS_PER_METER / image.width())
+        item.setScale(width * self._pixels_per_meter / image.width())
         down = coordinate if self._view_plane == "xz" else -coordinate
-        item.setPos(x * _PIXELS_PER_METER, down * _PIXELS_PER_METER)
+        item.setPos(x * self._pixels_per_meter, down * self._pixels_per_meter)
         item.setOpacity(opacity)
         item.setZValue(-1)
         item.setData(0, "background")
@@ -376,6 +449,7 @@ class ModelCanvas2D(QGraphicsView):
 
     def set_model(self, model: dict[str, object] | None) -> None:
         """Replace the displayed geometry with a compiled model."""
+        self._node_places = {}
         self._node_positions = {}
         self._beam_endpoints = []
         self._supports = []
@@ -425,10 +499,9 @@ class ModelCanvas2D(QGraphicsView):
             ):
                 raise TypeError("Each model node must have an id and numeric x, y, z")
             vertical = z if self._view_plane == "xz" else -y
-            self._node_positions[identifier] = QPointF(
-                float(x) * _PIXELS_PER_METER,
-                float(vertical) * _PIXELS_PER_METER,
-            )
+            place = QPointF(float(x), float(vertical))
+            self._node_places[identifier] = place
+            self._node_positions[identifier] = place * self._pixels_per_meter
 
         for record in beam_records:
             if not isinstance(record, dict):
@@ -624,18 +697,29 @@ class ModelCanvas2D(QGraphicsView):
 
     def zoom_to_model(self) -> None:
         """Show the whole model with its loads and results."""
-        area = QRectF()
-        for item in self._scene.items():
-            if item.isVisible() and item.data(0) not in ("grid", "axes", "background"):
-                area = area.united(item.sceneBoundingRect())
-        if area.isEmpty():
-            return
-        self.fitInView(area.adjusted(-20, -20, 20, 20), _KEEP_RATIO)
-        scale = self.transform().m11()
-        factor = max(self._min_zoom(), min(_MAX_FIT, scale)) / scale
-        self.scale(factor, factor)
-        self.centerOn(area.center())
-        self.place_axis_names()
+        # Symbols keep their size when zoomed out, so the bounds depend on the zoom.
+        for _ in range(8):
+            area = QRectF()
+            for item in self._scene.items():
+                if item.isVisible() and item.data(0) not in (
+                    "grid",
+                    "axes",
+                    "background",
+                ):
+                    area = area.united(item.sceneBoundingRect())
+            if area.isEmpty():
+                self._set_view(1.0, QPointF(0, 0))
+                return
+            size, scale = self.viewport().size(), self.transform().m11()
+            factor = min(
+                size.width() / (area.width() + 40), size.height() / (area.height() + 40)
+            )
+            zoom = self.zoom * factor / scale
+            zoom = max(self._min_zoom(), min(_MAX_FIT, zoom))
+            done = abs(zoom / self.zoom - 1) < 0.001
+            self._set_view(zoom, area.center() / self._pixels_per_meter)
+            if done:
+                break
 
     @property
     def view_plane(self) -> Literal["xz", "xy"]:
@@ -807,7 +891,7 @@ class ModelCanvas2D(QGraphicsView):
                     if load_type == "beam_point":
                         fraction = float(load["position"]) / (
                             math.hypot(end.x() - start.x(), end.y() - start.y())
-                            / _PIXELS_PER_METER
+                            / self._pixels_per_meter
                         )
                         position = QPointF(
                             start.x() + (end.x() - start.x()) * fraction,
@@ -1228,7 +1312,7 @@ class ModelCanvas2D(QGraphicsView):
         if length == 0:
             return
 
-        length_m = length / _PIXELS_PER_METER
+        length_m = length / self._pixels_per_meter
         fraction_start = max(0.0, min(1.0, position_start / length_m))
         fraction_end = max(0.0, min(1.0, position_end / length_m))
         if fraction_end < fraction_start:
@@ -1805,7 +1889,7 @@ class ModelCanvas2D(QGraphicsView):
             return None
 
         if load_type == "beam_point":
-            fraction = float(load["position"]) * _PIXELS_PER_METER / length
+            fraction = float(load["position"]) * self._pixels_per_meter / length
             anchor = QPointF(
                 start.x() + dx * fraction,
                 start.y() + dy * fraction,
@@ -1819,7 +1903,7 @@ class ModelCanvas2D(QGraphicsView):
 
         if load_type != "beam_distributed":
             return None
-        length_m = length / _PIXELS_PER_METER
+        length_m = length / self._pixels_per_meter
         fraction_start = max(
             0.0,
             min(1.0, float(load["position_start"]) / length_m),
@@ -1910,14 +1994,33 @@ class ModelCanvas2D(QGraphicsView):
         )
         return self._distance_to_segment(position, tail, anchor)
 
+    def _node_priority(self, position: QPointF, node_id: str | None) -> float:
+        """Return the distance to a node, or infinity if a short beam is meant."""
+        if node_id is None:
+            return math.inf
+        place = self._node_positions[node_id]
+        distance = math.hypot(position.x() - place.x(), position.y() - place.y())
+        lengths = [
+            math.hypot(difference.x(), difference.y())
+            for _, start, end in self._beam_endpoints
+            if node_id in (start, end)
+            for difference in [self._node_positions[end] - self._node_positions[start]]
+        ]
+        # The middle third of a short beam stays free for selecting the beam.
+        return math.inf if distance > min(lengths, default=math.inf) / 3 else distance
+
     def _object_at(self, position: QPointF) -> tuple[str, str] | None:
+        node_id = self._nearest_node(position)
+        near = self._node_priority(position, node_id)
+        if node_id is not None and near <= _NODE_DISC:
+            return "node", node_id
         support_id = self._nearest_support(position)
         if support_id is not None:
             return "support", support_id
+        if node_id is not None and near <= _NODE_PRIORITY_RADIUS:
+            return "node", node_id
 
         candidates: list[tuple[float, str, str]] = []
-
-        node_id = self._nearest_node(position)
         if node_id is not None:
             node_position = self._node_positions[node_id]
             candidates.append(
@@ -2068,6 +2171,11 @@ class ModelCanvas2D(QGraphicsView):
         self._select_object(None)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._pan_start = event.position(), self._center()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.RightButton:
             position = self.mapToScene(event.position().toPoint())
             selected = self._object_at(position)
@@ -2090,9 +2198,9 @@ class ModelCanvas2D(QGraphicsView):
 
         position = self.mapToScene(event.position().toPoint())
         if self._mode == "measure":
-            down = position.y() / _PIXELS_PER_METER
+            down = position.y() / self._pixels_per_meter
             self.point_measured.emit(
-                position.x() / _PIXELS_PER_METER,
+                position.x() / self._pixels_per_meter,
                 down if self._view_plane == "xz" else -down,
             )
         elif self._mode == "node":
@@ -2101,9 +2209,11 @@ class ModelCanvas2D(QGraphicsView):
                 vertical_screen if self._view_plane == "xz" else -vertical_screen
             )
             snapped_position = QPointF(
-                x * _PIXELS_PER_METER, vertical_screen * _PIXELS_PER_METER
+                x * self._pixels_per_meter, vertical_screen * self._pixels_per_meter
             )
-            taken = min(_NODE_SNAP_RADIUS, 0.5 * self.grid_step * _PIXELS_PER_METER)
+            taken = min(
+                _NODE_SNAP_RADIUS, 0.5 * self.grid_step * self._pixels_per_meter
+            )
             if self._nearest_node(snapped_position, taken) is not None:
                 self.message_requested.emit("A node already exists at this position.")
             else:
@@ -2135,6 +2245,11 @@ class ModelCanvas2D(QGraphicsView):
         event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._pan_start is not None:
+            start, center = self._pan_start
+            self._move_to(center - (event.position() - start) / self.transform().m11())
+            event.accept()
+            return
         if self._frame_origin is None:
             if self._result_diagram is not None:
                 text = self._values_at(self.mapToScene(event.position().toPoint()))
@@ -2149,6 +2264,11 @@ class ModelCanvas2D(QGraphicsView):
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._pan_start = None
+            self.set_mode(self._mode)
+            event.accept()
+            return
         if self._frame_origin is None or event.button() != Qt.MouseButton.LeftButton:
             super().mouseReleaseEvent(event)
             return
@@ -2167,6 +2287,10 @@ class ModelCanvas2D(QGraphicsView):
         super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self.zoom_to_model()
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._mode == "select":
             selected = self._object_at(self.mapToScene(event.position().toPoint()))
             if selected is not None:

@@ -54,6 +54,7 @@
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Offers snow and wind loads in the load dialogs
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Offers profiles and materials, generates structures, changes several beams, and prints
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the active tool, ends it by a second click, and sets the grid
+# 2026-12-25 03:05 CET: Claude Opus 5.6: Shows the file name in the title
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -262,6 +263,8 @@ _GUI_INSTRUCTIONS = (
     "combinations, choose one or the envelope in the toolbar. Point at a beam to "
     "read values. The View menu hides parts of the drawing, such as load values or "
     "node names, and zooms to the model (Ctrl+0).\n\n"
+    "Turn the mouse wheel to zoom, drag with the middle button to move the drawing, "
+    "and double-click the middle button to show the whole model.\n\n"
     "Supports expose all six translational and rotational restraints, or only the "
     "three in the drawing plane unless the script declares 'model 3D', plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
@@ -711,7 +714,6 @@ class MainWindow(QMainWindow):
             else Path.home() / ".config" / "MyFEM" / "config.toml"
         )
         self._user_config = load_user_config(self._config_path)
-        self.setWindowTitle("MyFEM command editor[*]")
         self.resize(900, 600)
 
         self.script_editor = QPlainTextEdit()
@@ -811,6 +813,16 @@ class MainWindow(QMainWindow):
         self.select_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self.select_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         self.select_shortcut.activated.connect(lambda: self._set_canvas_mode("select"))
+
+    @property
+    def current_script(self) -> Path | None:
+        """The opened .mfs file, whose name the window title shows."""
+        return self._current_script
+
+    @current_script.setter
+    def current_script(self, path: Path | None) -> None:
+        self._current_script = path
+        self.setWindowTitle(f"{path.name if path else 'New model'}[*] - MyFEM")
 
     def _install_right_click_dialog(
         self, widget: QWidget | None, mode: Literal["node", "beam"]
