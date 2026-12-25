@@ -7,8 +7,9 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:39 CET: Claude Opus 5.6: Adds rolled steel profiles and common materials
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
-"""Rolled I-profiles and common materials for the section and material dialogs.
+"""Rolled I-profiles, timber, and common materials for the section and material dialogs.
 
 The section values are calculated from the nominal dimensions (EN 10365), including
 the fillets. They agree with published tables to about 0.5 %, and I_w and I_T to
@@ -16,6 +17,8 @@ about 3 %; see the tests.
 """
 
 import math
+
+from myfem.ec5 import KINDS, Timber
 
 # Depth h, width b, web t_w, flange t_f, and fillet radius r in mm.
 _DIMENSIONS = {
@@ -193,6 +196,60 @@ def profile_values(name: str, view_plane: str = "xz") -> dict[str, float]:
     return {key: values[swapped.get(key, key)] for key in values}
 
 
+def profile_dimensions(name: str) -> tuple[float, float, float, float, float]:
+    """Return depth, width, web, flange, and fillet radius of a profile in m."""
+    return _PROFILES[name]
+
+
+def validate_profile(section: dict[str, object]) -> None:
+    """Check that the optional profile of a section exists and fits its values."""
+    if "profile" not in section:
+        return
+    kind, name = f"Section {section.get('id')!r}", section["profile"]
+    if name not in _PROFILES:
+        raise ValueError(
+            f"{kind}: unknown profile {name!r}; use a name such as IPE300 or HEB300"
+        )
+    if "shape" in section:
+        raise ValueError(f"{kind} can have a profile or a shape, not both")
+    values = _i_section(*_PROFILES[name])
+    given = section["A"], *sorted((section["I_yy"], section["I_zz"]))
+    expected = values["A"], values["I_zz"], values["I_yy"]
+    if any(
+        not math.isclose(a, b, rel_tol=0.05)
+        for a, b in zip(given, expected, strict=True)
+    ):
+        raise ValueError(f"{kind}: A, I_yy, or I_zz do not fit the profile {name}")
+
+
+def validate_timber(material: dict[str, object]) -> None:
+    """Check that the strengths of timber are complete or missing."""
+    kind = f"Material {material.get('id')!r}"
+    given = [key for key in ("timber", *TIMBER_STRENGTHS) if key in material]
+    if not given:
+        return
+    if missing := [key for key in ("timber", *TIMBER_STRENGTHS) if key not in given]:
+        raise ValueError(f"{kind}: timber also needs {', '.join(missing)}")
+    if material["timber"] not in KINDS:
+        raise ValueError(f"{kind}: timber must be {' or '.join(KINDS)}")
+    if "f_y" in material:
+        raise ValueError(f"{kind} cannot have f_y and be timber")
+    for key in TIMBER_STRENGTHS:
+        value = material[key]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError(f"{kind}: {key} must be positive")
+
+
+def timber_strengths(material: dict[str, object]) -> Timber:
+    """Return the characteristic strengths of a timber material."""
+    return Timber(material["timber"], *(material[key] for key in TIMBER_STRENGTHS))
+
+
 def _steel(strength: float) -> dict[str, float]:
     return {
         "E": 210e9,
@@ -209,6 +266,37 @@ def _concrete(modulus: float) -> dict[str, float]:
     return {"E": modulus * 1e9, "G": shear, "nu": 0.2, "rho": 25_000.0, "alpha": 1e-5}
 
 
+def _timber(kind: str, stiffness: tuple, strengths: tuple, weight: float) -> dict:
+    """Return a timber grade; stiffness in GPa, strengths in MPa, weight in kN/m³."""
+    modulus, modulus_05, shear = stiffness
+    values = [round(value * 1e6) for value in strengths]
+    return {
+        "E": modulus * 1e9,
+        "G": shear * 1e9,
+        "nu": 0.3,
+        "rho": weight * 1e3,
+        "alpha": 5e-6,
+        "timber": kind,
+        **dict(zip(TIMBER_STRENGTHS, (*values, modulus_05 * 1e9), strict=True)),
+    }
+
+
+TIMBER_STRENGTHS = ("f_m_k", "f_t_k", "f_c_k", "f_v_k", "E_05")
+# Solid timber: EN 338:2016. Glued laminated timber: EN 14080:2013. The strengths are
+# those for bending, tension and compression along the grain, and shear. The weights are
+# those of EN 1991-1-1, table A.3.
+_TIMBER = {
+    "C16": _timber("solid", (8.0, 5.4, 0.50), (16, 8.5, 17, 3.2), 3.7),
+    "C18": _timber("solid", (9.0, 6.0, 0.56), (18, 10, 18, 3.4), 3.8),
+    "C24": _timber("solid", (11.0, 7.4, 0.69), (24, 14.5, 21, 4.0), 4.2),
+    "C30": _timber("solid", (12.0, 8.0, 0.75), (30, 19, 24, 4.0), 4.6),
+    "GL24c": _timber("glulam", (11.0, 9.1, 0.65), (24, 17, 21.5, 3.5), 3.5),
+    "GL24h": _timber("glulam", (11.5, 9.6, 0.65), (24, 19.2, 24, 3.5), 3.7),
+    "GL28c": _timber("glulam", (12.5, 10.4, 0.65), (28, 19.5, 24, 3.5), 3.7),
+    "GL28h": _timber("glulam", (12.6, 10.5, 0.65), (28, 22.3, 28, 3.5), 4.0),
+    "GL32h": _timber("glulam", (14.2, 11.8, 0.65), (32, 25.6, 32, 3.5), 4.2),
+}
+
 # Steel: EN 1993-1-1, table 3.1, f_y up to 40 mm thickness. Concrete: E_cm of
 # EN 1992-1-1, table 3.1, uncracked.
 MATERIALS = {
@@ -220,4 +308,5 @@ MATERIALS = {
             *(("C40/50", 35), ("C45/55", 36), ("C50/60", 37)),
         )
     },
+    **_TIMBER,
 }

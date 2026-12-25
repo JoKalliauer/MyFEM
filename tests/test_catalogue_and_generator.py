@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:42 CET: Claude Opus 5.6: Checks profiles against published tables and statics
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 """Profiles, materials, generated structures, and changes of several beams."""
 
@@ -91,6 +92,8 @@ def test_the_web_lies_in_the_plane_of_both_views() -> None:
 
 def test_materials_are_consistent() -> None:
     for name, values in MATERIALS.items():
+        if "timber" in values:  # Timber is not isotropic.
+            continue
         shear = values["E"] / (2 * (1 + values["nu"]))
         assert values["G"] == pytest.approx(shear, rel=1e-4), name
 

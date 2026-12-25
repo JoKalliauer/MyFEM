@@ -17,7 +17,7 @@
 
 [project]
 name = "myfem"
-version = "0.3.2026.12.25.22.0"
+version = "0.3.2026.12.25.22.23"
 license = "GPL-3.0-only"
 requires-python = ">=3.14"
 dependencies = [

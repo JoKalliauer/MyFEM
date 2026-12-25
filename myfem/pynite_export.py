@@ -44,6 +44,7 @@
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -56,6 +57,7 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 
+from myfem.catalogue import validate_profile, validate_timber
 from myfem.connections import validate_connections
 from myfem.design_options import validate_design
 from myfem.distributed_loads import with_true_lengths
@@ -4109,6 +4111,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
             raise ValueError(f"Unsupported load type: {load_type!r}")
 
     for section in data.get("sections", []):
+        validate_profile(section)
         validate_warping_constant(section)
         validate_shear_areas(section)
         validate_section_shape(section)
@@ -4118,6 +4121,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     for material in data.get("materials", []):
         validate_thermal_expansion(material)
         validate_strength(material, "Material", ("f_y",))
+        validate_timber(material)
     validate_imperfections(data)
     validate_beddings(data)
     validate_varying_sections(data)

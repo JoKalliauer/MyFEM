@@ -52,6 +52,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
+2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 -->
 
 # MyFEM
@@ -221,8 +222,8 @@ between first- and second-order theory. **Analysis > Buckling analysis** calcula
 critical load factors, buckling shapes, and buckling lengths, including lateral-torsional
 buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections**
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
-**Analysis > Stresses and deflections** compares the normal stresses with `f_y` and the
-deflections with a limit such as [L/300](./docs/mfs/design.md).
+**Analysis > Design checks (EC3, EC5)** checks [steel by EN 1993-1-1 and timber by EN 1995-1-1](./docs/mfs/design.md),
+cross sections and stability, compares normal stresses with `f_y`, and deflections with a limit such as L/300.
 
 Loads can also be [temperature changes and prestress](./docs/mfs/load.md#load-temperature),
 and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding) or a

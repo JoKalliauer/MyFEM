@@ -74,6 +74,7 @@
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -165,7 +166,12 @@ from myfem.buckling_results import (
     read_plastic_results,
     read_vibrations,
 )
-from myfem.catalogue import MATERIALS, PROFILE_NAMES, profile_values
+from myfem.catalogue import (
+    MATERIALS,
+    PROFILE_NAMES,
+    TIMBER_STRENGTHS,
+    profile_values,
+)
 from myfem.checks import (
     Check,
     deflection_checks,
@@ -222,6 +228,7 @@ from myfem.intersect import intersect_beams
 from myfem.iq100_export import file_names as iq100_file_names
 from myfem.iq100_export import iq100_file
 from myfem.iq100_import import iq100_commands
+from myfem.member_design import is_steel, is_timber, member_checks, used_materials
 from myfem.node_hinges import hinge_warnings
 from myfem.pynite_export import (
     CalculationError,
@@ -349,7 +356,8 @@ _GUI_INSTRUCTIONS = (
     "choose the displayed buckling shape in the toolbar. Analysis > Imperfections adds "
     "sway, bow, or buckling-shape imperfections. Analysis > Plastic hinge analysis "
     "calculates the collapse load. Analysis > Natural frequencies calculates free "
-    "vibrations. Analysis > Influence lines shows the "
+    "vibrations. Analysis > Design checks compares steel, "
+    "timber, and deflections with EC3, EC5, and limits. Analysis > Influence lines shows the "
     "effect of a moving load. Analysis > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script; press F1 there for help on the command in the "
@@ -443,9 +451,25 @@ def _checks_note(model: dict[str, object], service: tuple[str, ...]) -> str:
     notes = [f"Deflections of {', '.join(service) or 'no combination'}."]
     if is_unfactored(model):
         notes.append(
-            "No load combination has a factor above 1, so the stresses contain no "
-            "load safety factors."
+            "No load combination has a factor above 1, so the stresses and the design "
+            "contain no load safety factors."
         )
+    materials = used_materials(model)
+    if any(map(is_steel, materials)) or any(map(is_timber, materials)):
+        notes.append(
+            "EC3 and EC5 use the recommended values, not those of a National Annex. "
+            "Torsion, connections, and the design for fire are not checked."
+        )
+        if not buckling_mode_count(model):
+            notes.append(
+                "Without a buckling analysis, members buckle with their own length, "
+                "which is unsafe for frames that can sway."
+            )
+        else:
+            notes.append(
+                "Long buckling lengths can mean that nodes are not held out of the "
+                "plane: add supports or give L_y= and L_z= in design member."
+            )
     notes.append(
         "Stresses are elastic, at the edge of the section, from N, My, and Mz only: "
         "without shear, torsion, and buckling. Creep is not included in the deflections. "
@@ -2056,7 +2080,7 @@ class MainWindow(QMainWindow):
         self.influence_action = self.analysis_menu.addAction("Influence lines...")
         self.influence_action.triggered.connect(self.manage_influence_lines)
         self.checks_action = self.analysis_menu.addAction(
-            "Stresses and &deflections..."
+            "&Design checks (EC3, EC5)..."
         )
         self.checks_action.triggered.connect(self.show_checks)
         self.stiffness_action = self.analysis_menu.addAction("Stiffness matrix...")
@@ -4617,7 +4641,24 @@ class MainWindow(QMainWindow):
             "Needed for the plastic hinge analysis and stresses; 0: not defined"
         )
         form.addRow("Yield strength (Pa)", strength)
+        timber = QLabel("", dialog)
+        timber.setObjectName("material_timber")
+        timber.setWordWrap(True)
+        timber.setToolTip(
+            "Strengths of the timber grades in the catalogue, for the checks by EN "
+            "1995-1-1. Other values can be written in the script."
+        )
+        form.addRow("Timber", timber)
         layout.addLayout(form)
+
+        def show_timber(record: dict[str, object]) -> None:
+            timber.setText(
+                " ".join(
+                    f"{key}={value if key == 'timber' else _format_modulus(value)}"
+                    for key in ("timber", *TIMBER_STRENGTHS)
+                    if (value := record.get(key))
+                )
+            )
 
         def use_catalogue() -> None:
             name = catalogue.currentData()
@@ -4634,6 +4675,7 @@ class MainWindow(QMainWindow):
                 ("f_y", strength),
             ):
                 field.setValue(MATERIALS[name].get(key, 0.0))
+            show_timber(MATERIALS[name])
 
         catalogue.activated.connect(use_catalogue)
 
@@ -4658,6 +4700,7 @@ class MainWindow(QMainWindow):
             density.setValue(float(record["rho"]))
             expansion.setValue(float(record.get("alpha", 0)))
             strength.setValue(float(record.get("f_y", 0)))
+            show_timber(record)
 
         list_widget.currentItemChanged.connect(
             lambda _current, _previous: load_selected()
@@ -4687,6 +4730,8 @@ class MainWindow(QMainWindow):
                 command += f" alpha={_format_number(expansion.value())}"
             if strength.value():
                 command += f" f_y={_format_modulus(strength.value())}"
+            elif timber.text():
+                command += f" {timber.text()}"
             lines = self.script_editor.toPlainText().splitlines()
             if old_id is not None:
                 lines = [
@@ -4766,6 +4811,7 @@ class MainWindow(QMainWindow):
             density.setValue(78_500)
             expansion.setValue(0)
             strength.setValue(0)
+            show_timber({})
 
         new_button.clicked.connect(create_new_material)
         save_button.clicked.connect(save_material)
@@ -4856,10 +4902,28 @@ class MainWindow(QMainWindow):
             **{key: moduli[key] for key in ("W_pl_y", "W_pl_z", "A_web")},
         }
 
+        chosen_profile = ""
+
+        def profile_options() -> dict[str, float]:
+            """Return the values of the chosen profile, or none if they were changed."""
+            if not chosen_profile or shape_editor.options():
+                return {}
+            values = profile_values(chosen_profile, str(model.get("view_plane", "xz")))
+            return (
+                values
+                if all(
+                    math.isclose(calculated[key].value(), values[key], rel_tol=1e-6)
+                    for key in ("A", "I_yy", "I_zz", "I_T")
+                )
+                else {}
+            )
+
         def use_profile() -> None:
+            nonlocal chosen_profile
             name = catalogue.currentData()
             if not name:
                 return
+            chosen_profile = name
             if _is_replaceable(identifier.text(), PROFILE_NAMES, records):
                 identifier.setText(name)
             replaced.clear()
@@ -4918,6 +4982,8 @@ class MainWindow(QMainWindow):
             i_w.setValue(float(record.get("I_w", 0.0)))
             for key, field in moduli.items():
                 field.setValue(float(record.get(key, 0.0)))
+            nonlocal chosen_profile
+            chosen_profile = str(record.get("profile", ""))
             written = written_options(item.text())
             replaced.clear()
             if "shape" in record:
@@ -4965,8 +5031,11 @@ class MainWindow(QMainWindow):
                         if changed != tokens:
                             lines[index] = _script_line(changed, "")
             options = shape_editor.options()
+            known = profile_options()
             if options:
                 options |= replaced
+            elif known:
+                options = {"profile": chosen_profile}
             else:
                 options = {
                     key: _format_number(calculated[key].value())
@@ -4975,10 +5044,19 @@ class MainWindow(QMainWindow):
             command = f"section {_script_token(new_id)} " + " ".join(
                 f"{key}={value}" for key, value in options.items()
             )
-            if i_w.value():
+            fields = {"I_w": i_w, **moduli}
+            if known:
+                fields = {
+                    key: field
+                    for key, field in fields.items()
+                    if not math.isclose(
+                        field.value(), known.get(key, 0.0), rel_tol=1e-6
+                    )
+                }
+            if "I_w" in fields and i_w.value():
                 command += f" I_w={_format_number(i_w.value())}"
             for key, field in moduli.items():
-                if field.value() and field.isEnabled():
+                if key in fields and field.value() and field.isEnabled():
                     command += f" {key}={_format_number(field.value())}"
             tokens = [f"{key}={value}" for key, value in written.items()]
             lines.append(keep_formulas(tokens, command))
@@ -6048,20 +6126,42 @@ class MainWindow(QMainWindow):
                 self.current_script.with_suffix(".out"),
                 str(model.get("view_plane", "xz")),
             )
+            buckling = read_buckling_results(self.current_script.with_suffix(".out"))
         except (OSError, TypeError, ValueError) as error:
             QMessageBox.critical(self, "Could not check the results", str(error))
             return False
 
+        # Only deflections depend on the settings that change most often.
+        known: dict[str, list[Check]] = {}
+
         def calculate(design: dict[str, object]) -> tuple[list[Check], str]:
             changed = {**model, "design": design}
             service = service_combinations(changed)
-            checks = stress_checks(changed, results)
+            others = {
+                k: design[k] for k in design if k not in ("deflection", "service")
+            }
+            key = json.dumps(others, sort_keys=True)
+            if key not in known:
+                known[key] = [
+                    *member_checks(changed, results, buckling),
+                    *stress_checks(changed, results),
+                ]
+            checks = list(known[key])
             checks += deflection_checks(changed, results, service)
             return checks, _checks_note(changed, service)
 
         names = [str(item["id"]) for item in model["load_combinations"]]
         design = model.get("design", {})
-        dialog = ChecksDialog(self, design, names, calculate)
+        cases = list(
+            dict.fromkeys(str(load.get("case", "")) for load in model["loads"])
+        )
+        dialog = ChecksDialog(
+            self,
+            design,
+            names,
+            calculate,
+            cases if any(map(is_timber, used_materials(model))) else None,
+        )
         dialog.exec()
         if dialog.design() != design:
             self._replace_script_text(with_design_options(text, dialog.design()))

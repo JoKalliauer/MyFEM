@@ -12,6 +12,7 @@ Last Changes:
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented reinforced circles
 2026-12-23 22:43 CET: Claude Opus 5.6: Documented rolled profiles
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 )
 
 # `section`
@@ -22,7 +23,8 @@ Defines a beam cross section.
 section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001688] [W_pl_y=0.001869] [W_pl_z=0.0008701] [W_el_y=0.001678] [W_el_z=0.0005709] [A_web=0.00351] [A_Vy=0.0095] [A_Vz=0.0031]
 ```
 
-`A`, `I_yy`, `I_zz`, and `I_T` are required unless a [shape](#shapes) is given. Duplicate IDs are rejected.
+`A`, `I_yy`, `I_zz`, and `I_T` are required unless a [shape](#shapes) or a
+[profile](#rolled-profiles) is given. Duplicate IDs are rejected.
 
 | Property | Unit | Required | Default |
 |---|---:|---:|---|
@@ -94,14 +96,23 @@ Loads are assumed to act through the shear centre, as for all sections.
 
 ## Rolled profiles
 
-The section dialog of the GUI fills in the values of IPE 80 to 600 and HEA, HEB, and HEM
-100 to 1000. The script then contains plain values, which can be changed.
+The names IPE80 to IPE600 and HEA, HEB, and HEM 100 to 1000 give all values of a section:
+
+```text
+section S1 profile=HEB300
+section S2 profile=IPE300 A_Vz=0.00211
+```
+
+Other options replace single values, but `A`, `I_yy`, and `I_zz` must fit the profile. The
+[design of steel](design.md#steel-en-1993-1-1) needs the profile for its dimensions. The
+section dialog of the GUI offers the same profiles.
 
 * MyFEM calculates them from the nominal dimensions of EN 10365, including the fillets.
   `A`, `I`, and `W_pl` agree with published tables to about 0.5 %. Published values of
   `I_T` and `I_w` differ among each other by up to about 4 % for small profiles.
 * The web lies in the drawing plane, so the profile bends about its strong axis. For the
-  other direction, exchange `I_yy` with `I_zz` and `W_pl_y` with `W_pl_z`.
+  other direction, give the exchanged values: `I_yy` with `I_zz`, `W_pl_y` with `W_pl_z`,
+  and `W_el_y` with `W_el_z`.
 * `A_Vy` and `A_Vz` stay empty: the beam is rigid in shear, see
   [shear deformation](#shear-deformation).
 

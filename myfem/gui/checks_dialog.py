@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:35 CET: Claude Opus 5.6: Shows stresses and deflections with their utilization
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 """Table of the design checks, with the limits that they use."""
 
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QTableWidget,
     QTableWidgetItem,
@@ -29,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from myfem.checks import Check
 from myfem.design_options import DEFLECTION_LIMIT
+from myfem.ec5 import DURATIONS
 
 _COLUMNS = (
     *("Check", "Beam", "Combination", "x [m]"),
@@ -48,11 +51,14 @@ class ChecksDialog(QDialog):
         design: dict[str, object],
         combinations: list[str],
         calculate: Callable[[dict[str, object]], tuple[list[Check], str]],
+        timber_cases: list[str] | None = None,
     ) -> None:
+        """``timber_cases`` are the load cases of a model with timber beams."""
         super().__init__(parent)
         self.setObjectName("checks_dialog")
-        self.setWindowTitle("Stresses and deflections")
+        self.setWindowTitle("Design checks")
         self._design, self._calculate = design, calculate
+        self.service_class: QComboBox | None = None
         layout = QVBoxLayout(self)
         form = QFormLayout()
         layout.addLayout(form)
@@ -78,6 +84,9 @@ class ChecksDialog(QDialog):
             "factor above 1."
         )
         form.addRow("Combinations for deflections:", self.service)
+        self._durations = dict(design.get("durations", {}))
+        if timber_cases is not None:
+            self._add_timber_fields(form, timber_cases)
         self.table = QTableWidget(0, len(_COLUMNS), self)
         self.table.setObjectName("checks_table")
         self.table.setHorizontalHeaderLabels(_COLUMNS)
@@ -104,7 +113,56 @@ class ChecksDialog(QDialog):
             result["deflection"] = self.deflection.value()
         if chosen := self.service.currentData():
             result["service"] = chosen
+        if self.service_class is not None:
+            wanted = self.service_class.currentData()
+            if "service_class" in result or wanted != 1:
+                result["service_class"] = wanted
+            result.pop("durations", None)
+            if self._durations:
+                result["durations"] = dict(self._durations)
         return result
+
+    def _add_timber_fields(self, form: QFormLayout, cases: list[str]) -> None:
+        """Add the settings for k_mod: service class, and duration of each load case."""
+        self.service_class = QComboBox(self)
+        self.service_class.setObjectName("service_class")
+        for number, text in (
+            (1, "1: heated rooms"),
+            (2, "2: under a roof"),
+            (3, "3: outdoors"),
+        ):
+            self.service_class.addItem(text, number)
+        self.service_class.setCurrentIndex(
+            int(self._design.get("service_class", 1)) - 1
+        )
+        form.addRow("Timber, service class:", self.service_class)
+        case = QComboBox(self)
+        case.setObjectName("duration_case")
+        case.addItems(cases)
+        duration = QComboBox(self)
+        duration.setObjectName("duration")
+        duration.addItems(DURATIONS)
+        duration.setToolTip("The shortest load of a combination decides k_mod.")
+        row = QHBoxLayout()
+        row.addWidget(case)
+        row.addWidget(duration, 1)
+        form.addRow("Timber, duration of load case:", row)
+
+        def show_duration() -> None:
+            duration.setCurrentText(
+                self._durations.get(case.currentText(), DURATIONS[0])
+            )
+
+        def set_duration() -> None:
+            name = case.currentText()
+            if name in self._durations or duration.currentIndex():
+                self._durations[name] = duration.currentText()
+            self._update()
+
+        case.currentIndexChanged.connect(show_duration)
+        show_duration()
+        duration.activated.connect(set_duration)
+        self.service_class.currentIndexChanged.connect(self._update)
 
     def _update(self) -> None:
         checks, note = self._calculate(self.design())

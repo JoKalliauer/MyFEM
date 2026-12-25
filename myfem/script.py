@@ -47,6 +47,7 @@
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -59,6 +60,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
+from myfem.catalogue import (
+    PROFILE_NAMES,
+    TIMBER_STRENGTHS,
+    profile_values,
+    validate_profile,
+    validate_timber,
+)
 from myfem.connections import (
     COUPLING_KEYS,
     ENDS,
@@ -69,6 +77,8 @@ from myfem.connections import (
 from myfem.design_options import (
     MEMBER_OPTIONS,
     NUMBER_OPTIONS,
+    option_tokens,
+    parse_durations,
     validate_design,
 )
 from myfem.envelopes import (
@@ -990,6 +1000,7 @@ class CommandScript:
         self._envelopes: list[dict[str, object]] = []
         self._background: dict[str, object] | None = None
         self._design: dict[str, object] = {}
+        self._profile_commands: dict[str, list[str]] = {}
         self._springs: list[dict[str, object]] = []
 
     def execute(self, line: str) -> None:
@@ -1069,20 +1080,30 @@ class CommandScript:
             )
         self._data["view_plane"] = self._view_plane
         self._model_declared = True
+        # The web of a profile lies in the plane of the view, which was not yet known.
+        for index, section in enumerate(self._sections):
+            if "profile" in section:
+                commands = self._profile_commands[str(section["id"])]
+                self._sections[index] = self._read_section(commands)
 
     def _material(self, args: list[str]) -> None:
         if not args:
             raise ValueError("material requires an identifier")
         options = _required(
-            _parse_options(args[1:]), ("E", "G", "nu", "rho"), ("alpha", "f_y")
+            _parse_options(args[1:]),
+            ("E", "G", "nu", "rho"),
+            ("alpha", "f_y", "timber", *TIMBER_STRENGTHS),
         )
         material: dict[str, object] = {"id": args[0]}
         material.update(
             {key: _number(options[key], key) for key in ("E", "G", "nu", "rho")}
         )
-        for key in ("alpha", "f_y"):
+        for key in ("alpha", "f_y", *TIMBER_STRENGTHS):
             if key in options:
                 material[key] = _number(options[key], key)
+        if "timber" in options:
+            material["timber"] = options["timber"]
+        validate_timber(material)
         validate_thermal_expansion(material)
         validate_strength(material, "Material", ("f_y",))
         _record(self._materials, material)
@@ -1090,6 +1111,12 @@ class CommandScript:
     def _section(self, args: list[str]) -> None:
         if not args:
             raise ValueError("section requires an identifier")
+        section = self._read_section(args)
+        _record(self._sections, section)
+        if "profile" in section:
+            self._profile_commands[args[0]] = args
+
+    def _read_section(self, args: list[str]) -> dict[str, object]:
         options = _parse_options(args[1:])
         section: dict[str, object] = {"id": args[0]}
         optional = ("I_w", *SHEAR_AREAS, *_MODULI_OPTIONS)
@@ -1103,6 +1130,12 @@ class CommandScript:
                 _SECTION_VALUES + optional + bars,
             )
             section.update(shape=shape, **shape_properties(shape))
+        elif "profile" in options:
+            _required(options, ("profile",), _SECTION_VALUES + optional)
+            name = str(options["profile"])
+            if name not in PROFILE_NAMES:
+                validate_profile({**section, "profile": name})
+            section.update(profile=name, **profile_values(name, self._view_plane))
         else:
             _required(options, _SECTION_VALUES, optional)
         # Given values replace those of the shape.
@@ -1111,10 +1144,11 @@ class CommandScript:
                 section[key] = _number(options[key], key)
         if "shape" in options and "A" in options and "A_web" not in options:
             section.pop("A_web", None)
+        validate_profile(section)
         validate_warping_constant(section)
         validate_shear_areas(section)
         validate_strength(section, "Section", _MODULI_OPTIONS)
-        _record(self._sections, section)
+        return section
 
     def _node(self, args: list[str]) -> None:
         if not args:
@@ -1650,7 +1684,9 @@ class CommandScript:
             )
         if set(self._design) - {"members"}:
             raise ValueError("The command design options may only appear once")
-        options = _required(_parse_options(args[1:]), (), (*NUMBER_OPTIONS, "service"))
+        options = _required(
+            _parse_options(args[1:]), (), (*NUMBER_OPTIONS, "service", "durations")
+        )
         if not options:
             raise ValueError("design options needs at least one option")
         for key in NUMBER_OPTIONS:
@@ -1659,6 +1695,9 @@ class CommandScript:
         if "service" in options:
             text = next(token for token in args[1:] if token.startswith("service="))
             self._design["service"] = text.removeprefix("service=").split(",")
+        if "durations" in options:
+            text = next(token for token in args[1:] if token.startswith("durations="))
+            self._design["durations"] = parse_durations(text.removeprefix("durations="))
 
     def _set_analysis(self, args: list[str]) -> None:
         if self._analysis is not None:
@@ -1897,8 +1936,13 @@ def model_to_commands(data: object) -> str:
         tokens = ["material", identifier(material, "id", kind)]
         tokens.extend(option(material, key, kind) for key in ("E", "G", "nu", "rho"))
         tokens.extend(
-            option(material, key, kind) for key in ("alpha", "f_y") if key in material
+            option(material, key, kind)
+            for key in ("alpha", "f_y", *TIMBER_STRENGTHS)
+            if key in material
         )
+        validate_timber(material)
+        if "timber" in material:
+            tokens.append(f"timber={material['timber']}")
         lines.append(_script_line(tokens, ""))
     for section in records("sections"):
         if section.get("auto_generated"):
@@ -1912,6 +1956,10 @@ def model_to_commands(data: object) -> str:
                 f"{key}={value}"
                 for key, value in shape_options(section["shape"]).items()
             )
+        elif "profile" in section:
+            validate_profile(section)
+            known = profile_values(section["profile"], plane)
+            tokens.append(f"profile={section['profile']}")
         for key in (*_SECTION_VALUES, "I_w", *SHEAR_AREAS, *_MODULI_OPTIONS):
             if key not in section and key not in _SECTION_VALUES:
                 continue
@@ -2127,9 +2175,7 @@ def model_to_commands(data: object) -> str:
         lines.append(_script_line(tokens, ""))
 
     design = validate_design(data)
-    tokens = [f"{key}={design[key]}" for key in NUMBER_OPTIONS if key in design]
-    if design.get("service"):
-        tokens.append(f"service={','.join(design['service'])}")
+    tokens = option_tokens(design)
     if tokens:
         lines.append(_script_line(["design", "options", *tokens], ""))
     for member in design.get("members", []):

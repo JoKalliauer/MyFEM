@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:33 CET: Claude Opus 5.6: Checks the command design and joins beams to members
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 """Settings of the design checks, and the members that they look at.
 
@@ -20,11 +21,15 @@ import shlex
 from dataclasses import dataclass
 
 from myfem.connections import ENDS, beam_ends
+from myfem.ec5 import DURATIONS
 from myfem.envelopes import beam_chain
 
 DEFLECTION_LIMIT = 300.0
-NUMBER_OPTIONS = ("deflection",)
-MEMBER_OPTIONS = ("deflection",)
+NUMBER_OPTIONS = (
+    *("deflection", "gamma_M0", "gamma_M1", "gamma_M"),
+    "service_class",
+)
+MEMBER_OPTIONS = ("deflection", "L_y", "L_z", "L_LT", "M_cr")
 _STRAIGHT = 1 - 1e-6
 
 
@@ -60,7 +65,7 @@ def validate_design(data: dict[str, object]) -> dict[str, object]:
     design = data.get("design", {})
     if not isinstance(design, dict):
         raise TypeError("Model design must be an object")
-    known = {*NUMBER_OPTIONS, "service", "members"}
+    known = {*NUMBER_OPTIONS, "service", "durations", "members"}
     if unknown := set(design) - known:
         raise ValueError(f"Unknown design setting {min(unknown)!r}")
     _check_numbers(design, NUMBER_OPTIONS)
@@ -71,6 +76,20 @@ def validate_design(data: dict[str, object]) -> dict[str, object]:
     for name in service:
         if name not in names:
             raise ValueError(f"Unknown load combination {name!r} in design service=")
+    if design.get("service_class", 1) not in (1, 2, 3):
+        raise ValueError("The design setting service_class must be 1, 2, or 3")
+    durations = design.get("durations", {})
+    if not isinstance(durations, dict):
+        raise TypeError("The design setting durations must be an object")
+    cases = {str(load.get("case")) for load in data.get("loads", [])}
+    for case, duration in durations.items():
+        if duration not in DURATIONS:
+            raise ValueError(
+                f"The load duration of case {case!r} must be {', '.join(DURATIONS[:-1])}, "
+                f"or {DURATIONS[-1]}"
+            )
+        if case not in cases:
+            raise ValueError(f"Unknown load case {case!r} in design durations=")
     members = design.get("members", [])
     if not isinstance(members, list):
         raise TypeError("Model design members must be a list")
@@ -105,15 +124,37 @@ def with_design_options(text: str, design: dict[str, object]) -> str:
         for line in text.split("\n")
         if line.split("#")[0].split()[:2] != ["design", "options"]
     ]
-    tokens = [f"{key}={design[key]:g}" for key in NUMBER_OPTIONS if key in design]
-    if design.get("service"):
-        tokens.append(shlex.quote(f"service={','.join(design['service'])}"))
+    tokens = [shlex.quote(token) for token in option_tokens(design)]
     if tokens:
         kept = [
             *"\n".join(kept).rstrip().split("\n"),
             " ".join(["design options", *tokens]),
         ]
     return "\n".join(kept)
+
+
+def option_tokens(design: dict[str, object]) -> list[str]:
+    """Return the settings of the whole model as options of ``design options``."""
+    tokens = [f"{key}={design[key]:.12g}" for key in NUMBER_OPTIONS if key in design]
+    if design.get("service"):
+        tokens.append(f"service={','.join(design['service'])}")
+    if durations := design.get("durations"):
+        pairs = (f"{case}:{duration}" for case, duration in durations.items())
+        tokens.append(f"durations={','.join(pairs)}")
+    return tokens
+
+
+def parse_durations(text: str) -> dict[str, str]:
+    """Return the load durations of ``G:permanent,S:short``."""
+    result = {}
+    for part in text.split(","):
+        case, separator, duration = part.rpartition(":")
+        if not separator or not case:
+            raise ValueError("durations= needs CASE:DURATION, such as S:short")
+        if case in result:
+            raise ValueError(f"Load case {case!r} is in durations= more than once")
+        result[case] = duration
+    return result
 
 
 def _check_numbers(record: dict[str, object], keys: tuple[str, ...]) -> None:

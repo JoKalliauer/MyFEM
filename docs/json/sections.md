@@ -7,6 +7,7 @@ Last Changes:
 2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented the bars of circles
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 )
 
 # `sections`
@@ -33,12 +34,16 @@ Contains named cross-section records.
 | `A_Vy`, `A_Vz` | m² | no | rigid in shear |
 | `shape` | object | no | none |
 | `I_yz` | m⁴ | no | `0` |
+| `profile` | text | for the design of steel | none |
 | `auto_generated` | Boolean | no | `false` |
 
 `I_w` is the warping constant about the shear centre, `W_pl_y` and `W_pl_z` are
 the plastic section moduli, `W_el_y` and `W_el_z` the elastic ones, `A_web` is the web area, and `A_Vy` and `A_Vz` are
 effective shear areas; see
 [`section`](../mfs/section.md).
+
+`profile` is the name of a rolled profile, such as `HEB300`, whose values are given in the
+other fields.
 
 `shape` holds the dimensions in m:
 

@@ -67,6 +67,7 @@
 # 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 import json
 import math
@@ -3251,7 +3252,7 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Load combinations (EN 1990)...",
         "Imperfections...",
         "Influence lines...",
-        "Stresses and deflections...",
+        "Design checks (EC3, EC5)...",
         "Stiffness matrix...",
     ]
     _close(window)

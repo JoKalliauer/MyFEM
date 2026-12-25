@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:35 CET: Claude Opus 5.6: Tests stresses, deflections, and the command design
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 
 """Normal stresses and deflections against closed-form solutions."""
 
@@ -246,7 +247,7 @@ def test_dialog_changes_the_limit(
 
     monkeypatch.setattr(QDialog, "exec", use)
     assert window.show_checks()
-    assert seen[0].endswith("%") and seen[1] == 3 + 2
+    assert seen[0].endswith("%") and seen[1] == 3 + 2 + 1
     assert window.script_editor.toPlainText().endswith("design options deflection=100")
     window.script_editor.document().setModified(False)
     window.close()
