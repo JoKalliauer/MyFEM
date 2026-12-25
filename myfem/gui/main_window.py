@@ -68,6 +68,7 @@
 # 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
+# 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -1031,7 +1032,6 @@ class MainWindow(QMainWindow):
         self.second_order_action.setChecked(analysis_order(model) == 2)
         self.buckling_action.setChecked(buckling_mode_count(model) > 0)
         self.plastic_action.setChecked(plastic_analysis(model))
-        self.analytic_action.setChecked(self._solver_of(model) == "analytic")
         self._has_influence_lines = bool(model.get("influence_lines"))
         self._beam_lengths = {
             str(beam["id"]): float(beam["length"]) for beam in model["beams"]
@@ -1857,9 +1857,6 @@ class MainWindow(QMainWindow):
         self.plastic_action = self.analysis_menu.addAction("Plastic hinge analysis")
         self.plastic_action.setCheckable(True)
         self.plastic_action.triggered.connect(self._set_plastic)
-        self.analytic_action = self.analysis_menu.addAction("Analytical solver")
-        self.analytic_action.setCheckable(True)
-        self.analytic_action.triggered.connect(self._set_analytic)
         self.analysis_menu.addSeparator()
         self.imperfections_action = self.analysis_menu.addAction("Imperfections...")
         self.imperfections_action.triggered.connect(self.manage_imperfections)
@@ -2911,24 +2908,11 @@ class MainWindow(QMainWindow):
         if self._set_analysis(None, None, enabled):
             self._buckling_choice = first_combination
 
-    def _set_analytic(self, enabled: bool) -> None:
-        """Record or remove ``solver=analytic`` in the ``analysis`` command.
-
-        Without it, PyNite is recorded only if the preferences name another solver.
-        """
-        solver = "analytic" if enabled else "pynite"
-        if self._set_analysis(None, None, solver=solver) and enabled:
-            self.statusBar().showMessage(
-                "Calculate also writes the formulas of N, V, and M to the .out file.",
-                8000,
-            )
-
     def _set_analysis(
         self,
         order: int | None,
         modes: int | None,
         plastic: bool | None = None,
-        solver: str | None = None,
     ) -> bool:
         """Rewrite the ``analysis`` command; None keeps the current value."""
         try:
@@ -2936,19 +2920,17 @@ class MainWindow(QMainWindow):
             order = analysis_order(model) if order is None else order
             modes = buckling_mode_count(model) if modes is None else modes
             plastic = plastic_analysis(model) if plastic is None else plastic
-            chosen = model.get("analysis", {}).get("solver")
-            solver = chosen if solver is None else solver
+            solver = model.get("analysis", {}).get("solver")
         except (TypeError, ValueError) as error:
             self.second_order_action.setChecked(False)
             self.buckling_action.setChecked(False)
             self.plastic_action.setChecked(False)
-            self.analytic_action.setChecked(False)
             QMessageBox.warning(self, "Could not change the analysis", str(error))
             return False
         options = ["order=2"] if order == 2 else []
         options += [f"buckling={modes}"] if modes else []
         options += ["plastic=true"] if plastic else []
-        if solver == "analytic" or (solver and self._user_config.solver != "pynite"):
+        if solver:
             options.append(f"solver={solver}")
         kept = []
         for line in self.script_editor.toPlainText().split("\n"):
@@ -2964,7 +2946,6 @@ class MainWindow(QMainWindow):
             self.second_order_action.setChecked(analysis_order(model) == 2)
             self.buckling_action.setChecked(buckling_mode_count(model) > 0)
             self.plastic_action.setChecked(plastic_analysis(model))
-            self.analytic_action.setChecked(self._solver_of(model) == "analytic")
             QMessageBox.warning(self, "Could not change the analysis", str(error))
             return False
         self._replace_script_text(candidate)

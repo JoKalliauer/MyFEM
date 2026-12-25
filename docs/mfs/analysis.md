@@ -12,6 +12,7 @@ Last Changes:
 2026-12-25 07:50 CET: Claude Opus 5.6: Refers to the relevant combinations
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
+2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 )
 
 # `analysis`
@@ -61,7 +62,8 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 ## Analytical solver
 
 `solver=analytic` solves the differential equations of the beams exactly instead
-of dividing the beams into finite elements. In the GUI, use **Analysis > Analytical solver**.
+of dividing the beams into finite elements. In the GUI, choose
+**Analytical MyFEM** in **Settings > Preferences > Solver**.
 The result file then also contains the formulas of the internal forces and of
 the displacements `dx`, `dy`, and `dz` along the local axes:
 

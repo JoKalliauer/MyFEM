@@ -8,6 +8,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for MyFEM and the model format
 2026-12-23 22:33 CET: Claude Opus 5.6: Adds snow and wind directions of distributed loads
 2026-12-25 04:11 CET: Claude Opus 5.6: Forbids decompiling and disassembling other programs
+2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
 )
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -16,7 +17,7 @@ This file is read at the start of every session. Follow it unless the human main
 
 ## 1. Project summary
 
-MyFEM is open-source 3D structural beam analysis with a desktop GUI, intended to make structural analysis freely accessible, transparent and easy to reproduce. Solvers: PyNiteFEA first, IQ100 later.
+MyFEM is open-source 3D structural beam analysis with a desktop GUI, intended to make structural analysis freely accessible, transparent and easy to reproduce. Solvers: PyNiteFEA (default), the analytical solver of MyFEM, and IQ100 through an extension that is available upon request.
 
 Target platforms: **Linux, Windows (native) and WSL (WSLg).** Everything must work on all three. Mac might be a future plan, but should not be officially be tested against.
 
@@ -33,7 +34,7 @@ Target platforms: **Linux, Windows (native) and WSL (WSLg).** Everything must wo
 | 2D editor | `QGraphicsView` / `QGraphicsScene` |
 | 3D view (later) | PyVista + pyvistaqt |
 | Plots (N/V/M etc.) | Matplotlib (`FigureCanvasQTAgg`); drawing diagrams in the scene may follow later |
-| FEM solver | PyNiteFEA (IQ100 later) |
+| Solvers | PyNiteFEA, analytical (MyFEM), IQ100 (extension, upon request) |
 | Model files | JSON (`.mfs` command source) |
 | Configuration | see section 9 |
 | Tables | Qt Model/View |
@@ -73,7 +74,7 @@ Suggested layout:
 myfem/
   model/      # dataclasses, validation, no Qt
   io/         # JSON load/save, schema, version migration
-  solver/     # PyNite wrapper (later IQ100), unit/axis conversion
+  solver/     # PyNite wrapper, unit/axis conversion
   gui/        # PySide6 only: adapters, commands, tools, views, dialogs
   cli.py      # headless run: load JSON, solve, print/plot
 tests/

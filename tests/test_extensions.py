@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 18:17 CET: Claude Opus 5.6: Checks the solver setting, extensions, and design places
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
+# 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 
 """Extensions that use other programs, tested with small scripts instead of them."""
 
@@ -200,15 +201,12 @@ def test_preferred_solver_is_used_unless_the_script_names_one(
 ) -> None:
     window = _window(tmp_path, monkeypatch, solver="analytic")
     output = tmp_path / "beam.out"
-    assert window.analytic_action.isChecked()
     assert window.calculate()
     assert (
         "M(x)" in output.read_text(encoding="utf-8")
         or "analytic" in output.read_text(encoding="utf-8").casefold()
     )
-    window.analytic_action.trigger()
-    assert "analysis solver=pynite" in window.script_editor.toPlainText()
-    assert not window.analytic_action.isChecked()
+    window.script_editor.appendPlainText("analysis solver=pynite")
     assert window.calculate()
     assert "analytic" not in output.read_text(encoding="utf-8").casefold()
     _close(window)

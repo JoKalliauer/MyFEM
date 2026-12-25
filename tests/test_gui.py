@@ -63,6 +63,7 @@
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
+# 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 
 import json
 import math
@@ -3167,7 +3168,6 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Second-order analysis (P-Delta)",
         "Buckling analysis",
         "Plastic hinge analysis",
-        "Analytical solver",
         "Imperfections...",
         "Influence lines...",
         "Stiffness matrix...",
@@ -3214,7 +3214,7 @@ def test_packed_program_checks_for_releases(
     _close(window)
 
 
-def test_analytical_solver_is_chosen_in_the_menu(
+def test_analysis_menu_keeps_the_solver_of_the_script(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = MainWindow(tmp_path / "config.toml")
@@ -3223,19 +3223,20 @@ def test_analytical_solver_is_chosen_in_the_menu(
         "section S A=0.01 I_yy=1E-4 I_zz=1E-4 I_T=1E-5\n"
         "node N1 x=0 z=0\nnode N2 x=4 z=0\nbeam B1 N1 N2 material=M section=S"
     )
-    window.script_editor.setPlainText(f"{beam}\nanalysis order=2")
-    window.analytic_action.trigger()
-    assert "analysis order=2 solver=analytic" in window.script_editor.toPlainText()
-    window.analytic_action.trigger()
-    assert "solver" not in window.script_editor.toPlainText()
-    # An unsupported model keeps its solver and names the reason.
-    window.script_editor.setPlainText(f"{beam}\nanalysis buckling=2")
+    for solver in ("analytic", "pynite"):
+        window.script_editor.setPlainText(f"{beam}\nanalysis solver={solver}")
+        window.second_order_action.trigger()
+        text = window.script_editor.toPlainText()
+        assert f"analysis order=2 solver={solver}" in text
+        window.second_order_action.trigger()
+    # An unsupported combination changes nothing and names the reason.
+    window.script_editor.setPlainText(f"{beam}\nanalysis solver=analytic")
     messages = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: messages.append(args[2]))
-    window.analytic_action.trigger()
+    window.buckling_action.trigger()
     assert "does not support buckling modes" in messages[0]
-    assert not window.analytic_action.isChecked()
-    assert "solver" not in window.script_editor.toPlainText()
+    assert not window.buckling_action.isChecked()
+    assert window.script_editor.toPlainText().endswith("analysis solver=analytic")
     _close(window)
 
 

@@ -46,6 +46,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 08:46 CET: Claude Opus 5.6: Mentions installable programs
 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
+2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
 -->
 
 # MyFEM
@@ -77,20 +78,25 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
                    |
               FEM-Modell
                    |
-          +--------+--------+
-          |                 |
-  PyNite, analytical  IQ100 (planned)
-          |                 |
-          +--------+--------+
+      +------------+------------+
+      |            |            |
+    PyNite     Analytical     IQ100
+  (default)     (MyFEM)   (upon request)
+      |            |            |
+      +------------+------------+
                    |
                 Results
                    |
              GUI / Export
 ```
 
-PyNite is the default solver. MyFEM also has its own [analytical solver](./docs/mfs/analysis.md#analytical-solver),
-which needs no finite elements and writes the formulas of the internal forces. IQ100 can calculate
-plane frames through an [extension](#extensions-for-other-programs).
+There are three separate solvers, chosen in **Settings > Preferences > Solver**:
+
+* **PyNite** is the default. It uses finite elements.
+* The [analytical solver](./docs/mfs/analysis.md#analytical-solver) of MyFEM needs no finite
+  elements and writes the formulas of the internal forces.
+* **IQ100** calculates plane frames through an [extension](#extensions-for-other-programs), which
+  is available upon request. It needs Windows and an installed IQ100.
 
 ## Installation
 
@@ -223,9 +229,8 @@ and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding) or a
 Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 **Analysis > Plastic hinge analysis** calculates
 [plastic hinges and the collapse load](./docs/mfs/analysis.md#plastic-hinges-and-collapse-load).
-**Analysis > Analytical solver** calculates
-[exactly and with formulas](./docs/mfs/analysis.md#analytical-solver). **Settings > Preferences >
-Solver** sets the solver of all models that do not name one.
+**Settings > Preferences > Solver** sets the solver of all models that do not name one. The
+analytical solver calculates [exactly and with formulas](./docs/mfs/analysis.md#analytical-solver).
 **Analysis > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
 and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
