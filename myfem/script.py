@@ -41,6 +41,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinge= of nodes
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
+# 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -53,6 +54,12 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
+from myfem.envelopes import (
+    DEFAULT_STEPS,
+    beam_chain,
+    validate_envelopes,
+    validate_trains,
+)
 from myfem.formula import evaluate_formula, pi_text
 from myfem.node_hinges import with_node_hinges
 from myfem.section_shapes import (
@@ -423,12 +430,13 @@ def _split_beam_ids(beam_id: str, existing_ids: set[str]) -> tuple[str, str]:
 def _split_influence_line(
     tokens: list[str], splits: dict[str, tuple[str, str, float, float]]
 ) -> list[str]:
-    """Move an influence line command from split beams to their parts."""
+    """Move an influence line or train command from split beams to their parts."""
     result = tokens.copy()
-    measured = splits.get(tokens[2]) if tokens[1] == "section" else None
+    of_section = tokens[:2] == ["influence", "section"]
+    measured = splits.get(tokens[2]) if of_section else None
     if measured is not None:
         result[2] = measured[0]
-    for index, token in enumerate(tokens[3:], 3):
+    for index, token in enumerate(tokens[2:], 2):
         key, _, value = token.partition("=")
         if key == "path":
             parts = [
@@ -465,8 +473,25 @@ def _influence_line_without(
     return result
 
 
+def _train_without(
+    tokens: list[str], beams: list[dict[str, object]], beam_ids: set[str]
+) -> list[str] | None:
+    """Return a train command without deleted beams, or None if its path is broken."""
+    result = tokens.copy()
+    for index, token in enumerate(tokens[2:], 2):
+        if token.startswith("path="):
+            path = token.removeprefix("path=").split(",")
+            path = [beam_id for beam_id in path if beam_id not in beam_ids]
+            try:
+                beam_chain({str(beam["id"]): beam for beam in beams}, path)
+            except ValueError:
+                return None
+            result[index] = f"path={','.join(path)}"
+    return result
+
+
 def delete_beam_from_script(text: str, beam_id: str) -> str:
-    """Remove a beam and its loads, imperfections, and influence lines."""
+    """Remove a beam and its loads, imperfections, influence lines, and trains."""
     result = "\n".join(_lines_without(text, None, {beam_id}))
     compile_commands(result)
     return result
@@ -475,11 +500,10 @@ def delete_beam_from_script(text: str, beam_id: str) -> str:
 def _lines_without(text: str, node_id: str | None, beam_ids: set[str]) -> list[str]:
     """Return the script lines that do not refer to a deleted node or beam."""
     try:
-        paths = [
-            set(item["path"]) for item in compile_commands(text)["influence_lines"]
-        ]
-    except KeyError, TypeError, ValueError:
-        paths = []  # An invalid script can still be repaired by deleting.
+        model = compile_commands(text)
+    except TypeError, ValueError:
+        model = {}  # An invalid script can still be repaired by deleting.
+    paths = [set(item["path"]) for item in model.get("influence_lines", [])]
     influence_count = 0
     remaining: list[str] = []
     for line in text.split("\n"):
@@ -493,6 +517,12 @@ def _lines_without(text: str, node_id: str | None, beam_ids: set[str]) -> list[s
             )
             influence_count += 1
             if changed is None or unloaded:
+                continue
+            if changed != tokens:
+                line = _script_line(changed, "", comment)
+        elif len(tokens) >= 2 and tokens[0] == "train":
+            changed = _train_without(tokens, model.get("beams", []), beam_ids)
+            if changed is None:
                 continue
             if changed != tokens:
                 line = _script_line(changed, "", comment)
@@ -825,7 +855,7 @@ def split_beams_at_node(
                 transformed_lines.append(_script_line(part_tokens, indentation, note))
             continue
 
-        if len(tokens) >= 3 and tokens[0] == "influence":
+        if len(tokens) >= 3 and tokens[0] in ("influence", "train"):
             changed = _split_influence_line(tokens, splits)
             if changed != tokens:
                 transformed_lines.append(_script_line(changed, indentation, comment))
@@ -920,6 +950,8 @@ class CommandScript:
         self._analysis: dict[str, object] | None = None
         self._imperfections: list[dict[str, object]] = []
         self._influence_lines: list[dict[str, object]] = []
+        self._trains: list[dict[str, object]] = []
+        self._envelopes: list[dict[str, object]] = []
         self._background: dict[str, object] | None = None
 
     def execute(self, line: str) -> None:
@@ -953,6 +985,10 @@ class CommandScript:
             self._convention(args)
         elif command == "influence":
             self._influence(args)
+        elif command == "train":
+            self._train(args)
+        elif command == "envelope":
+            self._envelope(args)
         elif command == "analysis":
             self._set_analysis(args)
         elif command == "background":
@@ -1271,6 +1307,53 @@ class CommandScript:
             line["path"] = text.removeprefix("path=").split(",")
         self._influence_lines.append(line)
 
+    def _train(self, args: list[str]) -> None:
+        if not args or "=" in args[0]:
+            raise ValueError(
+                "train syntax: train ID path=B1,B2 axles=100E3,100E3 spacing=1.2"
+            )
+        options = _required(
+            _parse_options(args[1:]),
+            ("path", "axles"),
+            ("spacing", "steps", "direction"),
+        )
+        # Beam names may look like numbers, so use the text and not the value.
+        texts = dict(token.split("=", 1) for token in args[1:])
+        downward = "FZ" if self._view_plane == "xz" else "FY"
+        axles, spacing = (
+            [option_number(text, key) for text in texts[key].split(",")]
+            if key in texts
+            else []
+            for key in ("axles", "spacing")
+        )
+        if len(spacing) == 1:
+            spacing *= len(axles) - 1
+        steps = _number(options.get("steps", DEFAULT_STEPS), "steps")
+        if steps != int(steps):
+            raise ValueError("The number of steps must be an integer")
+        train = {
+            "id": args[0],
+            "path": texts["path"].split(","),
+            "axles": axles,
+            "spacing": spacing,
+            "steps": int(steps),
+            "direction": _identifier(options.get("direction", downward), "direction"),
+        }
+        _record(self._trains, train)
+
+    def _envelope(self, args: list[str]) -> None:
+        if len(args) < 2 or "=" in args[0]:
+            raise ValueError("envelope syntax: envelope ID CASE=FACTOR CASE=MIN..MAX")
+        _parse_options(args[1:])  # Rejects missing values and repeated names.
+        terms = []
+        for token in args[1:]:
+            names, value = token.split("=", 1)
+            smallest, separator, largest = value.partition("..")
+            low = option_number(smallest, names)
+            high = option_number(largest, names) if separator else low
+            terms.append({"cases": names.split("|"), "min": low, "max": high})
+        _record(self._envelopes, {"id": args[0], "terms": terms})
+
     def _influence_path(self, direction: object) -> list[str]:
         """Return all beams perpendicular to the moving load."""
         axis = {"FX": "x", "FY": "y", "FZ": "z"}.get(str(direction))
@@ -1521,7 +1604,7 @@ class CommandScript:
     def to_dict(self) -> dict[str, object]:
         """Return the model data generated by the commands."""
         combinations = self._load_combinations
-        if not combinations:
+        if not combinations and not self._envelopes:
             load_cases = {str(load["case"]) for load in self._loads}
             other_cases = sorted(load_cases - {"default"})
             if other_cases:
@@ -1571,6 +1654,11 @@ class CommandScript:
                 for line in self._influence_lines
             ]
         validate_influence_lines(model)
+        if self._trains:
+            model["trains"] = self._trains
+        if self._envelopes:
+            model["envelopes"] = self._envelopes
+        validate_envelopes(model)
         plastic_analysis(model)
         if self._background is not None:
             model["background"] = self._background
@@ -1856,6 +1944,20 @@ def model_to_commands(data: object) -> str:
             if key in item
         )
         tokens.append(f"path={','.join(item['path'])}")
+        lines.append(_script_line(tokens, ""))
+    for train in validate_trains(data):
+        tokens = ["train", str(train["id"])]
+        for key in ("path", "axles", "spacing"):
+            if train[key]:
+                tokens.append(f"{key}={','.join(map(str, train[key]))}")
+        tokens += [f"{key}={train[key]}" for key in ("steps", "direction")]
+        lines.append(_script_line(tokens, ""))
+    for envelope in validate_envelopes(data):
+        tokens = ["envelope", str(envelope["id"])]
+        for term in envelope["terms"]:
+            low, high = term["min"], term["max"]
+            factor = f"{low}" if low == high else f"{low}..{high}"
+            tokens.append(f"{'|'.join(term['cases'])}={factor}")
         lines.append(_script_line(tokens, ""))
     order, modes = analysis_order(data), buckling_mode_count(data)
     plastic = plastic_analysis(data)

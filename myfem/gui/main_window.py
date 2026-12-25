@@ -62,6 +62,7 @@
 # 2026-12-25 04:31 CET: Claude Opus 5.6: Imports IQ 100 files
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
+# 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -161,6 +162,7 @@ from myfem.config import (
     load_user_config,
     save_user_config,
 )
+from myfem.envelopes import envelope_warnings
 from myfem.fonts import SCRIPT_FONTS, installed_files
 from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
@@ -528,6 +530,11 @@ def _split_script_comment(line: str) -> tuple[str, str]:
         elif character == "#":
             return line[:index], line[index:]
     return line, ""
+
+
+def _first_combination(model: dict[str, object]) -> str:
+    """Return the name of the first load combination; a model can have envelopes only."""
+    return next(iter(_record_ids(model, "load_combinations")), "")
 
 
 def _record_ids(model: dict[str, object], collection: str) -> list[str]:
@@ -1094,6 +1101,7 @@ class MainWindow(QMainWindow):
         warnings = [
             *section_warnings(model),
             *hinge_warnings(model),
+            *envelope_warnings(model),
             *(text for result in (*buckling, *plastic) for text in result.warnings),
         ]
         if warnings:
@@ -1380,10 +1388,10 @@ class MainWindow(QMainWindow):
             self._note_missing_deflections()
 
     def _note_missing_deflections(self) -> None:
-        name = self.combination_box.currentData()
-        if name == _ENVELOPE:
-            text = "Choose one load combination to see its deflections."
-        elif self._results and not self._results[name].deflections:
+        result = self._results.get(self.combination_box.currentData())
+        if result is not None and result.lower is not None:
+            text = "An envelope has no deflection line. Choose a load combination."
+        elif result is not None and not result.deflections:
             text = "Deflections need a defined material and cross section."
         else:
             return
@@ -2683,7 +2691,7 @@ class MainWindow(QMainWindow):
             if model is None:
                 self.buckling_action.setChecked(False)
                 return
-            first_combination = (str(model["load_combinations"][0]["id"]), 1)
+            first_combination = (_first_combination(model), 1)
         if self._set_analysis(None, _DEFAULT_BUCKLING_MODES if enabled else 0):
             self._buckling_choice = first_combination
 
@@ -2695,8 +2703,7 @@ class MainWindow(QMainWindow):
             if model is None:
                 self.plastic_action.setChecked(False)
                 return
-            identifier = model["load_combinations"][0]["id"]
-            first_combination = (f"{_COLLAPSE}{identifier}", 1)
+            first_combination = (f"{_COLLAPSE}{_first_combination(model)}", 1)
         if self._set_analysis(None, None, enabled):
             self._buckling_choice = first_combination
 
@@ -5314,6 +5321,7 @@ class MainWindow(QMainWindow):
         warnings = [
             *section_warnings(model_data),
             *hinge_warnings(model_data),
+            *envelope_warnings(model_data),
             *(text for result in (*buckling, *plastic) for text in result.warnings),
         ]
         if warnings:
@@ -5377,7 +5385,7 @@ class MainWindow(QMainWindow):
             results = {
                 name: result
                 for name, result in self._results.items()
-                if name != _ENVELOPE
+                if result.lower is None  # Limits do not act at the same time.
             }
             export = prepare_export(model, results)
         except (TypeError, ValueError) as error:
@@ -5439,7 +5447,7 @@ class MainWindow(QMainWindow):
             results = {
                 name: result
                 for name, result in self._results.items()
-                if name != _ENVELOPE
+                if result.lower is None  # Limits do not act at the same time.
             }
             items, skipped = prepare_sections(model, results)
         except (TypeError, ValueError) as error:

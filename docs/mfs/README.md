@@ -12,6 +12,7 @@ Last Changes:
 2026-12-22 01:49 CET: Claude Opus 5.6: Lists background images and inclined supports
 2026-12-22 02:11 CET: Claude Opus 5.6: Declares the example as 2D
 2026-12-22 02:26 CET: Claude Opus 5.6: Documents formulas in scripts
+2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 )
 
 # MyFEM `.mfs` Command Manual
@@ -40,6 +41,8 @@ Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
 | [`support`](support.md) | Restrains, springs, or displaces a node, optionally in inclined directions |
 | [`load`](load.md) | Adds a nodal, point, distributed, self-weight, temperature, or prestress load |
 | [`combination`](combination.md) | Defines a load combination |
+| [`envelope`](envelope.md) | Finds the extreme results of loads that can act, be absent, or exclude each other |
+| [`train`](train.md) | Defines axle loads that move over beams |
 | [`imperfection`](imperfection.md) | Adds sway, bow, or buckling-shape imperfections |
 | [`influence`](influence.md) | Requests an influence line for a moving load |
 | [`convention`](convention.md) | Selects the sign of the axial force |

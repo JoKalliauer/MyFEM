@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Tests angle units, combinations, envelopes, and deflections
+# 2026-12-25 05:38 CET: Claude Opus 5.6: Checks the envelope command
 
 """Test the angle field and the results shown on the canvas."""
 
@@ -180,7 +181,7 @@ def test_combinations_deflections_and_envelope(
     window.values_button.click()
 
     window.result_buttons["u"].click()
-    assert "Choose one load combination" in window.statusBar().currentMessage()
+    assert "Choose a load combination" in window.statusBar().currentMessage()
     choose(0)
     assert values() == {"1.59 mm"}
     assert "u_z = 1.59 mm" in canvas._values_at(QPointF(60, 0))
@@ -193,3 +194,44 @@ def test_combinations_deflections_and_envelope(
     assert box.currentData() == "B"
     window.script_editor.document().setModified(False)
     window.close()
+
+
+def test_envelope_command_without_combinations(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    lines = [line for line in _BEAM.split("\n") if not line.startswith("combination")]
+    window.script_editor.setPlainText(
+        "\n".join(lines).replace("case=q", "case=Q")
+        + "\ntrain T path=B1 axles=10E3,10E3 spacing=1\nenvelope E T=0..1.5\n"
+    )
+    window.current_script = tmp_path / "beam.mfs"
+    assert window.calculate()
+    assert window.combination_box.itemData(0) == "E"
+    canvas = window.canvas_2d
+    window.result_buttons["M"].click()
+    drawn = {
+        item.text() for item in canvas.scene().items() if item.data(0) == "result_value"
+    }
+    # 1.5 * 2 P / L * (L / 2 - a / 4)^2 in the most unfavourable position
+    largest = 1.5 * 2 * 10 / 4 * (2 - 0.25) ** 2
+    found = window._results["E"].extremes["B1"]["My"]
+    assert found == pytest.approx((largest, 0), rel=0.01)
+    assert drawn
+    window.result_buttons["u"].click()
+    assert "no deflection line" in window.statusBar().currentMessage()
+
+    # Only combinations have internal forces that act together.
+    messages: list[str] = []
+    monkeypatch.setattr(
+        "myfem.gui.main_window.QMessageBox.critical",
+        lambda *args: messages.append(args[2]),
+    )
+    monkeypatch.setattr(
+        "myfem.gui.main_window.QMessageBox.warning",
+        lambda *args: messages.append(args[2]),
+    )
+    assert not window.export_inca2()
+    window.buckling_action.trigger()
+    assert "load combination" in messages[-1]
+    assert not window.buckling_action.isChecked()

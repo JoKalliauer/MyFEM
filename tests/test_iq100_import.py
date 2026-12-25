@@ -9,6 +9,7 @@
 # 2026-12-25 04:45 CET: Claude Opus 5.6: Tests load combinations, jumps, and ring sections
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
+# 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
 
 """Test the import of plane frames from IQ 100.
 
@@ -251,10 +252,47 @@ def test_load_combinations() -> None:
     assert not any("IMPORTED" in note for note in notes)
 
 
-def test_loads_that_can_be_absent_or_reversed_give_all_combinations() -> None:
+def test_loads_that_can_be_absent_or_reversed_give_an_envelope() -> None:
+    loads = {
+        "A": [(_POINT, "ja", "eventuell", "1.5"), (_NODE, "ja", "Wechsellast", "2")],
+        "B": [(_POINT, "ja", "eventuell", "-1"), (_NODE, "ja", "ständig", "1")],
+        "C": [(_POINT, "ja", "ständig", "1"), (_NODE, "ja", "ständig", "1")],
+    }
+    text, notes = iq100_commands(
+        _with_combinations(_export(_TWO_LOADS), loads), "a.esw"
+    )
+    model = compile_commands(text)
+    cases = {load["type"]: load["case"] for load in model["loads"]}
+    point, node = cases["beam_point"], cases["node"]
+    assert model["load_combinations"] == [{"id": "C", "cases": {point: 1, node: 1}}]
+    limits = {
+        envelope["id"]: {
+            term["cases"][0]: (term["min"], term["max"]) for term in envelope["terms"]
+        }
+        for envelope in model["envelopes"]
+    }
+    assert limits == {
+        "A": {point: (0, 1.5), node: (-2, 2)},
+        "B": {point: (-1, 0), node: (1, 1)},
+    }
+    assert any("envelope" in note for note in notes)
+
+
+def test_loads_with_equal_limits_vary_on_their_own() -> None:
+    loads = [(_POINT, "ja", "eventuell", "1.5"), (_NODE, "ja", "eventuell", "1.5")]
+    text, _ = iq100_commands(
+        _with_combinations(_export(_TWO_LOADS), {"1": loads}), "a.esw"
+    )
+    model = compile_commands(text)
+    assert len({load["case"] for load in model["loads"]}) == 2
+    assert len(model["envelopes"][0]["terms"]) == 2
+
+
+def test_second_order_theory_needs_all_combinations() -> None:
     loads = [(_POINT, "ja", "eventuell", "1.5"), (_NODE, "ja", "Wechsellast", "2")]
     text, notes = iq100_commands(
-        _with_combinations(_export(_TWO_LOADS), {"1": loads}), "a.esw"
+        _with_combinations(_export(f"{_TWO_LOADS}analysis order=2\n"), {"1": loads}),
+        "a.esw",
     )
     found = _combinations(text)
     assert len(found) == 4
@@ -347,9 +385,11 @@ def test_huge_areas_can_be_calculated(tmp_path: Path) -> None:
 def test_varying_section_agrees_with_iq100(tmp_path: Path) -> None:
     """An I-section whose web height changes with a parabola, as in a file of IQ 100."""
     # The file has the derivatives at the start of the beam, not the coefficients.
-    inertia = "\r\n".join(
-        ["3.098195728E-5", "1.8787216E-5", "2.94559733333333E-6", "-2.7184E-6", "1.864E-7", "1.33333333333334E-7", "-2.22222222222222E-8"]
+    values = (
+        "3.098195728E-5 1.8787216E-5 2.94559733333333E-6 -2.7184E-6 1.864E-7 "
+        "1.33333333333334E-7 -2.22222222222222E-8"
     )
+    inertia = "\r\n".join(values.split())
     column = (
         "material S E=210E9 G=80E9 nu=0.3 rho=0\n"
         "section Q A=5E-3 I_yy=2E-4 I_zz=2E-4 I_T=1E-6\n"

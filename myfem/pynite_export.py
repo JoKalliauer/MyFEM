@@ -36,6 +36,7 @@
 # 2026-12-25 05:05 CET: Claude Opus 5.6: Corrects trapezoidal loads on divided beams
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
+# 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -49,6 +50,11 @@ from pathlib import Path
 from string import Template
 
 from myfem.distributed_loads import with_true_lengths
+from myfem.envelopes import (
+    envelope_warnings,
+    validate_envelopes,
+    with_train_positions,
+)
 from myfem.node_hinges import hinge_warnings, with_node_hinges
 from myfem.section_shapes import section_warnings
 from myfem.structural_options import (
@@ -480,13 +486,26 @@ def _divide_beam(member) -> None:
             part.section = _set_section(copy(part.section), _section_at(beam, middle))
         part.section_before = previous or part.section
         previous = part.section
+
+        def local(x: float) -> float:
+            """Avoid places that are rounded to just before the end of the element.
+
+            PyNite would add loads at the end to the internal forces there.
+            """
+            return length if abs(x - length) <= 1e-9 * length else x
+
+        part.PtLoads = [
+            (direction, value, local(x), case)
+            for direction, value, x, case in part.PtLoads
+        ]
         part.DistLoads = []
         for direction, w1, w2, x1, x2, *rest in member.DistLoads:
             low, high = max(x1, start), min(x2, start + length)
             if high - low <= 1e-9 * length:
                 continue
             values = [w1 + (w2 - w1) * (x - x1) / (x2 - x1) for x in (low, high)]
-            part.DistLoads.append([direction, *values, low - start, high - start, *rest])
+            places = low - start, local(high - start)
+            part.DistLoads.append([direction, *values, *places, *rest])
         start += length
 
 
@@ -1561,6 +1580,387 @@ def print_influence_lines() -> None:
     print()
 
 
+class _Superposition:
+    """Linear effects of every load case and of every position of the trains.
+
+    Each of them is one column of the results. The last column has the prescribed
+    displacements, which always act.
+    """
+
+    def __init__(self) -> None:
+        self.model = build_model({beam["id"] for beam in MODEL_DATA["beams"]})
+        _number_nodes(self.model)
+        self.elements, self.count, free = _elements(self.model)
+        # Without warping, the twist changes linearly along an element.
+        warping = [unknown for *_, unknowns in self.elements for unknown in unknowns[12:14]]
+        free = free[~np.isin(free, warping)]
+        self.stiffness = []
+        for _, part, *_ in self.elements:
+            section, modulus, length = part.section, part.material.E, part.L()
+            bending = modulus * section.Iy, modulus * section.Iz
+            matrix = _elastic_matrix(
+                length, modulus * section.A, bending, (0.0, 0.0), _shear_ratios(part)
+            )
+            torsion = part.material.G * section.J / length
+            matrix[np.ix_([3, 9], [3, 9])] += torsion * np.array([[1, -1], [-1, 1]])
+            self.stiffness.append(matrix)
+
+        self.columns: dict[str, list[int]] = {}
+        wanted = {
+            case
+            for envelope in MODEL_DATA["envelopes"]
+            for term in envelope["terms"]
+            for case in term["cases"]
+        }
+        number = 0
+        for case in sorted({load["case"] for load in MODEL_DATA["loads"]} & wanted):
+            self.columns[case], number = [number], number + 1
+        for train in MODEL_DATA.get("trains", []):
+            if train["id"] in wanted:
+                last = number + len(train["positions"])
+                self.columns[train["id"]], number = [*range(number, last)], last
+        self.size = number + 1
+
+        self.of_beam: dict[str, list[int]] = {}
+        for index, (beam, *_) in enumerate(self.elements):
+            self.of_beam.setdefault(beam["id"], []).append(index)
+        self.fixed = np.zeros((len(self.elements), 14, self.size))
+        # Point loads (column, place, six local forces) and spread loads (column,
+        # start, end, local forces per length at both) by element.
+        self.points: list[list[tuple]] = [[] for _ in self.elements]
+        self.spreads: list[list[tuple]] = [[] for _ in self.elements]
+        forces = np.zeros((self.count, self.size))
+        self._add_loads(forces)
+        self.nodal = forces.copy()
+        for index, element in enumerate(self.elements):
+            self._fix_loads(index)
+            *_, transformation, unknowns = element
+            np.add.at(forces, unknowns, transformation.T @ self.fixed[index])
+
+        self.moved = np.zeros((self.count, self.size))
+        for support in MODEL_DATA["supports"]:
+            for dof, value in support.get("displacements", {}).items():
+                self.moved[self._unknown(support["node"], dof), -1] = value
+        stiffness = _assemble(
+            self.elements, self.stiffness, self.count, _springs(self.model)
+        )
+        right = (forces - stiffness @ self.moved)[free]
+        self.moved[free] += splu(stiffness[free][:, free].tocsc()).solve(right)
+        self.unbalanced = -forces
+        self.starts = []
+        for matrix, fixed, (*_, transformation, unknowns) in zip(
+            self.stiffness, self.fixed, self.elements
+        ):
+            local = matrix @ (transformation @ self.moved[unknowns])
+            np.add.at(self.unbalanced, unknowns, transformation.T @ local)
+            self.starts.append((local - fixed)[:6])
+
+    def _unknown(self, node: str, dof: str) -> int:
+        return self.model.nodes[node].ID * 6 + GLOBAL_DOFS.index(dof)
+
+    def _add_loads(self, forces: np.ndarray) -> None:
+        """Sort all loads by element; loads on nodes go into ``forces``."""
+        for load in MODEL_DATA["loads"]:
+            if load["case"] not in self.columns:
+                continue
+            column = self.columns[load["case"]][0]
+            if load["type"] == "node":
+                vector = self._direction(load["direction"]) * load["value"]
+                node = self.model.nodes[load["node"]]
+                if node in _inclined_nodes(self.model):
+                    vector = np.kron(np.eye(2), node.support_axes) @ vector
+                first = node.ID * 6
+                forces[first : first + 6, column] += vector
+            elif load["type"] == "beam_point":
+                self._add_point(
+                    column, load["beam"], load["position"], load["direction"], load["value"]
+                )
+            elif load["type"] == "beam_distributed":
+                self._add_spread(column, load)
+            elif load["type"] == "self_weight":
+                for index, (_, part, *_) in enumerate(self.elements):
+                    weight = load["factor"] * part.material.rho * part.section.A
+                    vector = self._local(part, load["direction"])[:3] * weight
+                    self.spreads[index].append((column, 0.0, part.L(), vector, vector))
+            else:
+                for index in self.of_beam[load["beam"]]:
+                    part = self.elements[index][1]
+                    imposed = np.array(_imposed_forces(load, part.section))
+                    self.fixed[index][[0, 4, 5], column] -= imposed
+                    self.fixed[index][[6, 10, 11], column] += imposed
+        for train in MODEL_DATA.get("trains", []):
+            for column, axles in zip(self.columns.get(train["id"], []), train["positions"]):
+                for beam_id, position, value in axles:
+                    self._add_point(column, beam_id, position, train["direction"], value)
+
+    @staticmethod
+    def _direction(name: str) -> np.ndarray:
+        """Return the unit vector of FX to MZ, or of a local direction."""
+        return np.eye(6)["FM".index(name[0]) * 3 + "XYZ".index(name[1].upper())]
+
+    def _local(self, part, name: str) -> np.ndarray:
+        vector = self._direction(name)
+        return vector if name[1].islower() else part.T()[:6, :6] @ vector
+
+    def _add_point(
+        self, column: int, beam_id: str, position: float, direction: str, value: float
+    ) -> None:
+        for index in self.of_beam[beam_id]:
+            _, part, offset, *_ = self.elements[index]
+            if position <= offset + part.L() * (1 + 1e-9):
+                break
+        place = min(max(position - offset, 0.0), part.L())
+        self.points[index].append((column, place, self._local(part, direction) * value))
+
+    def _add_spread(self, column: int, load: dict) -> None:
+        begin, end = load["position_start"], load["position_end"]
+        for index in self.of_beam[load["beam"]]:
+            _, part, offset, *_ = self.elements[index]
+            low, high = max(begin, offset), min(end, offset + part.L())
+            if high - low <= 1e-9 * part.L():
+                continue
+            vector = self._local(part, load["direction"])[:3]
+            first, last = (
+                vector
+                * np.interp(x, [begin, end], [load["value_start"], load["value_end"]])
+                for x in (low, high)
+            )
+            self.spreads[index].append((column, low - offset, high - offset, first, last))
+
+    @staticmethod
+    def _spread_points(spread: tuple, limit: float, count: int) -> list[tuple]:
+        """Return point loads that replace a spread load from its start to a limit."""
+        column, begin, end, first, last = spread
+        reached = min(end, limit)
+        if reached <= begin:
+            return []
+        points, weights = np.polynomial.legendre.leggauss(count)
+        half = (reached - begin) / 2
+        result = []
+        for point, weight in zip(points, weights):
+            place = begin + half * (1 + point)
+            value = first + (last - first) * (place - begin) / (end - begin)
+            result.append((column, place, np.append(value * weight * half, np.zeros(3))))
+        return result
+
+    @staticmethod
+    def _motion(part, place: float) -> np.ndarray:
+        """Return the local motion at a place of an element from its unknowns."""
+        length, share = part.L(), place / part.L()
+        rows = np.zeros((6, 14))
+        rows[0, [0, 6]] = rows[3, [3, 9]] = 1 - share, share
+        for shift, turn, sign, ratio, indices in zip(
+            (2, 1), (4, 5), (-1, 1), _shear_ratios(part), (LATERAL_Z, LATERAL_Y)
+        ):
+            value, slope, _ = _hermite(place, length, ratio)
+            # The shear strain does not turn the cross section.
+            strain = ratio / (1 + ratio) * np.array([-1 / length, -0.5, 1 / length, -0.5])
+            rows[shift] = _place_functions(value, *indices)
+            rows[turn] = sign * _place_functions(slope - strain, *indices)
+        return rows
+
+    def _fix_loads(self, index: int) -> None:
+        """Replace the loads on an element by forces at its nodes."""
+        part = self.elements[index][1]
+        points = list(self.points[index])
+        for spread in self.spreads[index]:
+            points += self._spread_points(spread, part.L(), 3)
+        for column, place, force in points:
+            self.fixed[index][:, column] += self._motion(part, place).T @ force
+
+    def _forces_at(self, index: int, place: float, behind: bool) -> np.ndarray:
+        """Return N, Vy, Vz, T, My and Mz (rows) just before or behind a place."""
+        beam, part, _, _, unknowns = self.elements[index]
+        limit = place + (1e-9 if behind else -1e-9) * beam["length"]
+        points = [point for point in self.points[index] if point[1] <= limit]
+        for spread in self.spreads[index]:
+            points += self._spread_points(spread, place, 2)
+        total = self.starts[index].copy()
+        total[4] += place * total[2]
+        total[5] -= place * total[1]
+        for column, position, force in points:
+            lever = position - place
+            total[:, column] += force
+            total[4, column] -= lever * force[2]
+            total[5, column] += lever * force[1]
+        if part.bedding is not None:
+            # See _spread_bedding.
+            ends = part.T() @ _node_turn(part) @ self.moved[unknowns[:12]]
+            share = place / part.L()
+            spread = share * ends[6:] - (1 - share) * ends[:6]
+            total -= part.bedding @ spread * part.L() / 2
+        total[0] *= _axial_sign()
+        return -total
+
+    def internal_forces(self, beam: dict, position: float) -> list[np.ndarray]:
+        """Return the forces on both sides of a position; the beam ends have one."""
+        length, result = beam["length"], []
+        for behind in (False, True):
+            for index in self.of_beam[beam["id"]]:
+                _, part, offset, *_ = self.elements[index]
+                gap = 1e-9 * length
+                low, high = offset - gap, offset + part.L() - gap
+                if not behind:
+                    low, high = low + 2 * gap, high + 2 * gap
+                if low <= position < high if behind else low < position <= high:
+                    place = min(max(position - offset, 0.0), part.L())
+                    result.append(self._forces_at(index, place, behind))
+                    break
+        return result
+
+    def deflections(self, beam: dict, position: float) -> np.ndarray:
+        """Return the displacements along the local axes (rows)."""
+        for index in self.of_beam[beam["id"]]:
+            _, part, offset, transformation, unknowns = self.elements[index]
+            if position <= offset + part.L() * (1 + 1e-9):
+                break
+        place = min(max(position - offset, 0.0), part.L())
+        return self._motion(part, place)[:3] @ (transformation @ self.moved[unknowns])
+
+    def reactions(self, support: dict) -> np.ndarray:
+        """Return the forces and moments (rows) along the axes of a support."""
+        result = np.zeros((6, self.size))
+        for row, dof in enumerate(GLOBAL_DOFS):
+            unknown = self._unknown(support["node"], dof)
+            if dof in support.get("springs", {}):
+                result[row] = -support["springs"][dof] * self.moved[unknown]
+            elif support[dof]:
+                result[row] = self.unbalanced[unknown]
+        return result
+
+    def limits(self, envelope: dict, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return the largest and smallest sums that the envelope allows.
+
+        Every place and every quantity gets its own most unfavourable loads.
+        """
+        largest = values[..., -1].copy()
+        smallest = largest.copy()
+        for term in envelope["terms"]:
+            columns = [c for case in term["cases"] for c in self.columns.get(case, [])]
+            if columns:
+                sizes = values[..., columns]
+                both = term["min"] * sizes, term["max"] * sizes
+                largest += np.maximum(*both).max(axis=-1)
+                smallest += np.minimum(*both).min(axis=-1)
+        return largest, smallest
+
+
+def print_envelopes() -> None:
+    """Print the extreme values of all envelopes in the layout of the combinations."""
+    structure = _Superposition()
+    beams = []
+    for beam in MODEL_DATA["beams"]:
+        samples = _sample_positions(structure.model, beam)
+        # Between the samples, look for the extremes at 40 equal steps.
+        places = sorted({*samples, *(index / 40 for index in range(41))})
+        sides = [
+            (place, values)
+            for place in places
+            for values in structure.internal_forces(beam, place * beam["length"])
+        ]
+        shapes = [
+            structure.deflections(beam, index / 40 * beam["length"]) for index in range(41)
+        ]
+        beams.append(
+            (
+                beam,
+                samples,
+                np.array([place for place, _ in sides]),
+                np.array([values for _, values in sides]),
+                np.array(shapes),
+            )
+        )
+    reactions = [
+        (support, structure.reactions(support)) for support in MODEL_DATA["supports"]
+    ]
+    for envelope in MODEL_DATA["envelopes"]:
+        _print_envelope(structure, envelope, beams, reactions)
+
+
+def _print_envelope(
+    structure: _Superposition, envelope: dict, beams: list, reactions: list
+) -> None:
+    supported = []
+    for support, values in reactions:
+        axes = structure.model.nodes[support["node"]].support_axes
+        turned = [("", values)]
+        if axes is not None:
+            turned = [
+                ("", np.kron(np.eye(2), axes.T) @ values),
+                (" along its inclined axes", values),
+            ]
+        supported += [
+            (f"{support['node']}{text}", bool(text), structure.limits(envelope, sizes))
+            for text, sizes in turned
+        ]
+    forces = [structure.limits(envelope, values) for *_, values, _ in beams]
+    shapes = [structure.limits(envelope, values) for *_, values in beams]
+
+    def scale(limits: list, columns=slice(None)) -> float:
+        return max(
+            (float(np.abs(side[..., columns]).max()) for pair in limits for side in pair),
+            default=0.0,
+        )
+
+    held = [limits for *_, limits in supported]
+    scales = {
+        "force": max(scale(forces, slice(0, 3)), scale(held, slice(0, 3))),
+        "moment": max(scale(forces, slice(3, 6)), scale(held, slice(3, 6))),
+        "length": scale(shapes),
+    }
+    print(f"=== RESULTS: {envelope['id']} ===")
+    print("--- Support reactions ---")
+    print("Largest and smallest values. They do not act at the same time.")
+    for name, inclined, (largest, smallest) in supported:
+        entries = []
+        for index in range(6) if inclined else (0, 2, 1, 3, 4, 5):
+            kind, unit = ("force", "kN") if index < 3 else ("moment", "kN·m")
+            axis = "FM"[index // 3] + "XYZ"[index % 3]
+            entries.append(
+                f"{axis.lower() if inclined else axis} max/min "
+                f"{_format_result(largest[index], scales[kind])} / "
+                f"{_format_result(smallest[index], scales[kind])} {unit}"
+            )
+        print(f"{name}: " + ", ".join(entries))
+    print("--- Beam results ---")
+    for (beam, samples, places, *_), (upper, lower), (high, low) in zip(
+        beams, forces, shapes
+    ):
+        print(f"{beam['id']}:")
+        axes = structure.model.members[beam["id"]].T()[:3, :3]
+        print(
+            "  Local axes: "
+            + ", ".join(
+                f"{name}=" + " ".join(f"{value + 0.0:.6g}" for value in row.round(9))
+                for name, row in zip("xyz", axes)
+            )
+        )
+        print("  Positions: " + ", ".join(f"{position:.6g}" for position in samples))
+        for column, name in enumerate(("N", "Vy", "Vz", "T", "My", "Mz")):
+            kind, unit = ("force", "kN") if column < 3 else ("moment", "kNm")
+            for text, limits, choose in (("max", upper, np.max), ("min", lower, np.min)):
+                values = [choose(limits[places == place, column]) for place in samples]
+                print(
+                    f"  {name} {text} diagram: "
+                    + ", ".join(_format_result(value, scales[kind]) for value in values)
+                    + f" {unit}"
+                )
+            print(
+                f"  {name} max/min: {_format_result(upper[:, column].max(), scales[kind])}"
+                f" / {_format_result(lower[:, column].min(), scales[kind])} {unit}"
+            )
+        for column, name in ((2, "dz"), (1, "dy")):
+            values = high[:, column].max(), low[:, column].min()
+            print(
+                f"  {name} max/min: "
+                + " / ".join(
+                    _format_result(value, scales["length"], 0.001) for value in values
+                )
+                + " mm"
+            )
+    print()
+
+
 def _reduced_moments(web: float | None, axis: str) -> list[tuple[float, float]]:
     """Return points (N / N_pl, M / M_pl) of the limit curve from N = 0 to N_pl.
 
@@ -2564,7 +2964,8 @@ def main() -> None:
         try:
             _reject_mechanisms(log_file)
             with redirect_stdout(analysis_output):
-                model = _solve({})
+                # A model can have envelopes only.
+                model = _solve({}) if MODEL_DATA["load_combinations"] else None
             if MODEL_DATA.get("imperfections"):
                 analysis_output = StringIO()
                 with redirect_stdout(analysis_output):
@@ -2581,12 +2982,23 @@ def main() -> None:
             if not analysis_succeeded:
                 log_file.write(analysis_output.getvalue())
 
-        scales = _result_scales(model)
-        log_file.write(_normalize_statics_output(analysis_output.getvalue(), scales))
+        if model is not None:
+            scales = _result_scales(model)
+            log_file.write(_normalize_statics_output(analysis_output.getvalue(), scales))
         for text in MODEL_WARNINGS:
             log_file.write(f"WARNING: {text}\\n")
-        with redirect_stdout(log_file):
-            print_results(model, scales)
+        if model is not None:
+            with redirect_stdout(log_file):
+                print_results(model, scales)
+        if MODEL_DATA.get("envelopes"):
+            envelope_output = StringIO()
+            try:
+                with redirect_stdout(envelope_output):
+                    print_envelopes()
+            except Exception as error:
+                log_file.write(f"CALCULATION FAILED: Envelope: {error}\\n")
+                raise
+            log_file.write(envelope_output.getvalue())
         if BUCKLING_MODES:
             buckling_output = StringIO()
             try:
@@ -2746,6 +3158,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     validate_varying_sections(data)
     validate_strain_loads(data)
     validate_influence_lines(data)
+    validate_envelopes(data)
     validate_conventions(data)
     plastic_analysis(data)
 
@@ -2812,7 +3225,7 @@ def _ensure_default_combination(data: dict[str, object]) -> dict[str, object]:
     combinations = data.get("load_combinations", [])
     if not isinstance(combinations, list):
         raise TypeError("Model load_combinations must be a list")
-    if combinations:
+    if combinations or data.get("envelopes"):
         return data
 
     loads = data.get("loads", [])
@@ -2895,8 +3308,9 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
     data = _ensure_precision(data)
     data = _ensure_default_combination(data)
     data, combination_comment = _strip_combination_metadata(data)
-    warnings = section_warnings(data) + hinge_warnings(data)
+    warnings = section_warnings(data) + hinge_warnings(data) + envelope_warnings(data)
     data = with_section_tables(with_node_hinges(with_true_lengths(data)))
+    data = with_train_positions(data)
 
     now = datetime.now().astimezone()
     model_data = json.dumps(data, allow_nan=False, separators=(",", ":"))

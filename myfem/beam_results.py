@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Reads reactions, diagrams, and deflections per combination
+# 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 
 """Read the results of each load combination from a MyFEM ``.out`` file."""
 
@@ -25,7 +26,8 @@ class CombinationResult:
     """Results of one load combination in kN, kNm, and mm.
 
     ``extremes`` holds the exact maximum and minimum of each diagram, which can lie
-    between two samples. An envelope has the lower limits in ``lower``.
+    between two samples. An envelope has the lower limits in ``lower``. Its values do
+    not act at the same time.
     """
 
     reactions: dict[str, tuple[float, float]] = field(default_factory=dict)
@@ -102,7 +104,10 @@ def _read_beam_line(
         elif label.endswith(" diagram"):
             values = [float(value) for value in text.rsplit(" ", 1)[0].split(",")]
             places = positions or [float(index) for index in range(len(values))]
-            result.diagrams[beam][name] = list(zip(places, values, strict=True))
+            diagrams = result.diagrams
+            if label.endswith(" min diagram"):
+                diagrams = result.lower = result.lower or {}
+            diagrams.setdefault(beam, {})[name] = list(zip(places, values, strict=True))
         elif label.endswith(" max/min") and name in result.diagrams[beam]:
             largest, smallest = text.rsplit(" ", 1)[0].split(" / ")
             result.extremes[beam][name] = (float(largest), float(smallest))
@@ -128,17 +133,18 @@ def envelope(results: dict[str, CombinationResult]) -> CombinationResult:
             upper = combined.diagrams.setdefault(beam, {})
             lower = combined.lower.setdefault(beam, {})
             limits = combined.extremes.setdefault(beam, {})
-            for name, samples in diagrams.items():
-                if name not in upper:
-                    upper[name], lower[name] = samples, samples
-                else:
-                    for target, choose in ((upper, max), (lower, min)):
-                        target[name] = [
-                            (place, choose(value, other))
-                            for (place, value), (_, other) in zip(
-                                target[name], samples, strict=True
-                            )
-                        ]
+            least = diagrams if result.lower is None else result.lower[beam]
+            for name in diagrams:
+                for target, given, choose in (
+                    (upper, diagrams[name], max),
+                    (lower, least[name], min),
+                ):
+                    target[name] = [
+                        (place, choose(value, other))
+                        for (place, value), (_, other) in zip(
+                            target.get(name, given), given, strict=True
+                        )
+                    ]
                 given = result.extremes[beam].get(name)
                 if given is not None:
                     largest, smallest = limits.get(name, given)

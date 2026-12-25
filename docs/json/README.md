@@ -10,6 +10,7 @@ Last Changes:
 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the optional conventions field
 2026-12-22 00:59 CET: Claude Opus 5.6: Adds plastic to the analysis field
 2026-12-22 01:49 CET: Claude Opus 5.6: Adds the optional background field
+2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 )
 
 # MyFEM JSON Manual
@@ -35,6 +36,8 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `analysis` | object `{"order": 1, "buckling_modes": 3, "plastic": true}` | no, default first order without buckling and plastic hinges | [analysis](../mfs/analysis.md) |
 | `imperfections` | array | no | [imperfections](imperfections.md) |
 | `influence_lines` | array | no | [influence_lines](influence_lines.md) |
+| `envelopes` | array | no | [envelopes](envelopes.md) |
+| `trains` | array | no | [trains](envelopes.md) |
 | `conventions` | object `{"axial": "tension"}` or `"compression"` | no, default tension is positive | [convention](../mfs/convention.md) |
 | `background` | object `{"file": "plan.png", "x": 0, "z": -6, "width": 12, "opacity": 0.5}` | no | [background](../mfs/background.md) |
 

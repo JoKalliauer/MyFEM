@@ -180,7 +180,7 @@ def validate_self_weight(
         raise TypeError("Self-weight factor must be a finite number")
     if not isinstance(load.get("case"), str):
         raise TypeError("Self-weight must specify a string load case")
-    _require_explicit_sections(beams, sections, "Self-weight")
+    require_explicit_sections(beams, sections, "Self-weight")
 
 
 def analysis_order(
@@ -192,7 +192,7 @@ def analysis_order(
     if isinstance(order, bool) or order not in (1, 2):
         raise ValueError("Analysis order must be 1 (first order) or 2 (second order)")
     if order == 2:
-        _require_explicit_sections(
+        require_explicit_sections(
             data.get("beams", []), data.get("sections", []), "Second-order analysis"
         )
     return int(order)
@@ -210,7 +210,7 @@ def buckling_mode_count(data: dict[str, object]) -> int:
             f"The number of buckling modes must be 0 to {MAX_BUCKLING_MODES}"
         )
     if count:
-        _require_explicit_sections(
+        require_explicit_sections(
             data.get("beams", []), data.get("sections", []), "Buckling analysis"
         )
     return count
@@ -234,7 +234,7 @@ def plastic_analysis(data: dict[str, object]) -> bool:
             "The plastic hinge analysis does not support beams that act in tension "
             "or compression only"
         )
-    _require_explicit_sections(
+    require_explicit_sections(
         beams, data.get("sections", []), "The plastic hinge analysis"
     )
     materials = {item.get("id"): item for item in data.get("materials", [])}
@@ -359,7 +359,7 @@ def validate_background(data: dict[str, object]) -> dict[str, object] | None:
 def validate_beddings(data: dict[str, object]) -> None:
     """Check that bedded beams have a real cross section."""
     bedded = [beam for beam in data.get("beams", []) if beam.get("bedding")]
-    _require_explicit_sections(bedded, data.get("sections", []), "Bedding")
+    require_explicit_sections(bedded, data.get("sections", []), "Bedding")
 
 
 def validate_strain_loads(data: dict[str, object]) -> None:
@@ -392,7 +392,7 @@ def validate_strain_loads(data: dict[str, object]) -> None:
                 f"The temperature load on beam {load['beam']!r} needs alpha= in "
                 f"material {beam['material']!r}"
             )
-        _require_explicit_sections([beam], data.get("sections", []), f"{name} load")
+        require_explicit_sections([beam], data.get("sections", []), f"{name} load")
         if analysis_order(data) == 2:
             raise ValueError(
                 f"{name} loads need a first-order analysis (order=1): PyNite's "
@@ -446,7 +446,7 @@ def validate_influence_lines(data: dict[str, object]) -> list[dict[str, object]]
         )
     if analysis_order(data) == 2:
         raise ValueError("Influence lines need a first-order analysis (order=1)")
-    _require_explicit_sections(
+    require_explicit_sections(
         list(beams.values()), data.get("sections", []), "An influence line"
     )
     return lines
@@ -573,7 +573,7 @@ def validate_imperfections(data: dict[str, object]) -> list[dict[str, object]]:
             )
         _require_transverse_bow(data, beam, item)
     if imperfections:
-        _require_explicit_sections(
+        require_explicit_sections(
             data.get("beams", []), data.get("sections", []), "An imperfection"
         )
     return imperfections
@@ -611,7 +611,7 @@ def _analysis_options(data: dict[str, object]) -> dict[str, object]:
     return analysis
 
 
-def _require_explicit_sections(
+def require_explicit_sections(
     beams: list[dict[str, object]], sections: list[dict[str, object]], purpose: str
 ) -> None:
     """Reject the assumed fallback section, whose area is a rigid placeholder."""

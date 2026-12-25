@@ -40,6 +40,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 04:31 CET: Claude Opus 5.6: Documented the IQ 100 import
 2026-12-25 04:45 CET: Claude Opus 5.6: Documented imported load combinations, jumps, and sections
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
+2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
 -->
 
 # MyFEM
@@ -275,6 +276,9 @@ joined rectangles, or a polygon and draws the [shape](./docs/mfs/section.md#shap
 
 After a calculation, the toolbar shows the results of one load combination. With
 several combinations, choose one or the **Envelope (max/min)** of the internal forces.
+The command [`envelope`](./docs/mfs/envelope.md) finds the extreme values of any number of
+loads that can act, be absent, or exclude each other, and [`train`](./docs/mfs/train.md) moves
+axle loads over a bridge. Both are written in the script.
 **u** draws the deflection line; it needs a defined material and cross section. **1.2**
 switches the values at the diagrams on and off. Pointing at a beam shows the values at
 the nearest calculated point.
@@ -496,9 +500,10 @@ differs and writes it as comments at the top of the script.
   springs and prescribed displacements, all loads on nodes and beams, constant bedding across
   beams and against rotation, and, with first-order theory, temperature and jumps along a beam.
 * Every load combination keeps its factors. Loads of the type **eventuell** act or are absent, and
-  loads of the type **Wechsellast** act in both directions. MyFEM adds one combination for each
-  possibility, so the envelope shows the extreme values. With more than four such loads, all of
-  them act with their positive factor, and MyFEM warns that the extreme values are missing.
+  loads of the type **Wechsellast** act in both directions. MyFEM finds the extreme values of any
+  number of such loads with an [`envelope`](./docs/mfs/envelope.md). With second-order theory, it
+  needs one combination for each possibility. If there are more than eight such loads, all of them
+  act with their positive factor, and MyFEM warns that the extreme values are missing.
 * All kinds of cross sections can be imported, also those that vary along the beam. MyFEM uses up
   to 17 sections per beam for them.
 * If a beam uses second-order theory, the whole model gets `analysis order=2`. Initial rotations

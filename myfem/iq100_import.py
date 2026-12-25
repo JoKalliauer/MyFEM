@@ -10,6 +10,7 @@
 #   constant sections; moves the reading to iq100_reader
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
+# 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -54,7 +55,10 @@ _TOLERANCE = 1e-9
 _RIGID = 1e8
 # Beams of a plane program cannot buckle out of the plane, so they are stiff there.
 _OUT_OF_PLANE = 100
-_MAX_VARIABLE_LOADS = 4  # Each of them doubles the number of load combinations.
+# With second-order theory, each load that can be absent or reversed doubles the number
+# of load combinations.
+_MAX_VARIABLE_LOADS = 8
+Factor = float | tuple[float, float]
 _LOADS, _IMPERFECTIONS = "IQ100", "imperfections"
 # Values 5 to 10 of a point load: forces, moment, kink, and jumps across and along
 _PARTS = ("Py", "Px", "Me", "phi", "W", "U")
@@ -186,17 +190,26 @@ def _load_keys(file: Iq100File) -> Iterator[LoadKey]:
                 yield beam_key(number, kind)
 
 
+def _factor(factor: Factor) -> str:
+    if isinstance(factor, tuple):
+        return "..".join(_value(limit) for limit in factor)
+    return _value(factor)
+
+
 class _Cases:
     """Sort the loads into cases, so that combinations can have their factors.
 
-    Loads with the same factors in all combinations share a case.
+    Loads with the same factors in all combinations share a case. A factor of an
+    envelope is a pair of the smallest and the largest one.
     """
 
-    def __init__(self, file: Iq100File) -> None:
+    def __init__(self, file: Iq100File, second_order: bool) -> None:
         self.notes: list[str] = []
-        self._combinations: dict[str, dict[LoadKey, float]] = {}
+        self._second_order = second_order
+        self._combinations: dict[str, dict[LoadKey, Factor]] = {}
+        self._envelopes: set[str] = set()
         self._labels: dict[LoadKey, str] = {}
-        self._names: dict[tuple[tuple[float, ...], bool], str] = {}
+        self._names: dict[tuple[tuple[Factor, ...], object], str] = {}
         keys = list(_load_keys(file))
         combinations = file.combinations
         if combinations is None or any(
@@ -219,7 +232,7 @@ class _Cases:
             self._labels[key] = clean_name(combinations[0].loads[key].label)
 
     def _add(self, name: str, loads: dict[LoadKey, CombinedLoad]) -> None:
-        """Add a combination, or one for each way in which its loads can act."""
+        """Add a combination, or an envelope if its loads can act in several ways."""
         factors = {key: load.factor for key, load in loads.items()}
         variable = [
             key for key, load in loads.items() if load.kind != PERMANENT and load.factor
@@ -227,12 +240,29 @@ class _Cases:
         if not variable:
             self._combinations[name] = factors
             return
+        if not self._second_order:
+            for key in variable:
+                size = abs(factors[key])
+                limits = {0.0, factors[key]}
+                if loads[key].kind == REVERSING:
+                    limits = {-size, size}
+                factors[key] = min(limits), max(limits)
+            self._combinations[name] = factors
+            self._envelopes.add(name)
+            self.notes.append(
+                f"Combination {name} has loads of the types '{REVERSING}' or "
+                f"'{OPTIONAL}'. MyFEM calculates it as an envelope with the extreme "
+                "values."
+            )
+            return
         if len(variable) > _MAX_VARIABLE_LOADS:
             self._combinations[name] = factors
             self.notes.append(
                 f"NOT IMPORTED: THE EXTREME VALUES of combination {name}. It has "
                 f"{len(variable)} loads of the types '{REVERSING}' and '{OPTIONAL}'; "
-                "MyFEM lets all of them act with their positive factor."
+                "MyFEM lets all of them act with their positive factor. Results of "
+                "second-order theory cannot be added, so MyFEM would need a combination "
+                "for each way in which they can act."
             )
             return
         choices = [
@@ -250,14 +280,17 @@ class _Cases:
             "envelope shows the extreme values."
         )
 
-    def factors(self, key: LoadKey) -> tuple[float, ...]:
+    def factors(self, key: LoadKey) -> tuple[Factor, ...]:
         """Return the factors of a load in all combinations."""
         return tuple(factors[key] for factors in self._combinations.values())
 
     def case(self, key: LoadKey, imperfection: bool = False) -> str:
         """Return the name of the case for a load."""
         factors = self.factors(key)
-        name = self._names.get((factors, imperfection))
+        # In an envelope, loads that can be absent do not depend on each other.
+        varies = any(isinstance(factor, tuple) for factor in factors)
+        group = (factors, key if varies else imperfection)
+        name = self._names.get(group)
         if name is None:
             if imperfection:
                 name = _IMPERFECTIONS
@@ -268,7 +301,7 @@ class _Cases:
             base, number = name.rstrip("0123456789") or "L", 2
             while name in self._names.values():
                 name, number = f"{base}{number}", number + 1
-            self._names[factors, imperfection] = name
+            self._names[group] = name
         return name
 
     def commands(self) -> list[str]:
@@ -278,9 +311,10 @@ class _Cases:
         lines = []
         for index, name in enumerate(self._combinations):
             factors = " ".join(
-                f"{case}={_value(key[0][index])}" for key, case in self._names.items()
+                f"{case}={_factor(key[0][index])}" for key, case in self._names.items()
             )
-            lines.append(f"combination {name} {factors}")
+            command = "envelope" if name in self._envelopes else "combination"
+            lines.append(f"{command} {name} {factors}")
         return lines
 
 
@@ -289,9 +323,9 @@ class _Writer:
 
     def __init__(self, file: Iq100File) -> None:
         self.file = file
-        self.cases = _Cases(file)
-        self.notes: list[str] = list(self.cases.notes)
         self.second_order = any(beam.second_order for beam in file.beams.values())
+        self.cases = _Cases(file, self.second_order)
+        self.notes: list[str] = list(self.cases.notes)
         self.loads: list[str] = []
         self.areas: dict[int, float] = {}
 

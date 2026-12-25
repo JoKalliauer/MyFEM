@@ -49,4 +49,4 @@ the [conventions](../conventions.md#internal-forces-and-influence-lines).
 * Loads of the model do not matter. The structure must be linear: `order=1` and
   no beams that act in tension or compression only.
 * Every beam needs a defined cross section.
-* MyFEM does not search for the worst position of load groups.
+* The worst position of several axles is found by a [`train`](train.md).
