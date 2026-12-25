@@ -72,7 +72,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: MyFEM <https://github.com/JoKalliauer/MyFEM>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.35), libdbus-1-3, libegl1, libfontconfig1, libfreetype6, libgcc-s1, libgl1, libglib2.0-0, libgssapi-krb5-2, libstdc++6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libzstd1, zlib1g
+Depends: ca-certificates, libc6 (>= 2.35), libdbus-1-3, libegl1, libfontconfig1, libfreetype6, libgcc-s1, libgl1, libglib2.0-0, libgssapi-krb5-2, libstdc++6, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libzstd1, zlib1g
 Recommends: libcups2
 Section: science
 Priority: optional
@@ -96,7 +96,7 @@ License: GPL-3.0-only
 URL: $HOMEPAGE
 BuildArch: x86_64
 AutoReqProv: no
-Requires: libEGL.so.1()(64bit), libGL.so.1()(64bit), libfontconfig.so.1()(64bit)
+Requires: ca-certificates, libEGL.so.1()(64bit), libGL.so.1()(64bit), libfontconfig.so.1()(64bit)
 Requires: libX11.so.6()(64bit), libX11-xcb.so.1()(64bit), libxcb.so.1()(64bit)
 Requires: libdbus-1.so.3()(64bit), libfreetype.so.6()(64bit), libglib-2.0.so.0()(64bit)
 Requires: libgssapi_krb5.so.2()(64bit), libstdc++.so.6()(64bit), libz.so.1()(64bit)
