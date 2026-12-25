@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Checks snow and wind loads against statics
+# 2026-12-25 05:05 CET: Claude Opus 5.6: Checks triangular loads on divided beams
 
 """Snow (per projected length) and wind (local axes) against closed-form solutions."""
 
@@ -271,3 +272,22 @@ def test_dialogs(
     compile_commands(window.script_editor.toPlainText())
     window.script_editor.document().setModified(False)
     window.close()
+
+
+@pytest.mark.parametrize("option", ["analysis order=2\n", "bedded"])
+def test_triangular_load_on_a_divided_beam(tmp_path: Path, option: str) -> None:
+    beam = "beam B1 N1 N2" + (" bedding_DZ=1E-3" if option == "bedded" else "")
+    commands = (
+        f"{PROPERTIES}node N1 x=0 z=0\nnode N2 x=6 z=0\n{beam}\n"
+        "support N1 DX=true DZ=true RY=false\nsupport N2 DX=false DZ=true RY=false\n"
+        "load distributed B1 value_start=0 value_end=10000\n"
+        f"{'' if option == 'bedded' else option}"
+    )
+    result = _run(tmp_path, commands)
+    for node, share in (("N1", 1 / 6), ("N2", 1 / 3)):
+        assert result["reactions"][node]["FZ"] == pytest.approx(
+            -10000 * 6 * share, abs=FORCE_TOLERANCE
+        )
+    assert result["beams"]["B1"]["My_max"] == pytest.approx(
+        10000 * 6**2 / (9 * math.sqrt(3)), abs=MOMENT_TOLERANCE
+    )

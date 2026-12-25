@@ -33,6 +33,7 @@
 # 2026-12-22 09:37 CET: Claude Opus 5.6: Warns about sections with a product of inertia
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Solves distributed loads in local axes and per projected length
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Solves nodes with hinge=true
+# 2026-12-25 05:05 CET: Claude Opus 5.6: Corrects trapezoidal loads on divided beams
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -369,6 +370,30 @@ def _analyze(
 
 # PyNite divides every beam into elements of this class.
 PhysMember.Member3D = ShearFlexibleMember
+_divide = PhysMember.PhysMember.descritize
+
+
+def _divide_beam(member) -> None:
+    """Divide a beam at its inner nodes and give every element its share of the loads.
+
+    PyNite's own shares are wrong where a load that is not uniform spans more than
+    two elements: it changes the start value before it calculates the end value.
+    """
+    _divide(member)
+    start = 0.0
+    for part in member.sub_members.values():
+        length = part.L()
+        part.DistLoads = []
+        for direction, w1, w2, x1, x2, *rest in member.DistLoads:
+            low, high = max(x1, start), min(x2, start + length)
+            if high <= low:
+                continue
+            values = [w1 + (w2 - w1) * (x - x1) / (x2 - x1) for x in (low, high)]
+            part.DistLoads.append([direction, *values, low - start, high - start, *rest])
+        start += length
+
+
+PhysMember.PhysMember.descritize = _divide_beam
 
 
 def _segment_count(beam: dict, length: float) -> int:
