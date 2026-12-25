@@ -19,6 +19,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-25 02:52 CET: Claude Opus 5.6: Mentions model RuckZuck and the height of diagrams
 2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
 2026-12-25 08:09 CET: Claude Opus 5.6: Corrects local y of beams that run right-to-left in the x-y plane
+2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -85,7 +86,8 @@ of an inclined support. A positive
 prescribed displacement moves the node along the positive axis (`DZ` is
 downward in the x-z view); a positive rotation follows the right-hand rule. A
 spring reaction is `-k * displacement` and is reported with the support
-reactions. The canvas draws in-plane springs as zigzags or spirals.
+reactions. The canvas draws in-plane springs as zigzags or spirals. Springs at beam ends
+use local axes, springs between nodes and offsets use global axes.
 
 ## Buckling factors and shapes
 

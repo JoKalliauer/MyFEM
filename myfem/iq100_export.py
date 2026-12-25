@@ -10,6 +10,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Exports nodes with hinge=true
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Rejects envelopes and trains
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -29,6 +30,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 from myfem.beam_results import CombinationResult
+from myfem.connections import unsupported_connections
 from myfem.distributed_loads import with_global_loads
 from myfem.node_hinges import with_node_hinges
 from myfem.structural_options import analysis_order
@@ -216,6 +218,7 @@ def _reject_unsupported(
         elif load["direction"] not in in_plane:
             target = load.get("beam", load.get("node", "all beams"))
             found.append(f"load {load['direction']} on {target!r} (out of plane)")
+    found += unsupported_connections(model)
     if model.get("imperfections"):
         found.append("imperfections")
     if model.get("envelopes") or model.get("trains"):

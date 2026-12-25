@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Connects crossing beams by common nodes
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Connect beams that cross or touch each other by common nodes."""
 
@@ -13,6 +14,7 @@ import itertools
 import math
 from collections.abc import Iterable
 
+from myfem.connections import beam_ends, has_offset
 from myfem.script import compile_commands, split_beams_at_node
 from myfem.structural_options import AXIAL_FLAGS
 from myfem.transform import TransformResult, Vector, _next_name
@@ -106,12 +108,11 @@ def intersect_beams(text: str, beams: Iterable[str] = ()) -> TransformResult:
     fixed = {
         name
         for name, beam in records.items()
-        if name in bowed or any(beam.get(flag) for flag in AXIAL_FLAGS)
+        if name in bowed
+        or has_offset(beam)
+        or any(beam.get(flag) for flag in AXIAL_FLAGS)
     }
-    lines = {
-        name: (nodes[beam["node_start"]], nodes[beam["node_end"]])
-        for name, beam in records.items()
-    }
+    lines = {name: beam_ends(nodes, beam) for name, beam in records.items()}
 
     if not chosen:
         chosen = list(records)
@@ -191,8 +192,8 @@ def intersect_beams(text: str, beams: Iterable[str] = ()) -> TransformResult:
                 divide.setdefault(name, set()).add(node)
     if omitted:
         warnings.append(
-            "These beams were left out, because beams with a bow imperfection or "
-            "that act in tension or compression only cannot be divided: "
+            "These beams were left out, because beams with a bow imperfection, with "
+            "offsets, or that act in tension or compression only cannot be divided: "
             + ", ".join(sorted(omitted))
         )
 

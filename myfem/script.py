@@ -45,6 +45,7 @@
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -57,6 +58,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
+from myfem.connections import (
+    COUPLING_KEYS,
+    ENDS,
+    beam_ends,
+    validate_beam_connections,
+    validate_connections,
+)
 from myfem.design_options import (
     MEMBER_OPTIONS,
     NUMBER_OPTIONS,
@@ -133,6 +141,9 @@ _MODULI_OPTIONS = ("W_pl_y", "W_pl_z", "A_web", *ELASTIC_MODULI)
 _SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
 _BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in BEDDING_DOFS)
 _VARYING_OPTIONS = ("section_end", "sections_between")
+_HINGE_SPRING_OPTIONS = tuple(f"k_{end}_{dof}" for end in ENDS for dof in LOCAL_DOFS)
+_OFFSET_OPTIONS = tuple(f"offset_{end}" for end in ENDS)
+_COUPLING_OPTIONS = tuple(f"k_{key}" for key in COUPLING_KEYS)
 _LOAD_SYNTAX = (
     "load syntax: load node NODE, load point BEAM, load distributed BEAM, "
     "load temperature BEAM, load prestress BEAM, or load self_weight"
@@ -340,13 +351,11 @@ def _node_position(
 def _beam_split_position(
     model: dict[str, object], beam: dict[str, object], node_id: str
 ) -> tuple[float, float] | None:
-    start_id = beam.get("node_start")
-    end_id = beam.get("node_end")
-    beam_id = beam.get("id")
-    if not isinstance(start_id, str) or not isinstance(end_id, str):
-        raise TypeError(f"Beam {beam_id!r} must define its endpoint nodes")
-    start_x, start_y, start_z = _node_position(model, start_id)
-    end_x, end_y, end_z = _node_position(model, end_id)
+    names = [beam.get("node_start"), beam.get("node_end")]
+    if not all(isinstance(name, str) for name in names):
+        raise TypeError(f"Beam {beam.get('id')!r} must define its endpoint nodes")
+    places = {name: _node_position(model, name) for name in names}
+    (start_x, start_y, start_z), (end_x, end_y, end_z) = beam_ends(places, beam)
     node_x, node_y, node_z = _node_position(model, node_id)
     delta_x = end_x - start_x
     delta_y = end_y - start_y
@@ -552,7 +561,12 @@ def _lines_without(text: str, node_id: str | None, beam_ids: set[str]) -> list[s
         ):
             if tokens[2] in beam_ids:
                 continue
-        elif tokens[:3] == ["load", "node", node_id]:
+        elif (
+            tokens[:3] == ["load", "node", node_id]
+            or len(tokens) >= 4
+            and tokens[0] == "spring"
+            and node_id in tokens[2:4]
+        ):
             continue
         remaining.append(line)
     return remaining
@@ -617,6 +631,7 @@ def split_beams_at_node(
             )
 
     beam_ids_in_use = set(beam_records)
+    beam_ids_in_use.update(spring["id"] for spring in model.get("springs", []))
     splits: dict[str, tuple[str, str, float, float]] = {}
     for beam_id in beam_ids:
         beam = beam_records[beam_id]
@@ -663,13 +678,18 @@ def split_beams_at_node(
                 raise ValueError(f"Beam command {beam_id!r} occurs more than once")
             found_beams.add(beam_id)
             left_id, right_id, _, _ = splits[beam_id]
-            # A release belongs to one original beam end; the new node stays rigid.
-            left_options = [
-                token for token in tokens[4:] if not token.startswith("release_end=")
-            ]
-            right_options = [
-                token for token in tokens[4:] if not token.startswith("release_start=")
-            ]
+            # Releases, springs, and offsets belong to one original beam end; the new
+            # node stays rigid.
+            left_options, right_options = (
+                [
+                    token
+                    for token in tokens[4:]
+                    if not token.startswith(
+                        (f"release_{end}=", f"k_{end}_", f"offset_{end}=")
+                    )
+                ]
+                for end in ("end", "start")
+            )
             left_tokens = [tokens[0], left_id, tokens[2], node_id, *left_options]
             right_tokens = [tokens[0], right_id, node_id, tokens[3], *right_options]
             transformed_lines.append(_script_line(left_tokens, indentation, comment))
@@ -968,6 +988,7 @@ class CommandScript:
         self._envelopes: list[dict[str, object]] = []
         self._background: dict[str, object] | None = None
         self._design: dict[str, object] = {}
+        self._springs: list[dict[str, object]] = []
 
     def execute(self, line: str) -> None:
         """Execute one command line."""
@@ -986,6 +1007,8 @@ class CommandScript:
             self._node(args)
         elif command == "beam":
             self._beam(args)
+        elif command == "spring":
+            self._spring(args)
         elif command == "support":
             self._support(args)
         elif command == "load":
@@ -1132,13 +1155,26 @@ class CommandScript:
                 *_RELEASE_OPTIONS,
                 *AXIAL_FLAGS,
                 *_BEDDING_OPTIONS,
+                *_HINGE_SPRING_OPTIONS,
+                *_OFFSET_OPTIONS,
             ),
         )
-        node_start = self._find(self._nodes, args[1], "node")
-        node_end = self._find(self._nodes, args[2], "node")
-        start = tuple(_number(node_start[axis], axis) for axis in ("x", "y", "z"))
-        end = tuple(_number(node_end[axis], axis) for axis in ("x", "y", "z"))
-        length = math.dist(start, end)
+        offsets = {
+            key: [option_number(part, key) for part in value.split(",")]
+            for key, _, value in (token.partition("=") for token in args[3:])
+            if key in _OFFSET_OPTIONS
+        }
+        if any(len(offset) != 3 for offset in offsets.values()):
+            raise ValueError("An offset needs three numbers x,y,z, such as 0,0,0.2")
+        ends = {"node_start": args[1], "node_end": args[2], **offsets}
+        places = {
+            name: tuple(
+                _number(self._find(self._nodes, name, "node")[axis], axis)
+                for axis in ("x", "y", "z")
+            )
+            for name in args[1:3]
+        }
+        length = math.dist(*beam_ends(places, ends))
         if length == 0:
             raise ValueError("Beam endpoints must be different")
         material = _identifier(options.get("material", "default"), "material")
@@ -1193,7 +1229,17 @@ class CommandScript:
         }
         if bedding:
             beam["bedding"] = bedding
+        for end in ENDS:
+            springs = {
+                dof: _number(options[f"k_{end}_{dof}"], f"k_{end}_{dof}")
+                for dof in LOCAL_DOFS
+                if f"k_{end}_{dof}" in options
+            }
+            if springs:
+                beam[f"springs_{end}"] = springs
+        beam.update({key: offset for key, offset in offsets.items() if any(offset)})
         validate_beam_options(beam)
+        validate_beam_connections(beam)
         existing = next(
             (item for item in self._beams if item.get("id") == args[0]), None
         )
@@ -1204,6 +1250,24 @@ class CommandScript:
                 f"Beam {args[0]!r} is already defined with different endpoints or properties"
             )
         _record(self._beams, beam)
+
+    def _spring(self, args: list[str]) -> None:
+        if len(args) < 4 or any("=" in name for name in args[:3]):
+            raise ValueError("spring syntax: spring ID NODE_START NODE_END k_DZ=5E6")
+        options = _required(_parse_options(args[3:]), (), _COUPLING_OPTIONS)
+        for node in args[1:3]:
+            self._find(self._nodes, node, "node")
+        spring = {
+            "id": args[0],
+            "node_start": args[1],
+            "node_end": args[2],
+            "springs": {
+                key: _number(options[f"k_{key}"], f"k_{key}")
+                for key in COUPLING_KEYS
+                if f"k_{key}" in options
+            },
+        }
+        _record(self._springs, spring)
 
     def _support(self, args: list[str]) -> None:
         if not args:
@@ -1376,12 +1440,14 @@ class CommandScript:
         axis = {"FX": "x", "FY": "y", "FZ": "z"}.get(str(direction))
         if axis is None:
             raise ValueError("The moving load direction must be FX, FY, or FZ")
-        nodes = {node["id"]: node for node in self._nodes}
+        nodes = {n["id"]: (n["x"], n["y"], n["z"]) for n in self._nodes}
+        ends = {str(beam["id"]): beam_ends(nodes, beam) for beam in self._beams}
+        index = "xyz".index(axis)
         path = [
             str(beam["id"])
             for beam in self._beams
-            if abs(nodes[beam["node_end"]][axis] - nodes[beam["node_start"]][axis])
-            <= 1e-6 * beam["length"]
+            for start, end in [ends[str(beam["id"])]]
+            if abs(end[index] - start[index]) <= 1e-6 * beam["length"]
         ]
         if not path:
             raise ValueError(
@@ -1691,6 +1757,9 @@ class CommandScript:
         # First order is the default and stays implicit in the JSON file.
         if self._analysis not in (None, {"order": 1}):
             model["analysis"] = self._analysis
+        if self._springs:
+            model["springs"] = self._springs
+        validate_connections(model)
         analysis_order(model)
         analysis_solver(model)
         buckling_mode_count(model)
@@ -1874,6 +1943,17 @@ def model_to_commands(data: object) -> str:
         tokens.extend(
             f"bedding_{dof}={value}" for dof, value in beam.get("bedding", {}).items()
         )
+        validate_beam_connections(beam)
+        for end in ENDS:
+            springs = beam.get(f"springs_{end}", {})
+            tokens.extend(f"k_{end}_{dof}={value}" for dof, value in springs.items())
+            if any(beam.get(f"offset_{end}", ())):
+                offset = ",".join(map(str, beam[f"offset_{end}"]))
+                tokens.append(f"offset_{end}={offset}")
+        lines.append(_script_line(tokens, ""))
+    for spring in validate_connections(data):
+        tokens = ["spring", spring["id"], spring["node_start"], spring["node_end"]]
+        tokens += [f"k_{key}={value}" for key, value in spring["springs"].items()]
         lines.append(_script_line(tokens, ""))
     for support in records("supports"):
         kind = f"Support at node {support.get('node', '')!r}"

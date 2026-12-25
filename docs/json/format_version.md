@@ -29,7 +29,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-25_21-36"
+"format_version": "0.3.2026-12-25_21-51"
 ```
 
 | Type | Required | Default |
@@ -68,5 +68,6 @@ value `axes` draws positive shear forces along the local axis. Version
 `0.3.2026-12-25_20-41` changes only the program, not the format. Version
 `0.3.2026-12-25_20-51` changes only the program, not the format. Version
 `0.3.2026-12-25_21-02` changes only the program, not the format. Version
-`0.3.2026-12-25_21-36` adds `design`, and `W_el_y` and `W_el_z` of sections. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+`0.3.2026-12-25_21-36` adds `design`, and `W_el_y` and `W_el_z` of sections. Version
+`0.3.2026-12-25_21-51` adds `springs`, and `springs_start`, `springs_end`, `offset_start`, and `offset_end` of beams. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

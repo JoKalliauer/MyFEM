@@ -6,12 +6,15 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 03:55 CET: Claude Opus 5.6: Writes nodes and beams for RuckZuck
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Export nodes and beams as the text file that RuckZuck imports as a structure.
 
 The manual of RuckZuck 6 describes the format in the chapter "Importieren eines Systems
 aus einer Textdatei". It holds only coordinates and the two nodes of each beam.
 """
+
+from myfem.connections import has_offset
 
 
 def ruckzuck_text(model: dict[str, object]) -> str:
@@ -24,6 +27,12 @@ def ruckzuck_text(model: dict[str, object]) -> str:
         raise ValueError("The model has no beams")
     used = {beam[key] for beam in beams for key in ("node_start", "node_end")}
     nodes = [node for node in model["nodes"] if node["id"] in used]
+    beside = [str(beam["id"]) for beam in beams if has_offset(beam)]
+    if beside:
+        raise ValueError(
+            "RuckZuck cannot import beams with offsets from their nodes: "
+            + ", ".join(beside)
+        )
     in_xz = model["view_plane"] == "xz"
     normal = "y" if in_xz else "z"
     if len({round(node[normal], 9) for node in nodes}) > 1:

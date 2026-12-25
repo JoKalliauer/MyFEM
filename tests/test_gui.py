@@ -65,6 +65,7 @@
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 # 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 # 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 import json
 import math
@@ -2443,6 +2444,44 @@ def test_dialogs_edit_releases_springs_and_displacements(
     assert "beam B1 N1 N2 release_start=Ry tension_only=true" in lines
     assert lines[-1] == (
         "support N2 DX=false DY=true DZ=true RX=true RY=true RZ=true u_DZ=0.0025"
+    )
+    _close(window)
+
+
+def test_dialogs_edit_springs_and_offsets(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _option_window()
+
+    def fill(dialog: QDialog) -> QDialog.DialogCode:
+        if dialog.objectName() == "edit_beam_dialog":
+            box = dialog.findChild(QCheckBox, "edit_beam_connections")
+            spring = dialog.findChild(QDoubleSpinBox, "edit_beam_spring_start_ry")
+            assert not box.isChecked() and spring.isHidden()
+            box.setChecked(True)
+            assert not spring.isHidden()
+            spring.setValue(8e6)
+            dialog.findChild(QDoubleSpinBox, "edit_beam_offset_end_z").setValue(-0.2)
+        else:
+            dialog.findChild(QComboBox, "spring_node_end").setCurrentText("N2")
+            dialog.findChild(QDoubleSpinBox, "spring_axial").setValue(5e6)
+            dialog.findChild(QPushButton, "add_spring_button").click()
+            assert dialog.findChild(QListWidget, "springs_list").count() == 1
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.edit_beam("B1")
+    window.manage_springs()
+    lines = window.script_editor.toPlainText().splitlines()
+    beam = next(line for line in lines if line.startswith("beam B1 "))
+    assert "k_start_Ry=8000000 offset_end=0,0,-0.2" in beam
+    assert "spring S1 N1 N2 k_axial=5000000" in lines
+    drawn = [item.data(0) for item in window.canvas_2d.scene().items()]
+    assert drawn.count("offset") == 1 and drawn.count("coupling") == 1
+    _, end = window.canvas_2d._ends_of("B1")
+    node = window.canvas_2d._node_positions["N2"]
+    assert end.y() - node.y() == pytest.approx(
+        -0.2 * window.canvas_2d._pixels_per_meter
     )
     _close(window)
 

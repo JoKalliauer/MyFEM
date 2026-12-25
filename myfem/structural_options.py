@@ -22,6 +22,7 @@
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Shared validation of optional structural model fields.
 
@@ -31,6 +32,7 @@ model edited by hand is held to the same rules as an ``.mfs`` script.
 
 import math
 
+from myfem.connections import beam_ends, unsupported_connections
 from myfem.section_shapes import shape_properties
 
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
@@ -81,6 +83,12 @@ def is_planar(data: dict[str, object], plane: str) -> bool:
 
     return (
         not any(node.get(axis) for node in records("nodes"))
+        and not any(
+            beam[key]["xyz".index(axis)]
+            for beam in records("beams")
+            for key in ("offset_start", "offset_end")
+            if beam.get(key)
+        )
         and all(
             support.get(dof, True) for support in records("supports") for dof in outside
         )
@@ -223,6 +231,10 @@ def analysis_solver(data: dict[str, object]) -> str:
                 "beams that act in tension or compression only",
             ),
             (any("section_end" in beam for beam in beams), "varying cross sections"),
+            (
+                unsupported_connections(data),
+                "springs between nodes or at beam ends, and offsets",
+            ),
         ):
             if used:
                 raise ValueError(
@@ -606,6 +618,18 @@ def validate_imperfections(data: dict[str, object]) -> list[dict[str, object]]:
                 "cannot have a bow imperfection"
             )
         _require_transverse_bow(data, beam, item)
+    sheared = [
+        str(beam["id"])
+        for beam in data.get("beams", [])
+        for end in ("start", "end")
+        if {"Dy", "Dz"}
+        & {*beam.get(f"releases_{end}", []), *beam.get(f"springs_{end}", {})}
+    ]
+    if imperfections and sheared:
+        raise ValueError(
+            "Imperfections do not support beam ends that can move sideways (Dy, Dz): "
+            f"{', '.join(dict.fromkeys(sheared))}. Use a spring between two nodes instead"
+        )
     if imperfections:
         require_explicit_sections(
             data.get("beams", []), data.get("sections", []), "An imperfection"
@@ -616,9 +640,9 @@ def validate_imperfections(data: dict[str, object]) -> list[dict[str, object]]:
 def _require_transverse_bow(
     data: dict[str, object], beam: dict[str, object], item: dict[str, object]
 ) -> None:
-    nodes = {node.get("id"): node for node in data.get("nodes", [])}
-    start, end = nodes[beam["node_start"]], nodes[beam["node_end"]]
-    axis = [float(end[key]) - float(start[key]) for key in ("x", "y", "z")]
+    nodes = {n.get("id"): (n["x"], n["y"], n["z"]) for n in data.get("nodes", [])}
+    start, end = beam_ends(nodes, beam)
+    axis = [b - a for a, b in zip(start, end, strict=True)]
     length = math.hypot(*axis)
     if abs(axis[GLOBAL_DOFS.index(item["direction"])]) > 1e-6 * length:
         raise ValueError(

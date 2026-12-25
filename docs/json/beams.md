@@ -7,6 +7,7 @@ Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents bedding
 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
+2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 )
 
 # `beams`
@@ -34,5 +35,7 @@ Contains beam records and references existing nodes.
 | `releases_start`, `releases_end` | list of `Dx`, `Dy`, `Dz`, `Rx`, `Ry`, `Rz` | no | none released |
 | `tension_only`, `compression_only` | Boolean | no | `false` |
 | `bedding` | object with `DX`, `DY`, `DZ` (global) and `Dx`, `Dy`, `Dz` (local) in N/m², and `Rx`, `Ry`, `Rz` (local) in N | no | none |
+| `springs_start`, `springs_end` | object with `Dx`, `Dy`, `Dz` in N/m and `Rx`, `Ry`, `Rz` in N·m/rad | no | rigid |
+| `offset_start`, `offset_end` | list of global x, y, z in m | no | at the node |
 
-Releases use local beam directions. See [`beam`](../mfs/beam.md) for the rules.
+Releases and springs use local beam directions. See [`beam`](../mfs/beam.md) for the rules.

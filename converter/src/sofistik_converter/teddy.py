@@ -26,6 +26,7 @@
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Converts projected and local distributed loads
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Rejects envelopes and trains
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -257,6 +258,10 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
             "compression_only",
             "bedding",
             "section_end",
+            "springs_start",
+            "springs_end",
+            "offset_start",
+            "offset_end",
         ):
             if beam.get(key):
                 found.append(f"{key} on beam {beam.get('id')!r}")
@@ -272,6 +277,8 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
             found.append(f"{kind} load on beam {load.get('beam')!r}")
         if load.get("height"):
             found.append(f"load height on beam {load.get('beam')!r}")
+    if data.get("springs"):
+        found.append("springs between nodes")
     if data.get("imperfections"):
         found.append("imperfections")
     if data.get("influence_lines"):

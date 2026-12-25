@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:33 CET: Claude Opus 5.6: Checks the command design and joins beams to members
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Settings of the design checks, and the members that they look at.
 
@@ -18,6 +19,7 @@ import math
 import shlex
 from dataclasses import dataclass
 
+from myfem.connections import ENDS, beam_ends
 from myfem.envelopes import beam_chain
 
 DEFLECTION_LIMIT = 300.0
@@ -131,12 +133,12 @@ def _dot(first: tuple[float, ...], second: tuple[float, ...]) -> float:
 
 
 def _directions(data: dict[str, object], path: list[str]) -> list[tuple[float, ...]]:
-    nodes = {node["id"]: node for node in data["nodes"]}
+    nodes = {node["id"]: (node["x"], node["y"], node["z"]) for node in data["nodes"]}
     beams = {beam["id"]: beam for beam in data["beams"]}
     result = []
     for name in path:
-        start, end = (nodes[beams[name][key]] for key in ("node_start", "node_end"))
-        vector = [float(end[axis]) - float(start[axis]) for axis in "xyz"]
+        start, end = beam_ends(nodes, beams[name])
+        vector = [b - a for a, b in zip(start, end, strict=True)]
         length = math.hypot(*vector)
         result.append(tuple(value / length for value in vector))
     return result
@@ -145,8 +147,8 @@ def _directions(data: dict[str, object], path: list[str]) -> list[tuple[float, .
 def design_members(data: dict[str, object]) -> list[Member]:
     """Return all members: those of the script, and all other beams joined to chains.
 
-    Beams are joined if they continue straight at a node without a support and without
-    another beam. A hinge between them does not end the member.
+    Beams are joined if they continue straight at a node without a support, a spring, an
+    offset, or another beam. A hinge between them does not end the member.
     """
     beams = {str(beam["id"]): beam for beam in data["beams"]}
     given = data.get("design", {}).get("members", [])
@@ -158,10 +160,23 @@ def design_members(data: dict[str, object]) -> list[Member]:
     axes = dict(zip(beams, _directions(data, list(beams)), strict=True))
     supports = {str(item["node"]): item for item in data["supports"]}
     planar = _normal_axis(data)
+    sprung = {
+        str(spring[key])
+        for spring in data.get("springs", [])
+        for key in ("node_start", "node_end")
+    }
+
+    def is_beside(name: str, node: str) -> bool:
+        return any(
+            str(beams[name][f"node_{end}"]) == node and f"offset_{end}" in beams[name]
+            for end in ENDS
+        )
 
     def next_beam(name: str, node: str) -> str | None:
         others = [other for other in at_node[node] if other != name]
         if len(others) != 1 or others[0] in fixed or node in supports:
+            return None
+        if node in sprung or is_beside(name, node) or is_beside(others[0], node):
             return None
         straight = abs(_dot(axes[name], axes[others[0]])) > _STRAIGHT
         return others[0] if straight else None
@@ -205,6 +220,7 @@ def design_members(data: dict[str, object]) -> list[Member]:
         ]
         free = tuple(
             len(at_node[node]) == 1
+            and node not in sprung
             and not _held_across(supports.get(node), axes[path[0]], planar)
             for node in ends
         )

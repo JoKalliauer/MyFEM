@@ -14,6 +14,7 @@ Last Changes:
 2026-12-22 02:26 CET: Claude Opus 5.6: Documents formulas in scripts
 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 )
 
 # MyFEM `.mfs` Command Manual
@@ -38,7 +39,8 @@ Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
 | [`material`](material.md) | Defines elastic material properties |
 | [`section`](section.md) | Defines a beam cross section |
 | [`node`](node.md) | Adds a model node |
-| [`beam`](beam.md) | Adds a beam between two nodes, optionally with hinges or elastic bedding |
+| [`beam`](beam.md) | Adds a beam between two nodes, optionally with hinges, springs, offsets, or elastic bedding |
+| [`spring`](spring.md) | Connects two nodes by springs |
 | [`support`](support.md) | Restrains, springs, or displaces a node, optionally in inclined directions |
 | [`load`](load.md) | Adds a nodal, point, distributed, self-weight, temperature, or prestress load |
 | [`combination`](combination.md) | Defines a load combination |

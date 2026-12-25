@@ -42,6 +42,7 @@
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Takes the solver of models that do not name one
 # 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -54,6 +55,7 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 
+from myfem.connections import validate_connections
 from myfem.design_options import validate_design
 from myfem.distributed_loads import with_true_lengths
 from myfem.envelopes import (
@@ -113,9 +115,10 @@ import numpy as np
 from Pynite import FEModel3D, PhysMember
 from Pynite.Analysis import _check_statics
 from Pynite.Member3D import Member3D
+from Pynite.Spring3D import Spring3D
 from scipy.linalg import cholesky, eigh, solve_triangular
 from scipy.optimize import nnls
-from scipy.sparse import csc_matrix, diags
+from scipy.sparse import coo_matrix, csc_matrix, diags
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import LinearOperator, eigsh, splu, spsolve
 
@@ -182,8 +185,41 @@ class ShearFlexibleMember(Member3D):
     rotations of the nodes are those of the cross sections.
     """
 
+    # Stiffness of springs between the beam and its nodes by local unknown (0 to 11).
+    hinge_springs: dict[int, float] = {}
+
     def _ke_unc(self) -> np.ndarray:
         return _soften(super()._ke_unc(), _shear_ratios(self))
+
+    def _loose(self) -> tuple[list[int], np.ndarray]:
+        """Return the released and sprung unknowns and the springs that hold them."""
+        loose = [
+            index
+            for index in range(12)
+            if self.Releases[index] or index in self.hinge_springs
+        ]
+        return loose, np.diag([self.hinge_springs.get(index, 0.0) for index in loose])
+
+    def _condensed(self, stiffness: np.ndarray) -> np.ndarray:
+        """Return the stiffness between the nodes instead of between the beam ends."""
+        loose, springs = self._loose()
+        inner = stiffness[np.ix_(loose, loose)] + springs
+        return stiffness - stiffness[:, loose] @ np.linalg.solve(inner, stiffness[loose])
+
+    def ke(self, combo_name: str | None = None) -> np.ndarray:
+        if not self.hinge_springs:
+            return super().ke(combo_name)
+        if combo_name is not None and not self.active.get(combo_name, True):
+            return np.zeros((12, 12))
+        return self._condensed(self._ke_unc())
+
+    def fer(self, combo_name: str = "Combo 1") -> np.ndarray:
+        if not self.hinge_springs:
+            return super().fer(combo_name)
+        loose, springs = self._loose()
+        stiffness, reactions = self._ke_unc(), self._fer_unc(combo_name)
+        inner = stiffness[np.ix_(loose, loose)] + springs
+        return reactions - stiffness[:, loose] @ np.linalg.solve(inner, reactions[loose])
 
     # The unknowns of a node with an inclined support act along the support axes.
     def Ke(self) -> np.ndarray:
@@ -195,7 +231,10 @@ class ShearFlexibleMember(Member3D):
         return turn.T @ super().Kg(P) @ turn
 
     def F(self, combo_name: str = "Combo 1") -> np.ndarray:
-        return _node_turn(self).T @ super().F(combo_name)
+        forces = _node_turn(self).T @ super().F(combo_name)
+        if self.model.solution == "P-Delta" and _has_offset(self):
+            forces = forces + _offset_stiffness(self, combo_name) @ super().D(combo_name)
+        return forces
 
     def FER(self, combo_name: str = "Combo 1") -> np.ndarray:
         return _node_turn(self).T @ super().FER(combo_name)
@@ -234,7 +273,20 @@ class ShearFlexibleMember(Member3D):
         return reactions
 
     def kg(self, P: float = 0) -> np.ndarray:
-        """Return the geometric stiffness for the axial force P (tension positive)."""
+        """Return the geometric stiffness for the axial force P (tension positive).
+
+        PyNite takes P from the distance of the nodes. Axial hinges and their springs
+        take a part of it, or all.
+        """
+        if P and any(self.Releases[i] or i in self.hinge_springs for i in (0, 6)):
+            P *= self.ke()[0, 0] * self.L() / (self.material.E * self.section.A)
+        if self.hinge_springs:
+            released, springs = self.Releases, self.hinge_springs
+            self.Releases, self.hinge_springs = [False] * 12, {}
+            whole = self.kg(P)  # Now without its hinges
+            self.Releases, self.hinge_springs = released, springs
+            elastic = self._ke_unc()
+            return self._condensed(elastic + whole) - self._condensed(elastic)
         ratios = _shear_ratios(self)
         if not any(ratios) or not P:
             return super().kg(P)
@@ -259,11 +311,43 @@ class ShearFlexibleMember(Member3D):
             )
         return result
 
+    def _end_displacements(self, combo_name: str) -> np.ndarray:
+        """Return the local displacements of the beam, which hinges let differ."""
+        ends = self.d(combo_name)[:, 0].copy()
+        loose, springs = self._loose()
+        if not any(index % 6 < 3 for index in loose):
+            return ends  # Rotations follow from the bending moments.
+        stiffness, reactions = self._ke_unc(), self._fer_unc(combo_name)[:, 0]
+        if self.model.solution == "P-Delta":
+            axial = float((ends[6] - ends[0]) * self.section.A * self.material.E / self.L())
+            fixed = copy(self)
+            fixed.Releases, fixed.hinge_springs = [False] * 12, {}
+            if any(index in (0, 6) for index in loose):
+                axial *= self.ke()[0, 0] * self.L() / (self.material.E * self.section.A)
+            stiffness = stiffness + fixed.kg(axial)
+        tight = [index for index in range(12) if index not in loose]
+        forces = springs @ ends[loose] - reactions[loose]
+        forces -= stiffness[np.ix_(loose, tight)] @ ends[tight]
+        inner = stiffness[np.ix_(loose, loose)] + springs
+        ends[loose] = np.linalg.lstsq(inner, forces, rcond=1e-12)[0]
+        return ends
+
     def _segment_member(self, combo_name: str = "Combo 1") -> None:
         """Turn the bending curve so that it also meets the end of the beam."""
         super()._segment_member(combo_name)
-        displacements, length = self.d(combo_name)[:, 0], self.L()
+        displacements, length = self._end_displacements(combo_name), self.L()
         second_order = self.model.solution == "P-Delta"
+        gaps = displacements - self.d(combo_name)[:, 0]
+        for segments, start, end, sign in (
+            (self.SegmentsZ, 1, 7, 1),
+            (self.SegmentsY, 2, 8, -1),
+        ):
+            turn = (gaps[end] - gaps[start]) / length
+            for segment in segments:
+                segment.delta1 += gaps[start] + turn * segment.x1
+                segment.theta1 += sign * turn
+        for segment in (*self.SegmentsY, *self.SegmentsZ):
+            segment.delta_x1 += gaps[0]
         for segments, end, sign, ratio in zip(
             (self.SegmentsY, self.SegmentsZ), (8, 7), (-1, 1), _shear_ratios(self)
         ):
@@ -302,8 +386,131 @@ def _shear_integral(segment, x: float) -> float:
     return segment.V1 * x + segment.w1 * x**2 / 2 + growth * x**3 / 6
 
 
+class OffsetNode:
+    """The end of a beam that is rigidly connected to a node beside it.
+
+    It has its own place. Everything else, such as the displacements, is that of the
+    node; ``_node_turn`` moves them to the beam end.
+    """
+
+    def __init__(self, node, offset: list[float]) -> None:
+        self.node, self.offset = node, np.array(offset, dtype=float)
+        self.X, self.Y, self.Z = (
+            float(getattr(node, axis) + value) for axis, value in zip("XYZ", offset)
+        )
+
+    def __getattr__(self, name: str):
+        if name == "node":  # Not yet set, for example while copying
+            raise AttributeError(name)
+        return getattr(self.node, name)
+
+    def __eq__(self, other: object) -> bool:
+        return self.node is getattr(other, "node", other)
+
+    def __hash__(self) -> int:
+        return hash(self.node)
+
+    def distance(self, other) -> float:
+        """Return the distance to another node."""
+        return float(
+            np.linalg.norm([self.X - other.X, self.Y - other.Y, self.Z - other.Z])
+        )
+
+
+def _lever(arm: np.ndarray) -> np.ndarray:
+    """Return the matrix from rotations to the displacements at the end of an arm."""
+    x, y, z = arm
+    return np.array([[0.0, z, -y], [-z, 0.0, x], [y, -x, 0.0]])
+
+
+def _offset_of(node) -> np.ndarray:
+    return getattr(node, "offset", np.zeros(3))
+
+
+def _has_offset(part) -> bool:
+    return bool(_offset_of(part.i_node).any() or _offset_of(part.j_node).any())
+
+
+def _arm_stiffness(arm: np.ndarray, force: np.ndarray) -> np.ndarray:
+    """Return the moments per rotation of a rigid arm with a force at its end.
+
+    An arm that turns also moves its end towards the node, by half the square of the
+    angle. A force on the end of a compressed arm therefore pushes it over.
+    """
+    both = np.outer(force, arm)
+    return (both + both.T) / 2 - float(force @ arm) * np.eye(3)
+
+
+def _offset_stiffness(part, combination_id: str) -> np.ndarray:
+    """Return the geometric stiffness of the offsets of an element."""
+    forces = part.T().T @ part.f(combination_id)[:, 0]
+    matrix = np.zeros((12, 12))
+    for start, node in ((0, part.i_node), (6, part.j_node)):
+        place = slice(start + 3, start + 6)
+        matrix[place, place] = _arm_stiffness(_offset_of(node), forces[start : start + 3])
+    turn = _support_turn(part)
+    return turn.T @ matrix @ turn
+
+
+def _connection_stiffness(
+    model: FEModel3D, combination_id: str
+) -> dict[tuple[int, int], float]:
+    """Return the geometric stiffness of offsets and of springs between nodes."""
+    parts = [
+        (part, _offset_stiffness(part, combination_id))
+        for member in model.members.values()
+        if member.active[combination_id]
+        for part in member.sub_members.values()
+        if _has_offset(part)
+    ]
+    parts += [
+        (spring, spring.geometric_stiffness(combination_id))
+        for spring in model.springs.values()
+    ]
+    result: dict[tuple[int, int], float] = {}
+    for part, matrix in parts:
+        unknowns = [
+            node.ID * 6 + index for node in (part.i_node, part.j_node) for index in range(6)
+        ]
+        for row, column in zip(*np.nonzero(matrix)):
+            place = unknowns[row], unknowns[column]
+            result[place] = result.get(place, 0.0) + float(matrix[row, column])
+    return result
+
+
+class ConnectedModel(FEModel3D):
+    """PyNite model whose offsets and springs also act in the deformed structure."""
+
+    def Kg(self, combo_name="Combo 1", log=False, sparse=True, first_step=True):
+        matrix = super().Kg(combo_name, log, sparse, first_step)
+        extra = {} if first_step else _connection_stiffness(self, combo_name)
+        if not extra:
+            return matrix
+        rows, columns = zip(*extra)
+        added = coo_matrix((list(extra.values()), (rows, columns)), shape=matrix.shape)
+        return (matrix + added).tocoo() if sparse else matrix + added.toarray()
+
+
+def _moved_at(node, shape: np.ndarray) -> np.ndarray:
+    """Return the global translation of a node or of an offset beam end."""
+    row = shape[node.ID]
+    return row[:3] + _lever(_offset_of(node)) @ row[3:]
+
+
 def _node_turn(part, only_while_solving: bool = False) -> np.ndarray:
-    """Return the matrix from the unknowns of both end nodes to global directions."""
+    """Return the matrix from the unknowns of both end nodes to the beam ends.
+
+    The result has global directions. Offset ends also move with the node's rotation.
+    """
+    turn = _support_turn(part, only_while_solving)
+    for start, node in ((0, part.i_node), (6, part.j_node)):
+        offset = _offset_of(node)
+        if offset.any():
+            turn[start : start + 3] += _lever(offset) @ turn[start + 3 : start + 6]
+    return turn
+
+
+def _support_turn(part, only_while_solving: bool = False) -> np.ndarray:
     turn = np.eye(12)
     for start, node in ((0, part.i_node), (6, part.j_node)):
         axes = getattr(node, "support_axes", None)
@@ -420,6 +627,68 @@ def _analyze(
         _add_bedding_forces(model, -1)
 
 
+class CouplingSpring(Spring3D):
+    """Springs between two nodes along and about the global axes and along their line.
+
+    The springs sit in the middle between the nodes, on rigid arms. Their forces are
+    therefore in equilibrium, also with a distance between the nodes.
+    """
+
+    def __init__(self, model: FEModel3D, data: dict, i_node, j_node) -> None:
+        super().__init__(data["id"], i_node, j_node, 0.0, model.load_combos)
+        self.model = model
+        start, end = (np.array([n.X, n.Y, n.Z]) for n in (i_node, j_node))
+        arm = (end - start) / 2
+        self.gap = np.hstack([-np.eye(6), np.eye(6)])
+        self.gap[:3, 3:6] = -_lever(arm)
+        self.gap[:3, 9:] = _lever(-arm)
+        values = data["springs"]
+        self.arm, self.axial_stiffness = arm, float(values.get("axial", 0.0))
+        self.stiffness = np.diag([float(values.get(dof, 0.0)) for dof in GLOBAL_DOFS])
+        self.along = np.zeros(6)
+        if self.axial_stiffness:
+            self.along[:3] = arm / np.linalg.norm(arm)
+            self.stiffness += self.axial_stiffness * np.outer(self.along, self.along)
+
+    def L(self) -> float:
+        return self.i_node.distance(self.j_node)
+
+    def Ke(self) -> np.ndarray:
+        turn = _support_turn(self)
+        gap = self.gap @ turn
+        return gap.T @ self.stiffness @ gap
+
+    def F(self, combo_name: str = "Combo 1") -> np.ndarray:
+        matrix = self.Ke()
+        if self.model.solution == "P-Delta":
+            matrix = matrix + self.geometric_stiffness(combo_name)
+        return matrix @ self.D(combo_name)
+
+    def divided_force(self, combination_id: str) -> tuple[float, np.ndarray]:
+        """Return the force of the axial spring and the force of the other ones."""
+        gap = self.gap @ _support_turn(self) @ self.D(combination_id)[:, 0]
+        axial = self.axial_stiffness * float(self.along @ gap)
+        return axial, (self.stiffness @ gap)[:3] - axial * self.along[:3]
+
+    def geometric_stiffness(self, combination_id: str) -> np.ndarray:
+        """Return the stiffness from the forces of the springs, like that of a truss."""
+        turn = _support_turn(self)
+        axial, forces = self.divided_force(combination_id)
+        matrix = np.zeros((12, 12))
+        if self.axial_stiffness:
+            along = self.along[:3]
+            across = axial / self.L() * (np.eye(3) - np.outer(along, along))
+            both = np.hstack([-np.eye(3), np.zeros((3, 3)), np.eye(3), np.zeros((3, 3))])
+            matrix += both.T @ across @ both
+        matrix[3:6, 3:6] += _arm_stiffness(self.arm, -forces)
+        matrix[9:, 9:] += _arm_stiffness(-self.arm, forces)
+        return turn.T @ matrix @ turn
+
+    def forces(self, combination_id: str) -> np.ndarray:
+        """Return the global forces and moments that the springs exert on their end."""
+        return self.stiffness @ self.gap @ self.D(combination_id)[:, 0]
+
+
 def _add_bedding_forces(model: FEModel3D, sign: int) -> None:
     """Add the forces of the bedding to the reactions of the nodes."""
     names = [name for group in NODE_RESULTS[2:] for name in group]
@@ -430,6 +699,9 @@ def _add_bedding_forces(model: FEModel3D, sign: int) -> None:
             stiffness = _bedding_stiffness(part)
             for combination_id in model.load_combos:
                 forces = -sign * stiffness @ part.D(combination_id)[:, 0]
+                for start, node in ((0, part.i_node), (6, part.j_node)):
+                    arm = _offset_of(node)
+                    forces[start + 3 : start + 6] += np.cross(arm, forces[start : start + 3])
                 for node, values in ((part.i_node, forces[:6]), (part.j_node, forces[6:])):
                     for name, value in zip(names, values):
                         getattr(node, name)[combination_id] += float(value)
@@ -495,6 +767,16 @@ def _divide_beam(member) -> None:
         if beam.get("section_table"):
             middle = (start + length / 2) / member.L()
             part.section = _set_section(copy(part.section), _section_at(beam, middle))
+        part.hinge_springs = {}
+        for first, node, key in (
+            (0, member.i_node, "springs_start"),
+            (6, member.j_node, "springs_end"),
+        ):
+            if part.i_node is node if first == 0 else part.j_node is node:
+                part.hinge_springs = part.hinge_springs | {
+                    first + LOCAL_DOFS.index(dof): float(value)
+                    for dof, value in beam.get(key, {}).items()
+                }
         part.section_before = previous or part.section
         previous = part.section
 
@@ -571,7 +853,11 @@ def _add_inner_nodes(
         for node in MODEL_DATA["nodes"]
     }
     axes = {
-        beam["id"]: (position[beam["node_start"]], position[beam["node_end"]])
+        beam["id"]: tuple(
+            position[beam[f"node_{end}"]]
+            + np.array(beam.get(f"offset_{end}", (0.0, 0.0, 0.0)))
+            for end in ("start", "end")
+        )
         for beam in MODEL_DATA["beams"]
     }
 
@@ -763,7 +1049,7 @@ def build_model(
             subdivided = {
                 beam["id"] for beam in MODEL_DATA["beams"] if not _one_sided(beam)
             }
-    model = FEModel3D()
+    model = ConnectedModel()
 
     for node in MODEL_DATA["nodes"]:
         model.add_node(node["id"], node["x"], node["y"], node["z"])
@@ -799,6 +1085,10 @@ def build_model(
             comp_only=beam.get("compression_only", False)
             and beam["id"] not in subdivided,
         )
+        member = model.members[beam["id"]]
+        for name, key in (("i_node", "offset_start"), ("j_node", "offset_end")):
+            if key in beam:
+                setattr(member, name, OffsetNode(getattr(member, name), beam[key]))
         releases = {
             f"{direction}{end}": True
             for end, key in (("i", "releases_start"), ("j", "releases_end"))
@@ -830,6 +1120,10 @@ def build_model(
     for support in MODEL_DATA["supports"]:
         for direction, stiffness in support.get("springs", {}).items():
             model.def_support_spring(support["node"], direction, stiffness)
+
+    for spring in MODEL_DATA.get("springs", []):
+        ends = (model.nodes[spring[key]] for key in ("node_start", "node_end"))
+        model.springs[spring["id"]] = CouplingSpring(model, spring, *ends)
 
     for load in MODEL_DATA["loads"]:
         if load["type"] == "node":
@@ -906,6 +1200,8 @@ def build_model(
 
     for combination in MODEL_DATA["load_combinations"]:
         model.add_load_combo(combination["id"], combination["cases"])
+        for spring in model.springs.values():
+            spring.active[combination["id"]] = True
 
     return model
 
@@ -1211,8 +1507,11 @@ def _elements(model: FEModel3D, combination_id: str | None = None):
             continue
         nodes = _nodes_along(model, beam["id"])
         released = {
-            0: {LOCAL_DOFS.index(dof) for dof in beam.get("releases_start", [])},
-            6: {LOCAL_DOFS.index(dof) + 6 for dof in beam.get("releases_end", [])},
+            first: {
+                first + LOCAL_DOFS.index(dof)
+                for dof in (*beam.get(f"releases_{end}", []), *beam.get(f"springs_{end}", {}))
+            }
+            for first, end in ((0, "start"), (6, "end"))
         }
         axis = member.T()[0, :3]
         warping_unknown = {}
@@ -1292,11 +1591,12 @@ def _assemble(elements: list, matrices: list, count: int, springs: dict) -> csc_
 
 
 def _springs(
-    model: FEModel3D, reference: float | None = None
+    model: FEModel3D, elements: list, reference: float | None = None
 ) -> dict[tuple[int, int], float]:
-    """Return support springs and bedding as {(row, column): stiffness}.
+    """Return all springs and the bedding as {(row, column): stiffness}.
 
-    With a ``reference`` length, all of them get a similar stiffness instead.
+    These are the springs of supports, between nodes, and at the ends of beams. With a
+    ``reference`` length, all of them get a similar stiffness instead.
     """
     springs: dict[tuple[int, int], float] = {}
 
@@ -1309,6 +1609,36 @@ def _springs(
             if reference is not None:
                 value = 1 / reference if dof[0] == "D" else reference
             add(unknown, unknown, value)
+    for spring in model.springs.values():
+        if reference is not None:
+            sizes = np.repeat([1 / reference, reference], 3)
+            values, axes = np.linalg.eigh(spring.stiffness)
+            used = (axes * (values > 0)) @ axes.T
+            spring = copy(spring)
+            spring.stiffness = np.sqrt(np.outer(sizes, sizes)) * used
+        unknowns = [
+            node.ID * 6 + index
+            for node in (spring.i_node, spring.j_node)
+            for index in range(6)
+        ]
+        matrix = spring.Ke()
+        for row, column in zip(*np.nonzero(matrix)):
+            add(unknowns[row], unknowns[column], float(matrix[row, column]))
+    for _, part, _, transformation, unknowns in elements:
+        for column in range(14, len(unknowns)):
+            # This unknown is the motion of the beam end beside the spring.
+            local = int(np.argmax(transformation[:, column]))
+            stiffness = part.hinge_springs.get(local)
+            if stiffness is None:
+                continue
+            if reference is not None:
+                stiffness = 1 / reference if local % 6 < 3 else reference
+            gap = np.append(-(part.T() @ _node_turn(part))[local], 1.0)
+            places = [*unknowns[:12], unknowns[column]]
+            for row, first in zip(places, gap):
+                for other, second in zip(places, gap):
+                    if first and second:
+                        add(row, other, float(stiffness * first * second))
     for member in model.members.values():
         for part in member.sub_members.values():
             if part.bedding is None:
@@ -1341,8 +1671,10 @@ def _stability_matrices(model: FEModel3D, combination: dict):
     ]
     elastic = [_element_elastic(part) for _, part, *_ in elements]
     return (
-        _assemble(elements, elastic, count, _springs(model))[free][:, free],
-        _assemble(elements, geometric, count, {})[free][:, free],
+        _assemble(elements, elastic, count, _springs(model, elements))[free][:, free],
+        _assemble(
+            elements, geometric, count, _connection_stiffness(model, combination_id)
+        )[free][:, free],
         free,
     )
 
@@ -1383,7 +1715,7 @@ def find_mechanisms() -> list[tuple[str, dict[str, list[tuple]]]]:
         )
         for _, part, *_ in elements
     ]
-    springs = _springs(model, reference)
+    springs = _springs(model, elements, reference)
     stiffness = _assemble(elements, unit, count, springs)[free][:, free]
     diagonal = stiffness.diagonal()
     scale = diags(1 / np.sqrt(np.where(diagonal > 0, diagonal, 1.0)))
@@ -1418,7 +1750,7 @@ def find_mechanisms() -> list[tuple[str, dict[str, list[tuple]]]]:
             shape[:, :3] = 0.0
         lines = {
             beam["id"]: [
-                (position, *shape[node.ID, :3])
+                (position, *_moved_at(node, shape))
                 for position, node in _nodes_along(model, beam["id"])
             ]
             for beam in MODEL_DATA["beams"]
@@ -1489,8 +1821,8 @@ def _influence_line(line: dict) -> dict[str, list[tuple[float, float]]]:
                 ),
             )
             _number_nodes(model)
-    springs = _springs(model)
     elements, count, free = _elements(model)
+    springs = _springs(model, elements)
     matrices = [_element_elastic(part) for _, part, *_ in elements]
     stiffness = _assemble(elements, matrices, count, springs)
     force, displacement = np.zeros(count), np.zeros(count)
@@ -1653,7 +1985,7 @@ class _Superposition:
             for dof, value in support.get("displacements", {}).items():
                 self.moved[self._unknown(support["node"], dof), -1] = value
         stiffness = _assemble(
-            self.elements, self.stiffness, self.count, _springs(self.model)
+            self.elements, self.stiffness, self.count, _springs(self.model, self.elements)
         )
         right = (forces - stiffness @ self.moved)[free]
         self.moved[free] += splu(stiffness[free][:, free].tocsc()).solve(right)
@@ -1665,6 +1997,13 @@ class _Superposition:
             local = matrix @ (transformation @ self.moved[unknowns])
             np.add.at(self.unbalanced, unknowns, transformation.T @ local)
             self.starts.append((local - fixed)[:6])
+        for spring in self.model.springs.values():
+            unknowns = [
+                node.ID * 6 + index
+                for node in (spring.i_node, spring.j_node)
+                for index in range(6)
+            ]
+            np.add.at(self.unbalanced, unknowns, spring.Ke() @ self.moved[unknowns])
 
     def _unknown(self, node: str, dof: str) -> int:
         return self.model.nodes[node].ID * 6 + GLOBAL_DOFS.index(dof)
@@ -2107,8 +2446,8 @@ class _PlasticStructure:
         fractions = _plastic_fractions()
         self.model = build_model(set(fractions), fractions)
         _analyze(self.model)
-        springs = _springs(self.model)
         self.elements, self.count, self.free = _elements(self.model)
+        springs = _springs(self.model, self.elements)
         self.matrices = [_element_elastic(part) for _, part, *_ in self.elements]
         stiffness = _assemble(self.elements, self.matrices, self.count, springs)
         self.solver = splu(stiffness[self.free][:, self.free].tocsc())
@@ -2468,7 +2807,7 @@ def print_plastic_analysis() -> None:
             _print_shapes(
                 {
                     beam["id"]: [
-                        (position, *shape[node.ID, :3])
+                        (position, *_moved_at(node, shape))
                         for position, node in _nodes_along(structure.model, beam["id"])
                     ]
                     for beam in MODEL_DATA["beams"]
@@ -2724,7 +3063,7 @@ def _buckling_lengths(
             nodes = _nodes_along(model, beam["id"])
             places = np.array([position for position, _ in nodes]) * beam["length"]
             axes = model.members[beam["id"]].T()[:3, :3]
-            across = np.array([axes @ shape[node.ID, :3] for _, node in nodes])
+            across = np.array([axes @ _moved_at(node, shape) for _, node in nodes])
             for axis, direction in enumerate((2, 1)):  # Bending about y moves along z.
                 slope = np.diff(across[:, direction]) / np.diff(places)
                 middle = (places[1:] + places[:-1]) / 2
@@ -2823,7 +3162,7 @@ def print_buckling(result_model: FEModel3D) -> None:
             _print_shapes(
                 {
                     beam["id"]: [
-                        (position, *shape[node.ID, :3])
+                        (position, *_moved_at(node, shape))
                         for position, node in _nodes_along(model, beam["id"])
                     ]
                     for beam in MODEL_DATA["beams"]
@@ -2856,8 +3195,12 @@ def print_buckling(result_model: FEModel3D) -> None:
 def _initial_shape(
     model: FEModel3D, combination: dict, modes: list[tuple] | None
 ) -> dict[str, np.ndarray]:
-    """Return the stress-free initial displacement of every node."""
-    initial = {name: np.zeros(3) for name in model.nodes}
+    """Return the stress-free initial displacement of every node.
+
+    The first column belongs to the node. The other ones, multiplied by the offset of a
+    beam end from the node, add the displacement of the beam end.
+    """
+    initial = {name: np.zeros((3, 4)) for name in model.nodes}
     for imperfection in MODEL_DATA.get("imperfections", []):
         if imperfection.get("combination", combination["id"]) != combination["id"]:
             continue
@@ -2878,17 +3221,20 @@ def _initial_shape(
                     "imperfection."
                 )
             for name in initial:
-                initial[name] += value * shape[mode_model.nodes[name].ID, :3]
+                row = shape[mode_model.nodes[name].ID]
+                initial[name][:, 0] += value * row[:3]
+                initial[name][:, 1:] += value * np.cross(row[3:], np.eye(3)).T
             continue
         direction = np.eye(3)[GLOBAL_DOFS.index(imperfection["direction"])]
         if imperfection["type"] == "sway":
+            up = [0, 0, -1] if MODEL_DATA["view_plane"] == "xz" else [0, 1, 0]
             for name, node in model.nodes.items():
-                upward = -node.Z if MODEL_DATA["view_plane"] == "xz" else node.Y
-                initial[name] += value * upward * direction
+                height = np.dot(up, [node.X, node.Y, node.Z])
+                initial[name] += value * np.outer(direction, [height, *up])
         else:
             for position, node in _nodes_along(model, imperfection["beam"]):
                 bow = 4 * value * position * (1 - position)
-                initial[node.name] += bow * direction
+                initial[node.name][:, 0] += bow * direction
     return initial
 
 
@@ -2896,18 +3242,41 @@ def _imperfection_loads(
     model: FEModel3D, combination_id: str, initial: dict[str, np.ndarray]
 ) -> dict[str, np.ndarray]:
     """Return nodal loads that act like the axial forces in the initial shape."""
-    loads = {name: np.zeros(3) for name in model.nodes}
+    loads = {name: np.zeros(6) for name in model.nodes}
     for beam_id, member in model.members.items():
         if not member.active[combination_id]:
             continue
         for part in member.sub_members.values():
             tension = -_axial(part, beam_id, part.L() / 2, combination_id)
-            offset = initial[part.j_node.name] - initial[part.i_node.name]
+            arms = [_offset_of(node) for node in (part.i_node, part.j_node)]
+            start, end = (
+                initial[node.name] @ [1.0, *arm]
+                for node, arm in zip((part.i_node, part.j_node), arms)
+            )
             axis = part.T()[0, :3]
+            offset = end - start
             offset = offset - axis * np.dot(axis, offset)
             force = tension * offset / part.L()
-            loads[part.i_node.name] += force
-            loads[part.j_node.name] -= force
+            ends = np.zeros(12)
+            if _has_offset(part):
+                ends = np.kron(np.eye(4), part.T()[:3, :3]).T @ part.f(combination_id)[:, 0]
+            for node, arm, value, pushed in (
+                (part.i_node, arms[0], force, -ends[:3]),
+                (part.j_node, arms[1], -force, -ends[6:9]),
+            ):
+                moment = np.cross(arm, value)
+                moment += np.cross(initial[node.name][:, 1:] @ arm, pushed)
+                loads[node.name] += np.concatenate([value, moment])
+    for spring in model.springs.values():
+        axial, other = spring.divided_force(combination_id)
+        nodes = spring.i_node, spring.j_node
+        offset = initial[nodes[1].name][:, 0] - initial[nodes[0].name][:, 0]
+        along = spring.along[:3]
+        force = axial * (offset - along * np.dot(along, offset)) / max(spring.L(), 1e-9)
+        for node, sign in zip(nodes, (1, -1)):
+            moved = initial[node.name][:, 1:] @ (sign * spring.arm)
+            moment = np.cross(moved, sign * other)
+            loads[node.name] += np.concatenate([sign * force, moment])
     return loads
 
 
@@ -2918,7 +3287,7 @@ def _solve(loads: dict[str, dict[str, np.ndarray]]) -> FEModel3D:
         case = f"{INNER_NODE_PREFIX}imperfection_{combination_id}"
         model.load_combos[combination_id].factors[case] = 1.0
         for name, force in nodal.items():
-            for direction, value in zip(("FX", "FY", "FZ"), force):
+            for direction, value in zip(("FX", "FY", "FZ", "MX", "MY", "MZ"), force):
                 if value:
                     model.add_node_load(name, direction, float(value), case=case)
     if SECOND_ORDER:
@@ -3124,6 +3493,22 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                 ]
             print(f"{support['node']} along its inclined axes: " + ", ".join(values))
 
+        if model.springs:
+            print("--- Spring results ---")
+            print("Forces on the first node by the second one, along the global axes")
+        for spring in model.springs.values():
+            texts = [
+                f"{name}={_format_result(value, scales[kind])} {unit}"
+                for name, value, kind, unit in zip(
+                    ("FX", "FY", "FZ", "MX", "MY", "MZ"),
+                    spring.forces(combination_id),
+                    ("force",) * 3 + ("moment",) * 3,
+                    ("kN",) * 3 + ("kN·m",) * 3,
+                )
+            ]
+            ends = f"{spring.i_node.name} to {spring.j_node.name}"
+            print(f"{spring.name} ({ends}): " + ", ".join(texts))
+
         print("--- Beam results ---")
         print(
             "Sign convention: positive on the face towards the beam end, along the "
@@ -3201,14 +3586,17 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                 axis = np.eye(3)["xyz".index(direction[1].lower())]
                 if direction[1].islower():
                     axis = axes.T @ axis
-                pressures = [
-                    stiffness
-                    * float(
-                        axis
-                        @ [getattr(node, f"{kind}{name}")[combination_id] for name in "XYZ"]
+                pressures = []
+                for _, node in _nodes_along(model, beam_id):
+                    moved, turned = (
+                        np.array(
+                            [getattr(node, f"{name}{x}")[combination_id] for x in "XYZ"]
+                        )
+                        for name in "DR"
                     )
-                    for _, node in _nodes_along(model, beam_id)
-                ]
+                    moved = moved + _lever(_offset_of(node)) @ turned
+                    motion = turned if kind == "R" else moved
+                    pressures.append(stiffness * float(axis @ motion))
                 print(
                     f"  Bedding {'moment' if kind == 'R' else 'pressure'} {direction} "
                     f"max/min: {max(pressures) / 1000:.2f} / {min(pressures) / 1000:.2f} "
@@ -3447,6 +3835,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     validate_influence_lines(data)
     validate_envelopes(data)
     validate_conventions(data)
+    validate_connections(data)
     validate_design(data)
     plastic_analysis(data)
 

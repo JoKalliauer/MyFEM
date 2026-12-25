@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Converts projected and local distributed loads
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Snow and wind loads: distributed loads per projected length or in local axes.
 
@@ -16,16 +17,14 @@ wind perpendicular to a sloping beam.
 
 import math
 
+from myfem.connections import beam_ends
 from myfem.transform import Vector, local_axes
 
 
 def beam_axes(model: dict[str, object]) -> dict[str, tuple[Vector, Vector, Vector]]:
     """Return the local x, y, and z axes of all beams of a valid model."""
     places = {node["id"]: (node["x"], node["y"], node["z"]) for node in model["nodes"]}
-    return {
-        beam["id"]: local_axes(places[beam["node_start"]], places[beam["node_end"]])
-        for beam in model["beams"]
-    }
+    return {beam["id"]: local_axes(*beam_ends(places, beam)) for beam in model["beams"]}
 
 
 def _true_length_load(load: dict[str, object], along: Vector) -> dict[str, object]:

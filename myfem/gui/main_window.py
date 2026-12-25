@@ -72,11 +72,13 @@
 # 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 # 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
 import contextlib
 import dataclasses
+import itertools
 import json
 import math
 import re
@@ -128,6 +130,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -181,6 +184,7 @@ from myfem.config import (
     load_user_config,
     save_user_config,
 )
+from myfem.connections import COUPLING_KEYS, ENDS
 from myfem.crack_width import CrackInput
 from myfem.design_options import with_design_options
 from myfem.en1990 import count_combinations, cover_case, without_combinations
@@ -758,6 +762,74 @@ class _BeamOptionFields:
                 field.setToolTip(tip)
                 row.addWidget(field)
             form.addRow(title, row)
+        self._add_connections(form, prefix, beam, plane)
+
+    def _add_connections(
+        self,
+        form: QFormLayout,
+        prefix: str,
+        beam: dict[str, object],
+        plane: str | None,
+    ) -> None:
+        """Add rows for springs and offsets, which only show on demand."""
+        self._springs: dict[str, QDoubleSpinBox] = {}
+        self._offsets: dict[str, list[QDoubleSpinBox]] = {}
+        self._connected = QCheckBox("Springs or offsets at the beam ends")
+        self._connected.setObjectName(f"{prefix}_connections")
+        form.addRow(self._connected)
+        in_plane = {"xz": ("Dx", "Dz", "Ry"), "xy": ("Dx", "Dy", "Rz")}
+        rows = []
+        for end in ENDS:
+            row = QGridLayout()
+            values = beam.get(f"springs_{end}", {})
+            for dof in LOCAL_DOFS:
+                field = _number_field(float(values.get(dof, 0)), minimum=0)
+                self._springs[f"k_{end}_{dof}"] = field
+                if (
+                    plane is not None
+                    and dof not in in_plane[plane]
+                    and dof not in values
+                ):
+                    continue
+                field.setObjectName(f"{prefix}_spring_{end}_{dof.lower()}")
+                field.setPrefix(f"{dof}: ")
+                field.setToolTip(
+                    f"Spring between beam and node along or about local {dof[1]}, in "
+                    "N/m or Nm/rad; 0 means rigid"
+                )
+                row.addWidget(field, *divmod(row.count(), 3))
+            rows.append((f"Springs at {end}", row))
+        for end in ENDS:
+            row = QHBoxLayout()
+            values = beam.get(f"offset_{end}", (0.0, 0.0, 0.0))
+            self._offsets[end] = []
+            for axis, value in zip("xyz", values, strict=True):
+                field = _number_field(float(value))
+                self._offsets[end].append(field)
+                if plane is not None and axis not in plane and not value:
+                    continue
+                field.setObjectName(f"{prefix}_offset_{end}_{axis}")
+                field.setPrefix(f"{axis}: ")
+                field.setToolTip("Rigid distance of the beam end from its node")
+                row.addWidget(field)
+            rows.append((f"Offset at {end} (m)", row))
+        for title, row in rows:
+            form.addRow(title, row)
+
+        def show_rows(shown: bool) -> None:
+            for _, row in rows:
+                form.setRowVisible(row, shown)
+
+        given = any(
+            field.value()
+            for field in (
+                *self._springs.values(),
+                *itertools.chain(*self._offsets.values()),
+            )
+        )
+        self._connected.setChecked(given)
+        self._connected.toggled.connect(show_rows)
+        show_rows(given)
 
     def command_options(self) -> str:
         """Return the options to append to a ``beam`` command."""
@@ -771,6 +843,15 @@ class _BeamOptionFields:
         for dof, field in self._bedding.items():
             if field.value():
                 options += f" bedding_{dof}={_format_number(field.value())}"
+        if not self._connected.isChecked():
+            return options
+        for key, field in self._springs.items():
+            if field.value():
+                options += f" {key}={_format_number(field.value())}"
+        for end, fields in self._offsets.items():
+            if any(field.value() for field in fields):
+                values = ",".join(_format_number(field.value()) for field in fields)
+                options += f" offset_{end}={values}"
         return options
 
 
@@ -1871,6 +1952,8 @@ class MainWindow(QMainWindow):
         self.beams_action = self.edit_menu.addAction("Material and section...")
         self.beams_action.setToolTip("Change the selected beams, or all beams")
         self.beams_action.triggered.connect(self.edit_beam_properties)
+        self.springs_action = self.edit_menu.addAction("Springs between &nodes...")
+        self.springs_action.triggered.connect(self.manage_springs)
         self.generate_action = self.edit_menu.addAction("&Generate structure...")
         self.generate_action.triggered.connect(self.generate_structure)
         self.edit_menu.addSeparator()
@@ -3209,6 +3292,67 @@ class MainWindow(QMainWindow):
         dialog.layout().addWidget(buttons)
         refresh_list()
         dialog.exec()
+
+    def manage_springs(self) -> None:
+        """List, add, and delete springs between two nodes."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        node_ids = _record_ids(model, "nodes")
+        if len(node_ids) < 2:
+            QMessageBox.information(
+                self, "Springs between nodes", "Create two nodes first."
+            )
+            return
+        dialog = QDialog(self)
+        dialog.setObjectName("springs_dialog")
+        dialog.setWindowTitle("Springs between nodes")
+        layout = QVBoxLayout(dialog)
+        list_widget = QListWidget(dialog)
+        list_widget.setObjectName("springs_list")
+        layout.addWidget(list_widget)
+
+        selected, _ = self.canvas_2d.selected_nodes_and_beams()
+        form = QFormLayout()
+        nodes = []
+        for index, end in enumerate(ENDS):
+            box = QComboBox()
+            box.setObjectName(f"spring_node_{end}")
+            box.addItems(node_ids)
+            chosen = selected[index] if len(selected) == 2 else node_ids[index]
+            box.setCurrentText(chosen)
+            nodes.append(box)
+            form.addRow(f"{end.capitalize()} node", box)
+        plane = self._plane_if_2d(model)
+        in_plane = {"xz": ("DX", "DZ", "RY"), "xy": ("DX", "DY", "RZ")}
+        fields: dict[str, QDoubleSpinBox] = {}
+        for key in COUPLING_KEYS:
+            if plane is not None and key != "axial" and key not in in_plane[plane]:
+                continue
+            fields[key] = _number_field(minimum=0)
+            fields[key].setObjectName(f"spring_{key.lower()}")
+            unit = "Nm/rad" if key[0] == "R" else "N/m"
+            name = "Along the line" if key == "axial" else key
+            form.addRow(f"{name} ({unit})", fields[key])
+        layout.addLayout(form)
+
+        def add_spring() -> None:
+            current = self._model_for_dialog()
+            if current is None:
+                return
+            used = [str(item["id"]) for item in current.get("springs", [])]
+            name = _next_identifier("S", used + _record_ids(current, "beams"))
+            ends = " ".join(_script_token(box.currentText()) for box in nodes)
+            values = "".join(
+                f" k_{key}={_format_number(field.value())}"
+                for key, field in fields.items()
+                if field.value()
+            )
+            self._append_model_command(
+                f"spring {name} {ends}{values}", "Could not add spring"
+            )
+
+        self._run_command_list(dialog, list_widget, "spring", add_spring)
 
     def manage_influence_lines(self) -> None:
         """List, add, and delete influence lines."""

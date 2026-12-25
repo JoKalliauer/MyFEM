@@ -8,11 +8,13 @@
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Returns beam stiffness matrices for teaching
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Includes shear deformation
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Elastic 12x12 stiffness matrix of one beam, as used by the solver."""
 
 from typing import TYPE_CHECKING, Literal
 
+from myfem.connections import unsupported_connections
 from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS, RELEASE_KEYS
 
 if TYPE_CHECKING:
@@ -45,6 +47,10 @@ def beam_stiffness(
     beam = find("beams", beam_id)
     if "section_end" in beam:
         raise ValueError("Not available for beams with a varying cross section")
+    if unsupported_connections({"beams": [beam]}):
+        raise ValueError(
+            "Not available for beams with springs or offsets at their ends"
+        )
     material = find("materials", beam["material"])
     section = find("sections", beam["section"])
     solver = FEModel3D()

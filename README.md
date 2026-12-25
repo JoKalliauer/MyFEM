@@ -50,6 +50,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 -->
 
 # MyFEM
@@ -210,7 +211,9 @@ added when saving an opened script. The save dialog suggests
 For a truss, make its nodes [hinges](./docs/mfs/node.md#hinged-nodes): select them, right-click
 one, and choose **Hinge**. Beam dialogs offer end releases (hinges) and tension- or compression-only
 behavior. Support dialogs offer a spring stiffness for each free direction and a
-prescribed displacement for each restrained one. Supports can also be
+prescribed displacement for each restrained one. **Edit > Springs between nodes** couples two
+nodes by [springs](./docs/mfs/spring.md). Beams can have [springs](./docs/mfs/beam.md#springs-at-the-beam-ends) or an
+[offset](./docs/mfs/beam.md#offsets-eccentric-connections) at their ends. Supports can also be
 [inclined](./docs/mfs/support.md#inclined-supports). **Load** can add the
 self-weight of all beams. **Analysis > Second-order analysis (P-Delta)** switches
 between first- and second-order theory. **Analysis > Buckling analysis** calculates
@@ -567,7 +570,7 @@ in the x-z or x-y plane.
 
 MyFEM refuses to export what would be lost: loads out of the plane, inclined supports, other
 releases than hinges, beams that act in tension or compression only, bedding, temperature,
-prestress, and imperfections.
+prestress, springs between nodes or at beam ends, offsets, and imperfections.
 
 The layout of the files is not documented by IQ 100. In a test frame, both programs gave the
 same first-order results. With second-order theory, moments and displacements differed by

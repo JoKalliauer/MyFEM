@@ -8,6 +8,7 @@ Last Changes:
 2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
+2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 )
 
 # `beam`
@@ -15,7 +16,7 @@ Last Changes:
 Adds a beam between existing nodes.
 
 ```text
-beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section_end=SECTION_ID] [sections_between=SECTION_IDS] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DIRECTION=K]
+beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section_end=SECTION_ID] [sections_between=SECTION_IDS] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DIRECTION=K] [k_start_DIRECTION=K] [k_end_DIRECTION=K] [offset_start=X,Y,Z] [offset_end=X,Y,Z]
 ```
 
 | Argument | Required | Default |
@@ -31,6 +32,8 @@ beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section
 | `bedding_DX`, `bedding_DY`, `bedding_DZ` (global axes) | no | no bedding |
 | `bedding_Dx`, `bedding_Dy`, `bedding_Dz` (local axes) | no | no bedding |
 | `bedding_Rx`, `bedding_Ry`, `bedding_Rz` (rotation about local axes) | no | no bedding |
+| `k_start_Dx` to `k_start_Rz`, `k_end_Dx` to `k_end_Rz` (local axes) | no | rigid connection |
+| `offset_start`, `offset_end` | no | beam ends at the nodes |
 
 The endpoints must exist and must be different. With `default`, MyFEM uses an explicitly named `default` record if present. Otherwise, it uses the first declared named material or section; if none exists, it generates the fallback property.
 
@@ -53,6 +56,44 @@ At least one member or support must still hold the rotation of each node. If
 every beam end at a node is released, use a rigid end for one of them;
 otherwise the calculation stops with an unstable-structure error. Releasing
 `Dx` or `Rx` at both ends is rejected.
+
+## Springs at the beam ends
+
+`k_start_` and `k_end_` with a **local** direction put a spring between the beam and its
+node, for example for a semi-rigid joint. The unit is N/m for `Dx`, `Dy`, `Dz` and N·m/rad
+for `Rx`, `Ry`, `Rz`.
+
+```text
+beam B1 N1 N2 section=HEB300 k_start_Ry=8E6 k_end_Ry=8E6
+```
+
+A direction can have a spring or a release, not both. The results show the beam itself,
+so its deflection starts where the springs let it go and not at the node.
+
+## Offsets (eccentric connections)
+
+`offset_start` and `offset_end` move a beam end away from its node, by `x,y,z` in m along
+the **global** axes. A rigid arm connects both. So the axes of beams need not meet at the
+node, for example at a truss joint or for a beam below a slab:
+
+```text
+beam B1 N1 N2 section=HEB300 offset_start=0,0,0.2 offset_end=0,0,0.2
+```
+
+* `length`, positions of loads, and local axes belong to the beam between its offset ends.
+* The axial force of the beam causes a moment at the node. The support reactions and the
+  other beams at the node contain it.
+* Second-order and buckling analysis include the arms.
+* The arm has no weight, no load, and no results of its own.
+* The hinge of a beam lies at its end, not at the node. A
+  [hinged node](node.md#hinged-nodes) cannot hold an offset; release its beams instead.
+
+In the beam dialogs of the GUI, tick **Springs or offsets at the beam ends**. The canvas
+draws offsets as thick gray lines.
+
+Beams with springs or offsets have no stiffness matrix. The analytical solver, IQ 100,
+STIFF, and SOFiSTiK do not support them. Imperfections do not support beam ends that can
+move sideways (`Dy`, `Dz`), because the axial force would act beside the node.
 
 ## Varying cross sections
 

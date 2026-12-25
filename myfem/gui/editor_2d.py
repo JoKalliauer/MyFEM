@@ -40,6 +40,7 @@
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Arranges texts without overlaps, keeps symbols at one size, fills diagrams, and corrects wrong envelope values
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Draws hinged nodes as open circles
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Selects crossed beams with a frame from right to left
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -316,7 +317,12 @@ class ModelCanvas2D(QGraphicsView):
         # Clockwise turn of inclined supports on the screen in degrees.
         self._support_turns: dict[str, float] = {}
         self._background: tuple[QPixmap, float, float, float, float] | None = None
+        # Places of the beam ends in m, which can lie beside the nodes
+        self._beam_ends: dict[str, tuple[QPointF, QPointF]] = {}
         self._beam_hinges: dict[str, tuple[bool, bool]] = {}
+        # Beam ends with a rotational spring in the plane, and springs between nodes
+        self._sprung_ends: dict[str, tuple[bool, bool]] = {}
+        self._couplings: list[tuple[str, str]] = []
         self._hinged_nodes: set[str] = set()
         self._loads: list[dict[str, object]] = []
         self._local_axes: dict[str, tuple[Vector, Vector, Vector]] = {}
@@ -555,7 +561,10 @@ class ModelCanvas2D(QGraphicsView):
         self._supports = []
         self._support_springs = {}
         self._support_turns = {}
+        self._beam_ends = {}
         self._beam_hinges = {}
+        self._sprung_ends = {}
+        self._couplings = []
         self._hinged_nodes = set()
         self._loads = []
         self._support_reactions = {}
@@ -624,6 +633,15 @@ class ModelCanvas2D(QGraphicsView):
                 )
             self._beam_endpoints.append((identifier, start_id, end_id))
             self._beam_lengths[identifier] = float(record.get("length", 1.0))
+            down = (2, 1) if self._view_plane == "xz" else (1, -1)
+            self._beam_ends[identifier] = tuple(
+                self._node_places[node]
+                + QPointF(float(offset[0]), down[1] * float(offset[down[0]]))
+                for node, offset in (
+                    (start_id, record.get("offset_start", (0, 0, 0))),
+                    (end_id, record.get("offset_end", (0, 0, 0))),
+                )
+            )
             # Local y is out of plane in x-z; local z is out of plane in x-y.
             hinge = "Ry" if self._view_plane == "xz" else "Rz"
             self._beam_hinges[identifier] = (
@@ -631,6 +649,14 @@ class ModelCanvas2D(QGraphicsView):
                 hinge in record.get("releases_end", []),
             )
 
+            self._sprung_ends[identifier] = tuple(
+                hinge in record.get(key, {}) for key in ("springs_start", "springs_end")
+            )
+
+        self._couplings = [
+            (str(spring["node_start"]), str(spring["node_end"]))
+            for spring in model.get("springs", [])
+        ]
         self._local_axes = beam_axes(model)
         self._fit_scene_rect()
 
@@ -845,13 +871,9 @@ class ModelCanvas2D(QGraphicsView):
         if name == "Mz" or (name in ("Vy", "Vz") and self._shear_drawing == "forces"):
             side = -1
         vector = self._beam_axes.get(beam_id, {}).get(axis)
-        ends = next(
-            (record[1:] for record in self._beam_endpoints if record[0] == beam_id),
-            None,
-        )
-        if vector is None or ends is None:
+        if vector is None or beam_id not in self._beam_ends:
             return side
-        start, end = (self._node_positions[node_id] for node_id in ends)
+        start, end = self._ends_of(beam_id)
         vertical = vector[2] if self._view_plane == "xz" else -vector[1]
         along = -(end.y() - start.y()) * vector[0] + (end.x() - start.x()) * vertical
         # An axis normal to the canvas has no visible side.
@@ -934,8 +956,8 @@ class ModelCanvas2D(QGraphicsView):
             return height
         lengths = sorted(
             math.hypot(along.x(), along.y())
-            for _, start, end in self._beam_endpoints
-            for along in [self._node_positions[end] - self._node_positions[start]]
+            for start, end in map(self._ends_of, self._beam_ends)
+            for along in [end - start]
         )
         return min(height, max(10.0, 0.35 * lengths[len(lengths) // 2]))
 
@@ -1060,9 +1082,9 @@ class ModelCanvas2D(QGraphicsView):
         fiber_pen = QPen(QColor(_REFERENCE_FIBER_COLOR), 1)
         support_pen = QPen(QColor("#46525e"), 1.5)
         selected_pen = QPen(QColor("#e67700"), 4)
-        for beam_id, start_id, end_id in self._beam_endpoints:
-            start = self._node_positions[start_id]
-            end = self._node_positions[end_id]
+        self._draw_connections()
+        for beam_id in self._beam_ends:
+            start, end = self._ends_of(beam_id)
             pen = selected_pen if self._is_selected(("beam", beam_id)) else beam_pen
             self._scene.addLine(start.x(), start.y(), end.x(), end.y(), pen)
             dx = end.x() - start.x()
@@ -1112,10 +1134,9 @@ class ModelCanvas2D(QGraphicsView):
                     float(load["value"]),
                 )
                 continue
-            for beam_record_id, start_id, end_id in self._beam_endpoints:
+            for beam_record_id in self._beam_ends:
                 if beam_record_id == load["beam"]:
-                    start = self._node_positions[start_id]
-                    end = self._node_positions[end_id]
+                    start, end = self._ends_of(beam_record_id)
                     if load_type == "beam_point":
                         fraction = float(load["position"]) / (
                             math.hypot(end.x() - start.x(), end.y() - start.y())
@@ -1391,10 +1412,10 @@ class ModelCanvas2D(QGraphicsView):
         pen = QPen(QColor(_DEFLECTION_COLOR), 2.5)
         pen.setCosmetic(True)
         written: list[QPointF] = []
-        for beam_id, start_id, end_id in self._beam_endpoints:
+        for beam_id in self._beam_ends:
             if beam_id not in sizes:
                 continue
-            start, end = self._node_positions[start_id], self._node_positions[end_id]
+            start, end = self._ends_of(beam_id)
             places = [
                 start
                 + (end - start) * point[0]
@@ -1422,10 +1443,7 @@ class ModelCanvas2D(QGraphicsView):
         beam_id = self._nearest_beam(position) if name is not None else None
         if beam_id is None:
             return ""
-        ends = next(
-            record[1:] for record in self._beam_endpoints if record[0] == beam_id
-        )
-        start, end = (self._node_positions[node_id] for node_id in ends)
+        start, end = self._ends_of(beam_id)
         along = end - start
         share = QPointF.dotProduct(position - start, along) / QPointF.dotProduct(
             along, along
@@ -1458,12 +1476,13 @@ class ModelCanvas2D(QGraphicsView):
             unit = "kN" if str(name)[0] in "NV" else "kNm"
             shown = dict.fromkeys(f"{value:.2f}" for value in values)
             text = f"{name} = {' / '.join(shown)} {unit}"
+        node = next(node for name, node, _ in self._beam_endpoints if name == beam_id)
         distance = f"{place * self._beam_lengths.get(beam_id, 1.0):.4g}"
-        return f"{beam_id}, {distance} m from {ends[0]}\n{text}"
+        return f"{beam_id}, {distance} m from {node}\n{text}"
 
     def _draw_strain_labels(self) -> None:
         """Write temperature and prestress loads next to their beams."""
-        for beam_id, start_id, end_id in self._beam_endpoints:
+        for beam_id in self._beam_ends:
             texts = []
             for load in self._loads:
                 if load.get("beam") != beam_id:
@@ -1482,9 +1501,8 @@ class ModelCanvas2D(QGraphicsView):
                 label = self._scene.addSimpleText(", ".join(texts))
                 label.setData(0, "strain_label")
                 label.setBrush(QColor(_LOAD_COLOR))
-                middle = (
-                    self._node_positions[start_id] + self._node_positions[end_id]
-                ) / 2
+                start, end = self._ends_of(beam_id)
+                middle = (start + end) / 2
                 width = label.boundingRect().width()
                 label.setPos(middle + QPointF(-width / 2, 10))
 
@@ -1494,9 +1512,8 @@ class ModelCanvas2D(QGraphicsView):
         pen = QPen(QColor(_BUCKLING_COLOR), 2.5)
         pen.setCosmetic(True)
         largest = 0.0
-        for beam_id, start_id, end_id in self._beam_endpoints:
-            start = self._node_positions[start_id]
-            end = self._node_positions[end_id]
+        for beam_id in self._beam_ends:
+            start, end = self._ends_of(beam_id)
             points = []
             for fraction, dx, dy, dz in self._buckling_shape.get(beam_id, []):
                 vertical = dz if self._view_plane == "xz" else -dy
@@ -1920,13 +1937,17 @@ class ModelCanvas2D(QGraphicsView):
         A node that hinges all its beams is itself drawn as an open circle.
         """
         pen = QPen(QColor("#26384d"), 1.5)
-        for beam_id, start_id, end_id in self._beam_endpoints:
-            ends = (self._node_positions[start_id], self._node_positions[end_id])
-            for released, near, far in zip(
-                self._beam_hinges[beam_id], ends, reversed(ends), strict=True
+        for beam_id in self._beam_ends:
+            ends = self._ends_of(beam_id)
+            for released, sprung, near, far in zip(
+                self._beam_hinges[beam_id],
+                self._sprung_ends[beam_id],
+                ends,
+                reversed(ends),
+                strict=True,
             ):
                 length = math.hypot(far.x() - near.x(), far.y() - near.y())
-                if not released or length == 0:
+                if not (released or sprung) or length == 0:
                     continue
                 center = near + (far - near) * (min(11.0, length / 3) / length)
                 circle = self._scene.addEllipse(
@@ -1935,6 +1956,42 @@ class ModelCanvas2D(QGraphicsView):
                     QColor("#ffffff"),
                 )
                 circle.setData(0, "hinge")
+                if sprung:
+                    self._draw_springs(center, (False, False, True), pen)
+
+    def _ends_of(self, beam_id: str) -> tuple[QPointF, QPointF]:
+        """Return both ends of a beam on the canvas."""
+        start, end = self._beam_ends[beam_id]
+        return start * self._pixels_per_meter, end * self._pixels_per_meter
+
+    def _draw_connections(self) -> None:
+        """Draw rigid offsets as thick lines and springs between nodes as zigzags."""
+        rigid = QPen(QColor("#8a97a5"), 5)
+        for beam_id, *nodes in self._beam_endpoints:
+            for node, end in zip(nodes, self._ends_of(beam_id), strict=True):
+                line = QLineF(self._node_positions[node], end)
+                if line.length() > 1e-6:
+                    self._scene.addLine(line, rigid).setData(0, "offset")
+        pen = QPen(QColor("#46525e"), 1.5)
+        for nodes in self._couplings:
+            line = QLineF(*(self._node_positions[node] for node in nodes))
+            length = line.length()
+            if length < 1e-6:
+                # Both nodes lie at one place, or behind each other.
+                self._draw_springs(line.p1(), (False, False, True), pen)
+                continue
+            along = (line.p2() - line.p1()) / length
+            across = QPointF(-along.y(), along.x()) * min(6.0, length / 5)
+            size = min(12.0, length / 4)
+            points = [line.p1()]
+            for index in range(9):
+                side = 0 if index in (0, 8) else (-1) ** index
+                place = length / 2 + (index - 4) * size / 4
+                points.append(line.p1() + along * place + across * side)
+            path = QPainterPath(line.p1())
+            for point in [*points[1:], line.p2()]:
+                path.lineTo(point)
+            self._scene.addPath(path, pen).setData(0, "coupling")
 
     def _draw_springs(
         self, position: QPointF, springs: tuple[bool, ...], pen: QPen
@@ -2090,9 +2147,8 @@ class ModelCanvas2D(QGraphicsView):
     def _nearest_beam(self, position: QPointF) -> str | None:
         nearest_id: str | None = None
         nearest_distance = 8.0
-        for beam_id, start_id, end_id in self._beam_endpoints:
-            start = self._node_positions[start_id]
-            end = self._node_positions[end_id]
+        for beam_id in self._beam_ends:
+            start, end = self._ends_of(beam_id)
             direction = end - start
             length_squared = direction.x() ** 2 + direction.y() ** 2
             projection = (
@@ -2154,15 +2210,9 @@ class ModelCanvas2D(QGraphicsView):
             value = float(load["value"])
             return self._point_load_hit_distance(position, anchor, direction, value)
 
-        beam_record = next(
-            (beam for beam in self._beam_endpoints if beam[0] == load["beam"]),
-            None,
-        )
-        if beam_record is None:
+        if load["beam"] not in self._beam_ends:
             return None
-        _, start_id, end_id = beam_record
-        start = self._node_positions[start_id]
-        end = self._node_positions[end_id]
+        start, end = self._ends_of(str(load["beam"]))
         dx = end.x() - start.x()
         dy = end.y() - start.y()
         length = math.hypot(dx, dy)
@@ -2283,9 +2333,10 @@ class ModelCanvas2D(QGraphicsView):
         distance = math.hypot(position.x() - place.x(), position.y() - place.y())
         lengths = [
             math.hypot(difference.x(), difference.y())
-            for _, start, end in self._beam_endpoints
-            if node_id in (start, end)
-            for difference in [self._node_positions[end] - self._node_positions[start]]
+            for beam_id, *nodes in self._beam_endpoints
+            if node_id in nodes
+            for start, end in [self._ends_of(beam_id)]
+            for difference in [end - start]
         ]
         # The middle third of a short beam stays free for selecting the beam.
         return math.inf if distance > min(lengths, default=math.inf) / 3 else distance
@@ -2317,13 +2368,7 @@ class ModelCanvas2D(QGraphicsView):
 
         beam_id = self._nearest_beam(position)
         if beam_id is not None:
-            start_id, end_id = next(
-                (start_id, end_id)
-                for identifier, start_id, end_id in self._beam_endpoints
-                if identifier == beam_id
-            )
-            start = self._node_positions[start_id]
-            end = self._node_positions[end_id]
+            start, end = self._ends_of(beam_id)
             direction = end - start
             length_squared = direction.x() ** 2 + direction.y() ** 2
             projection = (
@@ -2437,7 +2482,7 @@ class ModelCanvas2D(QGraphicsView):
                 crossing
                 and _touches(
                     frame,
-                    QLineF(self._node_positions[start], self._node_positions[end]),
+                    QLineF(*self._ends_of(beam_id)),
                 )
             )
         }

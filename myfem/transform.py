@@ -13,6 +13,7 @@
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -28,6 +29,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from myfem.connections import beam_ends
 from myfem.formula import angle_text
 from myfem.script import (
     _script_line,
@@ -413,6 +415,19 @@ def _next_name(identifier: str, used: set[str]) -> str:
     return f"{prefix}{number}"
 
 
+def _connection(
+    ends: Iterable[str], beam: dict[str, object], motion: Transformation
+) -> frozenset:
+    """Return the nodes and offsets of a moved beam, which no second beam may have."""
+    return frozenset(
+        (
+            node,
+            *(round(v, 6) + 0.0 for v in motion.turned(beam.get(key, (0.0,) * 3))),
+        )
+        for node, key in zip(ends, ("offset_start", "offset_end"), strict=True)
+    )
+
+
 class _Transformer:
     """Shared data of copying and moving parts of one script."""
 
@@ -431,6 +446,7 @@ class _Transformer:
             for node in self.model["nodes"]
         }
         self.beam = {beam["id"]: beam for beam in self.model["beams"]}
+        self.spring = {item["id"]: item for item in self.model.get("springs", [])}
         self.support = {item["node"]: item for item in self.model["supports"]}
         self.section = {item["id"]: item for item in self.model["sections"]}
         wanted = set(beams)
@@ -470,7 +486,17 @@ class _Transformer:
         )
 
     def beam_tokens(self, tokens: list[str], motion: Transformation) -> list[str]:
-        """Return a beam command with its bedding in the turned directions."""
+        """Return a beam command with offsets and bedding in the turned directions."""
+        if motion.turns():
+            offsets = {
+                key: ",".join(
+                    _number(round(value, _DECIMALS))
+                    for value in motion.turned(self.beam[tokens[1]][key])
+                )
+                for key in ("offset_start", "offset_end")
+                if key in self.beam[tokens[1]]
+            }
+            tokens = _with_options(tokens, offsets)
         bedding = self.beam[tokens[1]].get("bedding")
         if not bedding or self.supports == "keep" or not motion.turns():
             return tokens
@@ -503,13 +529,34 @@ class _Transformer:
             if value > 1e-9 * max(values)
         ]
 
+    def spring_tokens(self, tokens: list[str], motion: Transformation) -> list[str]:
+        """Return a spring command between nodes with turned directions."""
+        if not motion.turns():
+            return tokens
+        values = self.spring[tokens[1]]["springs"]
+        turned = {"axial": values.get("axial", 0.0)}
+        for dofs in (GLOBAL_DOFS[:3], GLOBAL_DOFS[3:]):
+            diagonal = _diagonal(motion, [values.get(dof, 0.0) for dof in dofs])
+            if diagonal is None:
+                raise ValueError(
+                    f"The spring {tokens[1]} would become inclined, which MyFEM cannot "
+                    "represent. Use only its axial stiffness, or leave out its nodes."
+                )
+            largest = max(diagonal)
+            turned |= {
+                dof: value if value > 1e-9 * largest else 0.0
+                for dof, value in zip(dofs, diagonal, strict=True)
+            }
+        return [
+            *tokens[:4],
+            *(f"k_{key}={_number(value)}" for key, value in turned.items() if value),
+        ]
+
     def axes(
         self, name: str, motion: Transformation | None = None
     ) -> tuple[Vector, ...]:
         """Return the local axes of a beam, before or after a motion."""
-        ends = [
-            self.position[self.beam[name][key]] for key in ("node_start", "node_end")
-        ]
+        ends = beam_ends(self.position, self.beam[name])
         if motion is not None:
             ends = [motion.moved(end) for end in ends]
         return local_axes(*ends)
@@ -573,7 +620,10 @@ class _Transformer:
             sections = [self.section[key] for key in section_names(self.beam[name])]
             releases = {
                 dof[1]
-                for key in ("releases_start", "releases_end")
+                for key in (
+                    *("releases_start", "releases_end"),
+                    *("springs_start", "springs_end"),
+                )
                 for dof in self.beam[name].get(key, [])
             }
             if releases & {"y", "z"} or any(
@@ -630,6 +680,8 @@ def move_objects(
             changed = [work.node_command(tokens, tokens[1], places[tokens[1]])]
         elif len(tokens) >= 2 and tokens[0] == "beam" and tokens[1] in work.beams:
             changed = [work.beam_tokens(tokens, motion)]
+        elif len(tokens) >= 4 and tokens[0] == "spring" and moving >= set(tokens[2:4]):
+            changed = [work.spring_tokens(tokens, motion)]
         elif len(tokens) >= 2 and tokens[0] == "support" and tokens[1] in moving:
             if work.supports == "turn" and motion.turns():
                 support = work.support[tokens[1]]
@@ -691,9 +743,11 @@ def scale_objects(
         ends = (beam["node_start"], beam["node_end"])
         if moving.intersection(ends):
             lengths[name] = (
-                math.dist(*(work.position[end] for end in ends)),
-                math.dist(*(places[end] for end in ends)),
+                math.dist(*beam_ends(work.position, beam)),
+                math.dist(*beam_ends(places, beam)),
             )
+            if "offset_start" in beam or "offset_end" in beam:
+                work.warnings.append("Offsets of scaled beams keep their size")
     lines = []
     for tokens, comment, line in work.commands:
         changed = tokens
@@ -744,16 +798,26 @@ def copy_objects(
         raise ValueError("At least one copy is needed")
     work = _Transformer(text, nodes, beams, supports, loads)
     positions = dict(work.position)
-    used_nodes, used_beams = set(positions), set(work.beam)
+    used_nodes, used_beams = set(positions), {*work.beam, *work.spring}
+    sprung = {
+        (tuple(tokens[2:4]), tuple(tokens[4:]))
+        for tokens, *_ in work.commands
+        if tokens[:1] == ["spring"]
+    }
     supported = set(work.support)
     joined = {
-        frozenset((beam["node_start"], beam["node_end"])) for beam in work.beam.values()
+        _connection(
+            (beam["node_start"], beam["node_end"]),
+            beam,
+            Transformation(_IDENTITY, (0.0, 0.0, 0.0)),
+        )
+        for beam in work.beam.values()
     }
     load_lines = {
         tuple(tokens) for tokens, *_ in work.commands if tokens[:1] == ["load"]
     }
     added: dict[str, list[list[str]]] = {
-        key: [] for key in ("node", "beam", "support", "load")
+        key: [] for key in ("node", "beam", "spring", "support", "load")
     }
     new_nodes: list[str] = []
     new_beams: list[str] = []
@@ -789,9 +853,10 @@ def copy_objects(
             if tokens[:1] != ["beam"] or tokens[1] not in work.beams:
                 continue
             ends = [node_names[name] for name in tokens[2:4]]
-            if tokens[1] in beam_names or frozenset(ends) in joined:
+            connection = _connection(ends, work.beam[tokens[1]], step)
+            if tokens[1] in beam_names or connection in joined:
                 continue
-            joined.add(frozenset(ends))
+            joined.add(connection)
             name = _next_name(tokens[1], used_beams)
             beam_names[tokens[1]] = name
             source_beams[name] = tokens[1]
@@ -799,7 +864,20 @@ def copy_objects(
             options = work.beam_tokens(tokens, step)[4:]
             added["beam"].append(["beam", name, *ends, *options])
         for tokens, *_ in work.commands:
-            if tokens[:1] == ["support"] and work.supports != "none":
+            if tokens[:1] == ["spring"] and set(tokens[2:4]) <= set(node_names):
+                ends = [node_names[name] for name in tokens[2:4]]
+                if ends[0] == ends[1]:
+                    raise ValueError(
+                        f"The copies of both nodes of spring {tokens[1]} would be one "
+                        "node, because they lie at the same place"
+                    )
+                turned = work.spring_tokens(tokens, step)
+                if (tuple(ends), tuple(turned[4:])) in sprung:
+                    continue
+                sprung.add((tuple(ends), tuple(turned[4:])))
+                name = _next_name(tokens[1], used_beams)
+                added["spring"].append(["spring", name, *ends, *turned[4:]])
+            elif tokens[:1] == ["support"] and work.supports != "none":
                 name = node_names.get(tokens[1])
                 if name is None or name in supported:
                     continue
