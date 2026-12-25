@@ -10,6 +10,7 @@
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Cuts long names off without a note
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Uses the bars of circles
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Gives the places of forces and members for single places
 
 """Write the extreme internal forces of all concrete sections for ConDim.
 
@@ -309,12 +310,24 @@ def beam_states(
     result: CombinationResult, beam: str, compression: bool
 ) -> list[Forces]:
     """Return the forces at all samples and at extremes between two samples."""
+    return [state for _, state in placed_states(result, beam, compression)]
+
+
+def placed_states(
+    result: CombinationResult, beam: str, compression: bool
+) -> list[tuple[float, Forces]]:
+    """Return ``beam_states`` with their places from 0 to 1.
+
+    An extreme between two samples gets the place of the nearest one.
+    """
     diagrams = result.diagrams[beam]
     names = Forces.__dataclass_fields__
     states = [
         Forces(**{name: diagrams[name][index][1] for name in names})
         for index in range(len(diagrams["N"]))
     ]
+    last = diagrams["N"][-1][0] or 1.0
+    places = [place / last for place, _ in diagrams["N"]]
     for name in names:
         samples = [value for _, value in diagrams[name]]
         limits = zip(result.extremes[beam][name], (max, min), strict=True)
@@ -326,9 +339,43 @@ def beam_states(
                 if name in ("My", "Mz"):
                     changes["Vz" if name == "My" else "Vy"] = 0.0
                 states.append(replace(states[nearest], **changes))
+                places.append(places[nearest])
     if compression:
         states = [replace(state, N=0.0 - state.N) for state in states]
-    return states
+    return list(zip(places, states, strict=True))
+
+
+def place_members(
+    name: str, section: dict[str, object], concrete: str | None, states: list[Forces]
+) -> list[Member]:
+    """Return members in which every state is one position, named by its index.
+
+    The states must bend about one axis only, except for circles.
+    """
+    if section["shape"]["type"] == "circle":
+        found = _members(name, section, concrete, states)
+        positions = [
+            Position(
+                str(index),
+                math.hypot(state.My, state.Mz),
+                state.N,
+                math.hypot(state.Vy, state.Vz),
+                0.0,
+            )
+            for index, state in enumerate(states)
+        ]
+        return [replace(member, positions=tuple(positions)) for member in found]
+    turned = any(max(abs(s.Mz), abs(s.Vy)) > ROUNDING for s in states)
+    positions = tuple(
+        Position(
+            str(index),
+            *((s.Mz, s.N, -s.Vy) if turned else (s.My, s.N, s.Vz)),
+            s.T,
+        )
+        for index, s in enumerate(states)
+    )
+    axis = "Mz" if turned else "My"
+    return _bending_members(name, section, concrete, axis, False, positions)
 
 
 def _members(

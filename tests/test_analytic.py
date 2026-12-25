@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Checks the analytical solver with closed solutions and PyNite
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 
 """Analytical solver, compared with closed solutions and with PyNite."""
 
@@ -278,7 +279,8 @@ def test_round_trip_and_unsupported_features() -> None:
     again = compile_commands(model_to_commands(model))
     assert again["analysis"] == model["analysis"]
     plain = compile_commands(f"{SIMPLE}{UNIFORM}analysis solver=pynite\n")
-    assert "analysis" not in plain
+    # Named solvers stay in the file, because the GUI may prefer another one.
+    assert plain["analysis"] == {"order": 1, "solver": "pynite"}
     for extra, message in (
         ("envelope X default=1\nanalysis solver=analytic", "envelopes"),
         ("analysis buckling=2 solver=analytic", "buckling modes"),

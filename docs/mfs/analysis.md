@@ -11,6 +11,7 @@ Last Changes:
 2026-12-22 01:49 CET: Claude Opus 5.6: Names the Analysis menu
 2026-12-25 07:50 CET: Claude Opus 5.6: Refers to the relevant combinations
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
+2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 )
 
 # `analysis`
@@ -33,6 +34,9 @@ analysis order=2 solver=analytic
 | `solver` | `pynite` or [`analytic`](#analytical-solver) | `pynite` |
 
 At least one option is required and the command may appear once.
+
+Without `solver`, the GUI uses the solver from **Settings > Preferences**, which is PyNite unless
+you change it. Write `solver=pynite` or `solver=analytic` if a model shall always use the same one.
 
 ## First and second order
 

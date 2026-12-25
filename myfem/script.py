@@ -43,6 +43,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -1572,8 +1573,8 @@ class CommandScript:
             raise TypeError("Option 'plastic' must be true or false")
         if plastic:
             self._analysis["plastic"] = True
-        # PyNite is the default and stays implicit in the JSON file.
-        if options.get("solver", "pynite") != "pynite":
+        # Without this option, the GUI may use the solver of its preferences.
+        if "solver" in options:
             self._analysis["solver"] = _identifier(options["solver"], "solver")
 
     @classmethod
@@ -1971,13 +1972,15 @@ def model_to_commands(data: object) -> str:
             tokens.append(f"{'|'.join(term['cases'])}={factor}")
         lines.append(_script_line(tokens, ""))
     order, modes = analysis_order(data), buckling_mode_count(data)
-    plastic, solver = plastic_analysis(data), analysis_solver(data)
-    if order == 2 or modes or plastic or solver != "pynite":
+    plastic = plastic_analysis(data)
+    analysis_solver(data)
+    solver = data.get("analysis", {}).get("solver")
+    if order == 2 or modes or plastic or solver:
         lines.append(
             f"analysis order={order}"
             + (f" buckling={modes}" if modes else "")
             + (" plastic=true" if plastic else "")
-            + (f" solver={solver}" if solver != "pynite" else "")
+            + (f" solver={solver}" if solver else "")
         )
 
     background = validate_background(data)

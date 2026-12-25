@@ -44,6 +44,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 07:50 CET: Claude Opus 5.6: Documented relevant combinations and frames from right to left
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 2026-12-25 08:46 CET: Claude Opus 5.6: Mentions installable programs
+2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 -->
 
 # MyFEM
@@ -87,8 +88,8 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
 ```
 
 PyNite is the default solver. MyFEM also has its own [analytical solver](./docs/mfs/analysis.md#analytical-solver),
-which needs no finite elements and writes the formulas of the internal forces. IQ100 is planned and is
-not implemented yet.
+which needs no finite elements and writes the formulas of the internal forces. IQ100 can calculate
+plane frames through an [extension](#extensions-for-other-programs).
 
 ## Installation
 
@@ -222,7 +223,8 @@ Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 **Analysis > Plastic hinge analysis** calculates
 [plastic hinges and the collapse load](./docs/mfs/analysis.md#plastic-hinges-and-collapse-load).
 **Analysis > Analytical solver** calculates
-[exactly and with formulas](./docs/mfs/analysis.md#analytical-solver).
+[exactly and with formulas](./docs/mfs/analysis.md#analytical-solver). **Settings > Preferences >
+Solver** sets the solver of all models that do not name one.
 **Analysis > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
 and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
@@ -441,6 +443,30 @@ forces at the same place. Forces that are zero everywhere are left out.
 * "Bottom" (`unten`) is the local +z side for `My` and the local -y side for `Mz`: the
   lower side of a beam drawn from left to right.
 * Buckling lengths are 0.
+
+## Extensions for other programs
+
+The folder `MyFEM-extensions` is not part of this repository. Its extensions control other
+programs, so they work only on Windows, and each program has to be installed there. MyFEM looks
+for the folder next to its own one. **Settings > Extensions** sets another folder and the place of
+each program.
+
+* **IQ100**, chosen in **Settings > Preferences > Solver**, calculates plane frames. The live
+  calculation still uses PyNite, because IQ100 takes several seconds. What IQ100 does not support,
+  such as envelopes, gives an error.
+* **Extensions > ConDim** and **Extensions > INCA2 > Determine reinforcement** design the concrete
+  beams and show the required reinforcement as a diagram and a table. ConDim also designs the
+  stirrups, INCA2 also bending about both axes and polygons.
+
+Only a few places are designed, because each one takes time: both ends of the beam, the largest
+moment, and the places with the forces that the exports use. For a simple beam with a uniform
+load, these are both ends and the middle. The dashed lines between them are no design. At each
+place, all load combinations count, but not the limits of envelopes. Smallest reinforcement (in
+INCA2), the shift of the tensile force, anchorage, crack widths, and deflections are not included.
+The design must be verified by a qualified person.
+
+An extension is a subfolder with a file `extension.toml`, described in
+[extensions.py](myfem/extensions.py).
 
 ## INCA2 export
 

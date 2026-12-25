@@ -66,10 +66,12 @@
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Exports relevant combinations for second-order theory and limits variable loads
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
 import contextlib
+import dataclasses
 import json
 import math
 import shlex
@@ -156,9 +158,10 @@ from myfem.condim_export import (
     CONCRETES,
     STEELS,
     ConcreteDesign,
-    CondimExport,
+    concrete_grade,
     condim_text,
     default_load_factor,
+    is_concrete,
     prepare_export,
 )
 from myfem.config import (
@@ -166,11 +169,13 @@ from myfem.config import (
     save_user_config,
 )
 from myfem.envelopes import envelope_warnings
+from myfem.extensions import IQ100, Extension, default_folder, find_extensions
 from myfem.fonts import SCRIPT_FONTS, installed_files
 from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
 from myfem.gui.command_help import CommandHelp, help_page
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
+from myfem.gui.extension_run import ExtensionError, run_extension
 from myfem.gui.extensions_dialog import (
     ExtensionsDialog,
     load_fonts,
@@ -180,6 +185,7 @@ from myfem.gui.generator_dialog import GeneratorDialog
 from myfem.gui.icons import ICON_SIZE, material_icon, pointer_icon, section_icon
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.printing import print_model
+from myfem.gui.reinforcement_dialog import ReinforcementDialog
 from myfem.gui.section_shape import SectionShapeEditor
 from myfem.inca2_export import (
     Inca2Section,
@@ -197,6 +203,7 @@ from myfem.pynite_export import (
     generate_and_run,
     generate_python_script,
 )
+from myfem.reinforcement import read_design
 from myfem.relevant import MAX_VARIABLE_LOADS, relevant_script
 from myfem.ruckzuck_export import ruckzuck_text
 from myfem.script import (
@@ -256,6 +263,10 @@ from myfem.versioning import (
 )
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_ALPHA_CC = (
+    "Factor of the concrete strength for long-term effects: 1.0 in EN 1992-1-1 "
+    "and Austria, 0.85 in Germany"
+)
 _DEFAULT_BUCKLING_MODES = 3
 _RESULT_BUTTONS = {
     "N": "Axial force",
@@ -779,6 +790,8 @@ class MainWindow(QMainWindow):
         self._new_model = True
         self._beam_start_node: str | None = None
         self._calculated_script_signature: str | None = None
+        # Script of the result file; live calculations do not change that file.
+        self._output_signature: tuple[Path | None, str] | None = None
         self._active_result_diagram: str | None = None
         self._has_influence_lines = False
         self._background_image: tuple[tuple[Path, int | None], QPixmap] | None = None
@@ -994,7 +1007,7 @@ class MainWindow(QMainWindow):
         self.second_order_action.setChecked(analysis_order(model) == 2)
         self.buckling_action.setChecked(buckling_mode_count(model) > 0)
         self.plastic_action.setChecked(plastic_analysis(model))
-        self.analytic_action.setChecked(analysis_solver(model) == "analytic")
+        self.analytic_action.setChecked(self._solver_of(model) == "analytic")
         self._has_influence_lines = bool(model.get("influence_lines"))
         self._beam_lengths = {
             str(beam["id"]): float(beam["length"]) for beam in model["beams"]
@@ -1046,7 +1059,14 @@ class MainWindow(QMainWindow):
         except OSError, TypeError, ValueError:
             return
         try:
-            generate_python_script(model_path, python_path, output_path)
+            # IQ 100 would take too long after each change.
+            solver = self._user_config.solver
+            generate_python_script(
+                model_path,
+                python_path,
+                output_path,
+                "pynite" if solver == "iq100" else solver,
+            )
         except OSError, TypeError, ValueError:
             return
 
@@ -1836,6 +1856,9 @@ class MainWindow(QMainWindow):
         self.extensions_action = self.settings_menu.addAction("&Extensions...")
         self.extensions_action.triggered.connect(self.show_extensions)
 
+        self.programs_menu = self.menuBar().addMenu("E&xtensions")
+        self._fill_programs_menu()
+
         self.help_menu = self.menuBar().addMenu("&Help")
         self.instructions_action = self.help_menu.addAction("&GUI instructions...")
         self.instructions_action.triggered.connect(self.show_gui_instructions)
@@ -1857,6 +1880,40 @@ class MainWindow(QMainWindow):
         self.help_menu.addSeparator()
         self.project_action = self.help_menu.addAction("MyFEM on &GitHub")
         self.project_action.triggered.connect(self.open_project_page)
+
+    def _extensions(self) -> list[Extension]:
+        folder = self._user_config.extensions_folder
+        return find_extensions(
+            Path(folder) if folder else default_folder(_PROJECT_ROOT)
+        )
+
+    def _program(self, extension: Extension) -> str:
+        """Return the program that an extension uses."""
+        return self._user_config.programs.get(extension.id) or extension.program
+
+    def _fill_programs_menu(self) -> None:
+        """Offer the installed extensions that design reinforcement."""
+        self.programs_menu.clear()
+        for extension in self._extensions():
+            if extension.kind == "reinforcement":
+                menu = self.programs_menu.addMenu(extension.name)
+                action = menu.addAction("Determine &reinforcement...")
+                action.triggered.connect(
+                    lambda _=False, item=extension: self.determine_reinforcement(item)
+                )
+        if self.programs_menu.isEmpty():
+            missing = self.programs_menu.addAction("ConDim and INCA2 (not installed)")
+            missing.setEnabled(False)
+        self.programs_menu.addSeparator()
+        manage = self.programs_menu.addAction("&Manage extensions...")
+        manage.triggered.connect(self.show_extensions)
+
+    def _solver_of(self, model: dict[str, object]) -> str:
+        """Return the solver that Calculate uses: that of the script comes first."""
+        chosen = analysis_solver(model)
+        if "solver" in model.get("analysis", {}):
+            return chosen
+        return self._user_config.solver
 
     def _show_all_parts(self) -> None:
         for action in self.view_actions.values():
@@ -2060,9 +2117,32 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "GUI instructions", _GUI_INSTRUCTIONS)
 
     def show_extensions(self) -> None:
-        """Install optional parts, for now free fonts."""
-        ExtensionsDialog(self, self._font_folder).exec()
+        """Install free fonts, and choose the programs that extensions use."""
+        config = self._user_config
+        dialog = ExtensionsDialog(
+            self,
+            self._font_folder,
+            config.extensions_folder or str(default_folder(_PROJECT_ROOT)),
+            config.programs,
+        )
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
         self._apply_script_font()
+        if not accepted:
+            return
+        folder = dialog.extensions_folder()
+        usual = str(default_folder(_PROJECT_ROOT))
+        config.extensions_folder = "" if folder == usual else folder
+        config.programs = dialog.programs()
+        self._fill_programs_menu()
+        self._save_preferences()
+
+    def _save_preferences(self) -> None:
+        if not save_user_config(self._config_path, self._user_config):
+            QMessageBox.warning(
+                self,
+                "Could not save MyFEM settings",
+                f"Could not write {self._config_path}",
+            )
 
     def _apply_script_font(self) -> None:
         """Show the script in the chosen font, or in the best existing one."""
@@ -2157,6 +2237,20 @@ class MainWindow(QMainWindow):
         font_row = QHBoxLayout()
         font_row.addWidget(script_font, 1)
         font_row.addWidget(font_size)
+        solver = QComboBox(dialog)
+        solver.setObjectName("solver")
+        installed = any(item.id == IQ100 for item in self._extensions())
+        solver.addItem("PyNiteFEA", "pynite")
+        solver.addItem("Analytical MyFEM", "analytic")
+        needed = "IQ100 required" if installed else "Addon-required"
+        solver.addItem(f"IQ100 ({needed})", "iq100")
+        solver.setCurrentIndex(solver.findData(self._user_config.solver))
+        solver.setToolTip(
+            "Used by Calculate for all models without analysis solver=... in the "
+            "script. IQ100 needs its extension and the program itself on Windows; "
+            "Settings > Extensions shows both. The live calculation then uses PyNite."
+        )
+        form.addRow("Solver:", solver)
         form.addRow("Script font:", font_row)
         form.addRow("Grid:", grid_step)
         form.addRow("Angles in dialogs:", angle_unit)
@@ -2193,6 +2287,8 @@ class MainWindow(QMainWindow):
         self._user_config.script_font_size = 0 if size == program_size else size
         self._apply_script_font()
         self._user_config.second_order_loads = variable.value()
+        solver_changed = solver.currentData() != self._user_config.solver
+        self._user_config.solver = solver.currentData()
         self._user_config.angle_unit = angle_unit.currentData()
         self._user_config.result_dimension = dimension.currentData()
         self._user_config.compression_positive = axial.currentData()
@@ -2201,12 +2297,10 @@ class MainWindow(QMainWindow):
         if self._new_model and not self.script_editor.document().isModified():
             self.script_editor.setPlainText(self._initial_script())
             self.script_editor.document().setModified(False)
-        if not save_user_config(self._config_path, self._user_config):
-            QMessageBox.warning(
-                self,
-                "Could not save MyFEM settings",
-                f"Could not write {self._config_path}",
-            )
+        if solver_changed:
+            self._output_signature = None
+            self._refresh_model_canvas()
+        self._save_preferences()
 
     def open_mfs_documentation(self) -> None:
         documentation = _PROJECT_ROOT / "docs" / "mfs" / "README.md"
@@ -2787,7 +2881,10 @@ class MainWindow(QMainWindow):
             self._buckling_choice = first_combination
 
     def _set_analytic(self, enabled: bool) -> None:
-        """Record or remove ``solver=analytic`` in the ``analysis`` command."""
+        """Record or remove ``solver=analytic`` in the ``analysis`` command.
+
+        Without it, PyNite is recorded only if the preferences name another solver.
+        """
         solver = "analytic" if enabled else "pynite"
         if self._set_analysis(None, None, solver=solver) and enabled:
             self.statusBar().showMessage(
@@ -2808,7 +2905,8 @@ class MainWindow(QMainWindow):
             order = analysis_order(model) if order is None else order
             modes = buckling_mode_count(model) if modes is None else modes
             plastic = plastic_analysis(model) if plastic is None else plastic
-            solver = analysis_solver(model) if solver is None else solver
+            chosen = model.get("analysis", {}).get("solver")
+            solver = chosen if solver is None else solver
         except (TypeError, ValueError) as error:
             self.second_order_action.setChecked(False)
             self.buckling_action.setChecked(False)
@@ -2819,7 +2917,8 @@ class MainWindow(QMainWindow):
         options = ["order=2"] if order == 2 else []
         options += [f"buckling={modes}"] if modes else []
         options += ["plastic=true"] if plastic else []
-        options += ["solver=analytic"] if solver == "analytic" else []
+        if solver == "analytic" or (solver and self._user_config.solver != "pynite"):
+            options.append(f"solver={solver}")
         kept = []
         for line in self.script_editor.toPlainText().split("\n"):
             source, _ = _split_script_comment(line)
@@ -2834,7 +2933,7 @@ class MainWindow(QMainWindow):
             self.second_order_action.setChecked(analysis_order(model) == 2)
             self.buckling_action.setChecked(buckling_mode_count(model) > 0)
             self.plastic_action.setChecked(plastic_analysis(model))
-            self.analytic_action.setChecked(analysis_solver(model) == "analytic")
+            self.analytic_action.setChecked(self._solver_of(model) == "analytic")
             QMessageBox.warning(self, "Could not change the analysis", str(error))
             return False
         self._replace_script_text(candidate)
@@ -5380,7 +5479,14 @@ class MainWindow(QMainWindow):
         output_path = script_path.with_suffix(".out")
         self.statusBar().showMessage("Calculating...")
         try:
-            generate_and_run(model_path, python_path, output_path)
+            model_data = json.loads(model_path.read_text(encoding="utf-8"))
+            solver = self._solver_of(model_data)
+            if solver == "iq100":
+                if not self._run_iq100(model_path, python_path, output_path):
+                    self.statusBar().showMessage("Calculation canceled.", 5000)
+                    return False
+            else:
+                generate_and_run(model_path, python_path, output_path, solver)
         except CalculationError as error:
             motions = read_motions(output_path)
             if motions:
@@ -5393,12 +5499,12 @@ class MainWindow(QMainWindow):
             OSError,
             TypeError,
             ValueError,
+            ExtensionError,
             subprocess.CalledProcessError,
         ) as error:
             QMessageBox.critical(self, "Calculation failed", str(error))
             return False
         try:
-            model_data = json.loads(model_path.read_text(encoding="utf-8"))
             plane = model_data.get("view_plane", "xz")
             results = read_beam_results(output_path, plane)
             buckling = read_buckling_results(output_path)
@@ -5413,6 +5519,7 @@ class MainWindow(QMainWindow):
             return False
         self._set_combination_results(results)
         self._calculated_script_signature = self.script_editor.toPlainText()
+        self._output_signature = (script_path, self._calculated_script_signature)
         self._set_buckling_results(buckling, influence, plastic=plastic)
         warnings = [
             *section_warnings(model_data),
@@ -5427,6 +5534,93 @@ class MainWindow(QMainWindow):
             f"Calculation complete. Results saved to {output_path}".lstrip(),
             8000,
         )
+        return True
+
+    def _run_iq100(self, model_path: Path, python_path: Path, output: Path) -> bool:
+        """Let the extension calculate; return False if the user cancels it."""
+        extension = next((e for e in self._extensions() if e.id == IQ100), None)
+        if extension is None:
+            raise ExtensionError(
+                "The solver IQ100 needs its extension, which was not found. Choose its "
+                "folder in Settings > Extensions, or another solver in Settings > "
+                "Preferences."
+            )
+        # A failed calculation shall not leave old results.
+        output.unlink(missing_ok=True)
+        # The script for PyNite does not depend on IQ 100 and allows a comparison.
+        generate_python_script(model_path, python_path, output)
+        return run_extension(
+            self,
+            extension,
+            [
+                str(model_path),
+                "--output",
+                str(output),
+                "--iq100",
+                self._program(extension),
+            ],
+            "IQ 100 calculates without showing its window...",
+        )
+
+    def determine_reinforcement(self, extension: Extension) -> bool:
+        """Let another program design the concrete beams at a few places."""
+        title = f"Could not determine the reinforcement with {extension.name}"
+        script = (self.current_script, self.script_editor.toPlainText())
+        if self._output_signature != script and not self.calculate():
+            return False
+        output_path = self.current_script.with_suffix(".out")
+        try:
+            model = compile_commands(self.script_editor.toPlainText())
+            grades = [
+                concrete_grade(item["id"])
+                for item in model["materials"]
+                if is_concrete(item)
+            ]
+            if not grades:
+                raise ValueError("The model has no beams of concrete.")
+            design = self._ask_concrete_design(
+                f"{extension.name}: determine reinforcement",
+                "Designed are both ends of each beam, the largest moment, and the "
+                "places that the export would use.",
+                None in grades,
+                default_load_factor(model),
+                extension.id == "inca2",
+            )
+            if design is None:
+                return False
+            with tempfile.TemporaryDirectory(
+                prefix="myfem-design-", ignore_cleanup_errors=True
+            ) as folder:
+                files = [Path(folder, name) for name in ("m.json", "d.json", "r.json")]
+                files[0].write_text(json.dumps(model), encoding="utf-8")
+                files[1].write_text(
+                    json.dumps(dataclasses.asdict(design)), encoding="utf-8"
+                )
+                finished = run_extension(
+                    self,
+                    extension,
+                    [
+                        str(files[0]),
+                        *("--results", str(output_path)),
+                        *("--program", self._program(extension)),
+                        *("--design", str(files[1])),
+                        *("--output", str(files[2])),
+                    ],
+                    f"{extension.name} works without showing its window...",
+                )
+                if not finished:
+                    return False
+                found = read_design(files[2])
+        except (OSError, TypeError, ValueError, ExtensionError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        if not found.required:
+            QMessageBox.critical(self, title, "\n".join(found.skipped))
+            return False
+        lengths = {str(beam["id"]): float(beam["length"]) for beam in model["beams"]}
+        dialog = ReinforcementDialog(self, found, lengths)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
         return True
 
     def export_teddy_dat(self) -> bool:
@@ -5493,7 +5687,14 @@ class MainWindow(QMainWindow):
                 self, title, f"No beam can be exported to ConDim.\n\n{reasons}"
             )
             return False
-        design = self._ask_concrete_design(export, default_load_factor(model))
+        design = self._ask_concrete_design(
+            "Export to ConDim",
+            f"{len(export.members)} cross sections in ConDim, "
+            f"{len(export.skipped)} groups of beams not exported.\n"
+            "Biaxial bending is not covered: ConDim designs each axis alone.",
+            not all(member.concrete for member in export.members),
+            default_load_factor(model),
+        )
         if design is None:
             return False
         suggested_path = (
@@ -5796,10 +5997,7 @@ class MainWindow(QMainWindow):
         steel.setCurrentText(defaults.steel)
         alpha_cc = _number_field(defaults.alpha_cc, 0.01, 1, 2)
         alpha_cc.setObjectName("alpha_cc")
-        alpha_cc.setToolTip(
-            "Factor of the concrete strength for long-term effects: 1.0 in EN 1992-1-1 "
-            "and Austria, 0.85 in Germany"
-        )
+        alpha_cc.setToolTip(_ALPHA_CC)
         factor = _number_field(load_factor, 0.01, 100, 2)
         factor.setObjectName("load_factor")
         factor.setToolTip(
@@ -5826,19 +6024,18 @@ class MainWindow(QMainWindow):
         )
 
     def _ask_concrete_design(
-        self, export: CondimExport, load_factor: float
+        self,
+        title: str,
+        text: str,
+        ask_grade: bool,
+        load_factor: float,
+        ask_alpha: bool = False,
     ) -> ConcreteDesign | None:
-        """Ask for the input that ConDim needs in addition to the model."""
+        """Ask for the input that a design needs in addition to the model."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Export to ConDim")
+        dialog.setWindowTitle(title)
         form = QFormLayout(dialog)
-        form.addRow(
-            QLabel(
-                f"{len(export.members)} cross sections in ConDim, "
-                f"{len(export.skipped)} groups of beams not exported.\n"
-                "Biaxial bending is not covered: ConDim designs each axis alone."
-            )
-        )
+        form.addRow(QLabel(text))
         defaults = ConcreteDesign()
         concrete, steel = QComboBox(dialog), QComboBox(dialog)
         concrete.addItems(CONCRETES)
@@ -5852,11 +6049,13 @@ class MainWindow(QMainWindow):
         factor = _number_field(load_factor, 0.01, 100, 2)
         factor.setObjectName("load_factor")
         factor.setToolTip(
-            "ConDim multiplies the forces by it. MyFEM proposes 1.4 if no load "
+            "The forces are multiplied by it. MyFEM proposes 1.4 if no load "
             "combination has a factor above 1, and otherwise 1."
         )
-        if all(member.concrete for member in export.members):
-            concrete.setEnabled(False)
+        concrete.setEnabled(ask_grade)
+        alpha_cc = _number_field(defaults.alpha_cc, 0.01, 1, 2)
+        alpha_cc.setObjectName("alpha_cc")
+        alpha_cc.setToolTip(_ALPHA_CC)
         concrete.setToolTip(
             "Used for materials without a grade such as C30/37 in the name"
         )
@@ -5864,6 +6063,11 @@ class MainWindow(QMainWindow):
         form.addRow("Reinforcement:", steel)
         form.addRow("Edge distance, top [m]:", top)
         form.addRow("Edge distance, bottom [m]:", bottom)
+        if ask_alpha:
+            form.addRow("alpha_cc:", alpha_cc)
+        else:
+            alpha_cc.setParent(dialog)
+            alpha_cc.hide()
         form.addRow("Load safety factor:", factor)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -5879,6 +6083,7 @@ class MainWindow(QMainWindow):
             top.value(),
             bottom.value(),
             factor.value(),
+            alpha_cc.value(),
         )
 
     def _confirm_discard(self) -> bool:

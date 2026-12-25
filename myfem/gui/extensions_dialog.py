@@ -7,9 +7,11 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Shows and installs free fonts
 # 2026-12-25 03:28 CET: Claude Opus 5.6: Lists the fonts below the extension Fonts
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Shows the programs that extensions use
 
-"""Dialog that adds optional parts to MyFEM; for now free fonts."""
+"""Dialog with the optional parts of MyFEM: free fonts and other programs."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt
@@ -19,7 +21,12 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QTreeWidget,
@@ -28,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from myfem.extensions import find_extensions
 from myfem.fonts import (
     FREE_FONTS,
     FontError,
@@ -59,9 +67,15 @@ def script_font_family(wanted: str) -> str:
 
 
 class ExtensionsDialog(QDialog):
-    """List the free fonts and install the missing ones."""
+    """Install free fonts and show the programs that extensions use."""
 
-    def __init__(self, parent: QWidget | None, folder: Path) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None,
+        folder: Path,
+        extensions: str = "",
+        programs: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("extensions_dialog")
         self.setWindowTitle("Extensions")
@@ -90,11 +104,96 @@ class ExtensionsDialog(QDialog):
         )
         note.setWordWrap(True)
         layout.addWidget(note)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        self._programs = dict(programs or {})
+        self._fields: dict[str, tuple[QLineEdit, str]] = {}
+        box = QGroupBox("Programs", self)
+        layout.addWidget(box)
+        self._program_form = QFormLayout(box)
+        self._folder_field = QLineEdit(extensions, box)
+        self._folder_field.setObjectName("extensions_folder")
+        self._folder_field.setToolTip(
+            "Folder MyFEM-extensions. Its extensions control programs on Windows."
+        )
+        self._folder_field.editingFinished.connect(self._list_programs)
+        self._program_form.addRow(
+            "Extensions:", self._row(self._folder_field, self._choose_folder)
+        )
+        self._list_programs()
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Close,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(640, 300)
+        self.resize(680, 460)
         self._update()
+
+    def _row(self, field: QLineEdit, choose: Callable[[], None]) -> QWidget:
+        row = QWidget(self)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(field, 1)
+        button = QPushButton("Browse...", row)
+        button.setAutoDefault(False)
+        button.clicked.connect(lambda: choose())
+        layout.addWidget(button)
+        return row
+
+    def _choose_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Folder with the extensions", self._folder_field.text()
+        )
+        if chosen:
+            self._folder_field.setText(str(Path(chosen)))
+            self._list_programs()
+
+    def _choose_program(self, name: str, field: QLineEdit) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, f"Program {name}", field.text(), "Programs (*.exe)"
+        )
+        if chosen:
+            field.setText(str(Path(chosen)))
+
+    def _list_programs(self) -> None:
+        """Show one field for the program of each installed extension."""
+        self._programs = self.programs()
+        self._fields = {}
+        while self._program_form.rowCount() > 1:
+            self._program_form.removeRow(1)
+        text = self._folder_field.text().strip()
+        for extension in find_extensions(Path(text)) if text else []:
+            field = QLineEdit(self._programs.get(extension.id) or extension.program)
+            field.setObjectName(f"program_{extension.id}")
+            field.setToolTip(f"Empty restores the usual place: {extension.program}")
+            self._fields[extension.id] = field, extension.program
+            self._program_form.addRow(
+                f"{extension.name}:",
+                self._row(
+                    field,
+                    lambda name=extension.name, field=field: self._choose_program(
+                        name, field
+                    ),
+                ),
+            )
+        if not self._fields:
+            self._program_form.addRow(
+                QLabel("No extension for this computer was found in the folder.")
+            )
+
+    def extensions_folder(self) -> str:
+        """Return the folder with the extensions."""
+        return self._folder_field.text().strip()
+
+    def programs(self) -> dict[str, str]:
+        """Return the chosen programs that are not in their usual place."""
+        chosen = dict(self._programs)
+        for name, (field, usual) in self._fields.items():
+            chosen.pop(name, None)
+            if field.text().strip() not in ("", usual):
+                chosen[name] = field.text().strip()
+        return chosen
 
     def _update(self) -> None:
         own = {file.parent.name for file in installed_files(self._folder)}

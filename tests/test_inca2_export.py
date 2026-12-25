@@ -25,7 +25,7 @@ from myfem.beam_results import CombinationResult
 from myfem.condim_export import ConcreteDesign
 from myfem.gui.main_window import MainWindow
 from myfem.gui.section_shape import SectionShapeEditor
-from myfem.inca2_export import file_names, inca2_file, prepare_sections
+from myfem.inca2_export import Bar, file_names, inca2_file, prepare_sections
 from myfem.script import compile_commands, model_to_commands
 from myfem.section_shapes import shape_properties
 
@@ -316,3 +316,16 @@ def test_gui_exports_and_asks_before_replacing(
     assert not window.export_inca2()
     assert path.read_bytes() == b"mine"
     window.close()
+
+
+def test_concrete_is_marked_and_bars_have_groups() -> None:
+    """INCA2 designs groups of bars, but only if a material is marked as concrete."""
+    script = _CONCRETE + _L + _NODES + "beam B1 A B\n"
+    (item,), _ = _prepare(script, {"My": 18})
+    bars = (Bar(0.0, 0.1, 1.0), Bar(0.0, -0.3, 2.0, 2))
+    data = inca2_file(item, _FACTOR_1, bars)
+    steel, concrete = (data.index(name) - 1 for name in (b"BSt 550", b"C30/37"))
+    assert (data[steel + 41], data[concrete + 41]) == (0, 1)
+    assert struct.pack("<3di", 0.0, -0.3, 2.0, 2) in data
+    # The corners and two groups of bars
+    assert struct.pack("<i3di", 3, 0, 0, 0, -1) in data

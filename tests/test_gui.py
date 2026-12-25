@@ -62,6 +62,7 @@
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Tests crossing frames and the export of relevant combinations
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 
 import json
 import math
@@ -3149,7 +3150,15 @@ def test_number_fields_accept_formulas(qapp: QApplication) -> None:
 def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
     window = MainWindow()
     titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
-    assert titles == ["File", "Edit", "View", "Analysis", "Settings", "Help"]
+    assert titles == [
+        "File",
+        "Edit",
+        "View",
+        "Analysis",
+        "Settings",
+        "Extensions",
+        "Help",
+    ]
     entries = [
         action.text().replace("&", "") for action in window.analysis_menu.actions()
     ]

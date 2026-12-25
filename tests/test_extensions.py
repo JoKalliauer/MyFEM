@@ -1,0 +1,290 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-25
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-25 18:17 CET: Claude Opus 5.6: Checks the solver setting, extensions, and design places
+
+"""Extensions that use other programs, tested with small scripts instead of them."""
+
+import json
+from pathlib import Path
+
+import pytest
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLineEdit, QMessageBox
+
+from myfem.beam_results import read_beam_results
+from myfem.condim_export import Forces, concrete_grade, place_members
+from myfem.config import UserConfig, load_user_config, save_user_config
+from myfem.extensions import find_extensions
+from myfem.gui.extension_run import ExtensionError, run_extension
+from myfem.gui.main_window import MainWindow
+from myfem.gui.reinforcement_dialog import ReinforcementDialog
+from myfem.pynite_export import generate_and_run
+from myfem.reinforcement import (
+    Design,
+    Required,
+    design_places,
+    governing,
+    read_design,
+    write_design,
+)
+from myfem.script import compile_commands
+
+_BEAM = """model 2D xz x=right z=down
+material C30/37 E=33E9 G=13.75E9 nu=0.2 rho=25000
+section R shape=rectangle b=0.3 h=0.5
+node A x=0 z=0
+node B x=6 z=0
+beam B1 A B
+support A DX=true DZ=true RY=false
+support B DX=false DZ=true RY=false
+"""
+_UNIFORM = (
+    "load distributed B1 direction=FZ value_start=30000 value_end=30000 case=default\n"
+)
+# Writes what an extension would, and the arguments that it got.
+_DESIGN = """import json, sys
+from myfem.reinforcement import Design, Required, write_design
+from pathlib import Path
+Path(__file__).with_name("got.json").write_text(json.dumps(sys.argv[1:]))
+design = json.loads(Path(sys.argv[sys.argv.index("--design") + 1]).read_text())
+assert Path(sys.argv[sys.argv.index("--results") + 1]).is_file()
+write_design(
+    Path(sys.argv[sys.argv.index("--output") + 1]),
+    Design("Fake", (Required("B1", 0.5, design["load_factor"], 0.0),), (), ("Note",)),
+)
+"""
+_FAILS = """import argparse
+argparse.ArgumentParser().error("no license")
+"""
+
+
+@pytest.fixture(scope="module")
+def qapp() -> QApplication:
+    return QApplication.instance() or QApplication([])
+
+
+def _extension(folder: Path, name: str, kind: str, script: str, more: str = "") -> None:
+    path = folder / name
+    path.mkdir(parents=True)
+    (path / "run.py").write_text(script, encoding="utf-8")
+    (path / "extension.toml").write_text(
+        f'id = "{name}"\nname = "{name.upper()}"\nkind = "{kind}"\nscript = "run.py"\n'
+        f"program = 'C:\\usual.exe'\n{more}",
+        encoding="utf-8",
+    )
+
+
+def test_find_extensions_skips_unusable_folders(tmp_path: Path) -> None:
+    _extension(tmp_path, "b", "solver", "")
+    _extension(tmp_path, "a", "reinforcement", "", 'platform = "here"\n')
+    _extension(tmp_path, "c", "reinforcement", "", 'platform = "elsewhere"\n')
+    _extension(tmp_path, "d", "unknown", "")
+    (tmp_path / "e").mkdir()
+    (tmp_path / "e" / "extension.toml").write_text("id = ", encoding="utf-8")
+    assert [item.id for item in find_extensions(tmp_path, "here")] == ["a", "b"]
+    assert find_extensions(tmp_path, "here")[0].program == "C:\\usual.exe"
+    assert find_extensions(tmp_path / "missing") == []
+
+
+def test_config_keeps_solver_and_programs(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    config = UserConfig(
+        solver="iq100",
+        extensions_folder="D:\\Ä",
+        programs={"iq100": "C:\\Program Files (x86)\\IQ100\\iq100_32_v_6.exe"},
+    )
+    assert save_user_config(path, config)
+    assert load_user_config(path) == config
+    path.write_text(
+        '[analysis]\nsolver = "other"\n[extensions]\nprograms = 3\n', encoding="utf-8"
+    )
+    assert load_user_config(path) == UserConfig()
+
+
+def _places(tmp_path: Path, commands: str) -> list:
+    model = compile_commands(commands)
+    source, output = tmp_path / "m.json", tmp_path / "m.out"
+    source.write_text(json.dumps(model), encoding="utf-8")
+    generate_and_run(source, tmp_path / "m.py", output)
+    return design_places(model, read_beam_results(output), "B1")
+
+
+def test_simple_beam_is_designed_at_three_places(tmp_path: Path) -> None:
+    places = _places(tmp_path, _BEAM + _UNIFORM)
+    assert [place.place for place in places] == [0.0, 0.5, 1.0]
+    ((name, state),) = places[1].states
+    assert name == "SLS"
+    assert state.My == pytest.approx(30 * 6**2 / 8, abs=0.01)
+
+
+def test_place_of_a_point_load_has_both_shear_forces(tmp_path: Path) -> None:
+    load = "load point B1 direction=FZ position=2 value=30000 case=default\n"
+    places = _places(tmp_path, _BEAM + load)
+    assert [place.place for place in places] == pytest.approx([0, 1 / 3, 1])
+    shear = {round(state.Vz, 1) for _, state in places[1].states}
+    assert shear == {20.0, -10.0}
+
+
+def test_members_for_condim_keep_every_state() -> None:
+    states = [Forces(-5, 0, 7, 0, 40, 0), Forces(0, 0, -3, 0, -20, 0)]
+    section = compile_commands(_BEAM)["sections"][0]
+    (member,) = place_members("M", section, concrete_grade("C30/37"), states)
+    assert [(p.name, p.moment, p.axial, p.shear) for p in member.positions] == [
+        ("0", 40, -5, 7),
+        ("1", -20, 0, -3),
+    ]
+    # Bending about z: the lower side is local -y.
+    (member,) = place_members("M", section, None, [Forces(0, 6, 0, 0, 0, 9)])
+    assert (member.positions[0].moment, member.positions[0].shear) == (9, -6)
+    circle = {"id": "O", "shape": {"type": "circle", "d": 0.4}}
+    (member,) = place_members("M", circle, None, [Forces(0, 3, 4, 9, 6, 8)])
+    position = member.positions[0]
+    assert (position.moment, position.shear, position.torsion) == (10, 5, 0)
+
+
+def test_governing_areas_and_file(tmp_path: Path) -> None:
+    single = [
+        ("U1", Required("", 0, 4.0, 0.0, stirrups=1.0)),
+        ("U2", Required("", 0, 1.0, 2.0, stirrups=3.0)),
+    ]
+    found = governing("B1", 0.5, single)
+    assert found == Required("B1", 0.5, 4.0, 2.0, None, 3.0, "U1")
+    # One impossible combination makes the place impossible.
+    failed = governing("B1", 1.0, [*single, ("U3", Required("", 0, note="too small"))])
+    assert failed == Required("B1", 1.0, note="too small")
+    design = Design("ConDim", (found, failed), ("B2: steel",), ("Note",))
+    write_design(tmp_path / "design.json", design)
+    assert read_design(tmp_path / "design.json") == design
+    (tmp_path / "design.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid"):
+        read_design(tmp_path / "design.json")
+
+
+def _window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **config) -> MainWindow:
+    path = tmp_path / "config.toml"
+    folder = str(tmp_path / "extensions")
+    save_user_config(path, UserConfig(extensions_folder=folder, **config))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: None)
+    window = MainWindow(config_path=path)
+    window.current_script = tmp_path / "beam.mfs"
+    window.script_editor.setPlainText(_BEAM + _UNIFORM)
+    return window
+
+
+def _close(window: MainWindow) -> None:
+    window.script_editor.document().setModified(False)
+    window.close()
+
+
+def test_preferred_solver_is_used_unless_the_script_names_one(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _window(tmp_path, monkeypatch, solver="analytic")
+    output = tmp_path / "beam.out"
+    assert window.analytic_action.isChecked()
+    assert window.calculate()
+    assert (
+        "M(x)" in output.read_text(encoding="utf-8")
+        or "analytic" in output.read_text(encoding="utf-8").casefold()
+    )
+    window.analytic_action.trigger()
+    assert "analysis solver=pynite" in window.script_editor.toPlainText()
+    assert not window.analytic_action.isChecked()
+    assert window.calculate()
+    assert "analytic" not in output.read_text(encoding="utf-8").casefold()
+    _close(window)
+
+
+def test_iq100_is_offered_and_needs_its_extension(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _window(tmp_path, monkeypatch, solver="iq100")
+    names: list[str] = []
+
+    def look(dialog: QDialog) -> QDialog.DialogCode:
+        solver = dialog.findChild(QComboBox, "solver")
+        names[:] = [solver.itemText(index) for index in range(solver.count())]
+        assert solver.currentData() == "iq100"
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", look)
+    window.show_preferences()
+    assert names == ["PyNiteFEA", "Analytical MyFEM", "IQ100 (Addon-required)"]
+    problems: list[str] = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: problems.append(a[-1]))
+    assert not window.calculate()
+    assert "Settings > Extensions" in problems[0]
+
+    # The fake solver copies the results of PyNite.
+    script = (
+        "import sys, subprocess\nfrom pathlib import Path\n"
+        "assert sys.argv[-1] == 'C:\\\\usual.exe'\n"
+        "subprocess.run([sys.executable, Path(sys.argv[1]).with_suffix('.py')])\n"
+    )
+    _extension(tmp_path / "extensions", "iq100", "solver", script)
+    window.show_preferences()
+    assert names[-1] == "IQ100 (IQ100 required)"
+    assert window.calculate(), problems
+    assert (tmp_path / "beam.out").is_file()
+    _close(window)
+
+
+def test_reinforcement_from_the_extensions_menu(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "extensions"
+    _extension(folder, "inca2", "reinforcement", _DESIGN)
+    _extension(folder, "condim", "reinforcement", _FAILS)
+    window = _window(tmp_path, monkeypatch, programs={"inca2": "D:/INCA2.exe"})
+    titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
+    assert titles[-3:] == ["Settings", "Extensions", "Help"]
+    entries = [action.text() for action in window.programs_menu.actions()]
+    assert entries == ["CONDIM", "INCA2", "", "&Manage extensions..."]
+
+    monkeypatch.setattr(QDialog, "exec", lambda _: QDialog.DialogCode.Accepted)
+    problems: list[str] = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: problems.append(a[-1]))
+    condim, inca2 = find_extensions(folder)
+    assert window.determine_reinforcement(inca2), problems
+    got = json.loads((folder / "inca2" / "got.json").read_text())
+    assert got[got.index("--program") + 1] == "D:/INCA2.exe"
+    dialog = window.findChild(ReinforcementDialog)
+    # The model has no partial factors, so the proposed load factor is 1.4.
+    assert [dialog.table.item(0, c).text() for c in range(4)] == [
+        "B1",
+        "3.000",
+        "1.40",
+        "0.00",
+    ]
+    assert not dialog.plot.grab().isNull()
+    assert not window.determine_reinforcement(condim)
+    assert problems == ["CONDIM: no license"]
+    _close(window)
+
+
+def test_missing_script_and_program_fields(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "extensions"
+    _extension(folder, "iq100", "solver", "import nothing_like_this")
+    window = _window(tmp_path, monkeypatch)
+    with pytest.raises(ExtensionError, match="IQ100"):
+        run_extension(window, find_extensions(folder)[0], [], "")
+    assert not window.programs_menu.actions()[0].isEnabled()
+
+    def fill(dialog: QDialog) -> QDialog.DialogCode:
+        field = dialog.findChild(QLineEdit, "program_iq100")
+        assert field.text() == "C:\\usual.exe"
+        field.setText("D:\\iq100.exe")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.show_extensions()
+    saved = load_user_config(tmp_path / "config.toml")
+    assert saved.programs == {"iq100": "D:\\iq100.exe"}
+    assert saved.extensions_folder == str(folder)
+    _close(window)

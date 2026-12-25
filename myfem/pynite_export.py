@@ -39,6 +39,7 @@
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Prints which loads give the extreme values of envelopes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Takes the solver of models that do not name one
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -3422,11 +3423,18 @@ def _output_log_expression(python_path: Path, log_path: Path) -> str:
     return f"Path({str(log_absolute)!r})"
 
 
-def generate_python_script(model_path: Path, python_path: Path, log_path: Path) -> None:
-    """Write a standalone PyNite Python script for a MyFEM JSON model."""
+def generate_python_script(
+    model_path: Path, python_path: Path, log_path: Path, solver: str = "pynite"
+) -> None:
+    """Write a standalone PyNite Python script for a MyFEM JSON model.
+
+    ``solver`` is used if the model does not name one.
+    """
     data = json.loads(model_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise TypeError("The model JSON must contain a top-level object")
+    if solver != "pynite" and "solver" not in data.get("analysis", {}):
+        data["analysis"] = {"order": 1, **data.get("analysis", {}), "solver": solver}
     data = _normalize_model_data(data)
     data = _ensure_precision(data)
     data = _ensure_default_combination(data)
@@ -3458,9 +3466,14 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
     python_path.write_text(source, encoding="utf-8")
 
 
-def generate_and_run(model_path: Path, python_path: Path, log_path: Path) -> None:
-    """Generate a standalone PyNite script and run it to write the result log."""
-    generate_python_script(model_path, python_path, log_path)
+def generate_and_run(
+    model_path: Path, python_path: Path, log_path: Path, solver: str = "pynite"
+) -> None:
+    """Generate a standalone PyNite script and run it to write the result log.
+
+    ``solver`` is used if the model does not name one.
+    """
+    generate_python_script(model_path, python_path, log_path, solver)
     result = subprocess.run([sys.executable, str(python_path)], check=False)
     if result.returncode != 0:
         prefix = "CALCULATION FAILED: "

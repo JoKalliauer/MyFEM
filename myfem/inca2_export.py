@@ -9,6 +9,7 @@
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Writes INCA2 files with extreme forces, materials,
 #   and the bars of circles instead of DXF files
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Marks concrete, so that INCA2 can design, and takes bars
 
 """Write cross sections with their extreme internal forces as INCA2 files.
 
@@ -54,6 +55,16 @@ class LoadCase:
     N: float
     My: float
     Mz: float
+
+
+@dataclass(frozen=True)
+class Bar:
+    """A bar at y and z in m from the centroid of the concrete, with cm²."""
+
+    y: float
+    z: float
+    area: float
+    group: int = 1
 
 
 @dataclass(frozen=True)
@@ -121,15 +132,28 @@ def prepare_sections(
     return found, skipped
 
 
-def inca2_file(item: Inca2Section, design: ConcreteDesign) -> bytes:
-    """Return the INCA2 file with design values of the materials and forces."""
+def inca2_file(
+    item: Inca2Section,
+    design: ConcreteDesign,
+    bars: tuple[Bar, ...] = (),
+    ratios: tuple[float, float] = (10, 0.5),
+) -> bytes:
+    """Return the INCA2 file with design values of the materials and forces.
+
+    ``bars`` replaces the bars of the shape, measured from its centroid. INCA2 can
+    design each of their groups, which are numbered from 1. ``ratios`` are the largest
+    and smallest reinforcement ratio of such a design in %.
+    """
     if design.load_factor <= 0:
         raise ValueError("The load factor must be positive.")
     y0, z0 = shape_centroid(item.shape)
     outlines = shape_outlines(item.shape)
     if item.shape["type"] == "circle":
         outlines = [_with_circle_area(outlines[0], item.shape["d"])]
-    bars = bar_points(item.shape)
+    if not bars and "bar_d" in item.shape:
+        area = math.pi * item.shape["bar_d"] ** 2 / 4 * 1e4  # cm²
+        bars = tuple(Bar(y, z, area) for y, z in bar_points(item.shape))
+    groups = max((bar.group for bar in bars), default=1)
     strength = float(design.steel.split()[-1]) * 1000 / _GAMMA_S
     materials = [_steel(f"{design.steel}, design values", strength, _STEEL_E)]
     if item.concrete == "":
@@ -152,20 +176,19 @@ def inca2_file(item: Inca2Section, design: ConcreteDesign) -> bytes:
             struct.pack(f"<i3dii{len(outline)}i", 1, 0, 0, 0, 1, len(outline), *corners)
         )
         points += [(y - y0, z - z0, 0.0, 0) for y, z in outline]
-    if bars:
-        area = math.pi * item.shape["bar_d"] ** 2 / 4 * 1e4  # cm²
-        points += [(y, z, area, 1) for y, z in bars]
+    points += [(bar.y, bar.z, bar.area, bar.group) for bar in bars]
     data.append(struct.pack("<i", len(points)))
     data += [struct.pack("<3di", *point) for point in points]
-    # Group 0 are the corners; the bars of group 1 have the first material.
-    data.append(struct.pack("<i3di3di", 2, 0, 0, 0, -1, 0, 0, 0, 0))
+    # Group 0 are the corners; the bars of all others have the first material.
+    data.append(struct.pack("<i3di", groups + 1, 0, 0, 0, -1))
+    data += [struct.pack("<3di", 0, 0, 0, 0)] * groups
     data += [struct.pack("<i", len(materials)), *materials]
     data.append(struct.pack("<i", len(item.cases)))
     for case in item.cases:
         forces = (value * design.load_factor for value in (case.N, case.My, case.Mz))
         data.append(struct.pack("<3di2d", *forces, _LOAD_POINT, 0, 0))
     # Limits of the strains and the reinforcement ratio, then default settings.
-    settings = (*limits, _STEEL_LIMIT, 10, 0.5, 0.5, 1, -5, 100)
+    settings = (*limits, _STEEL_LIMIT, *ratios, 0.5, 1, -5, 100)
     if item.concrete == "":
         settings = (*settings[:7], -_STEEL_LIMIT, 100)
     data.append(struct.pack("<9d92x3i64x", *settings, 1, 10, 1))
@@ -236,7 +259,7 @@ def _concrete(grade: str, alpha_cc: float) -> tuple[tuple[float, float], bytes]:
     curve = [-stress, -yielding, exponent, -stress, -yielding - 5, -stress]
     tension = [0.0, 0.0, exponent, 0.0, 5.0, 0.0]
     name = f"{grade.rstrip('/')}, design values"
-    return (-ultimate, -yielding), _material(name, curve, tension)
+    return (-ultimate, -yielding), _material(name, curve, tension, concrete=True)
 
 
 def _steel(name: str, strength: float, stiffness: float) -> bytes:
@@ -247,10 +270,13 @@ def _steel(name: str, strength: float, stiffness: float) -> bytes:
     return _material(name, turned, curve)
 
 
-def _material(name: str, compression: list[float], tension: list[float]) -> bytes:
-    text = name.encode("cp1252", "replace")[:41]
+def _material(
+    name: str, compression: list[float], tension: list[float], concrete: bool = False
+) -> bytes:
+    """Return a material; INCA2 only designs sections with one marked as concrete."""
+    text = name.encode("cp1252", "replace")[:40]
     values = [*compression, 0, 0, 0, 0, *tension, 0, 0, 0, 1, 2.5, 1, *[0.0] * 8]
-    return struct.pack("<B41s5B30d", len(text), text, 0, 2, 0, 0, 0, *values)
+    return struct.pack("<B40s6B30d", len(text), text, concrete, 0, 2, 0, 0, 0, *values)
 
 
 def _with_circle_area(outline: list[Point], diameter: float) -> list[Point]:

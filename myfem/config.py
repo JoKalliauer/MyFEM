@@ -14,6 +14,7 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Stores the grid spacing
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Stores the font of the script window
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Stores the limit of variable loads for second-order theory
+# 2026-12-25 18:19 CET: Claude Opus 5.6: Stores the solver and the programs of extensions
 
 """Load and save MyFEM user configuration."""
 
@@ -52,6 +53,12 @@ class UserConfig:
     # Largest number of loads that can act or be absent for second-order theory; each
     # one doubles the number of load combinations.
     second_order_loads: int = DEFAULT_VARIABLE_LOADS
+    # Solver of models without ``analysis solver=``; "iq100" needs an extension.
+    solver: Literal["pynite", "analytic", "iq100"] = "pynite"
+    # Folder with the extensions; empty looks next to the folder of MyFEM.
+    extensions_folder: str = ""
+    # Programs that the extensions use, by the id of the extension.
+    programs: dict[str, str] = field(default_factory=dict)
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -91,6 +98,11 @@ def load_user_config(path: Path) -> UserConfig:
         or not 1 <= variable <= MAX_VARIABLE_LOADS
     ):
         variable = DEFAULT_VARIABLE_LOADS
+    solver = data.get("analysis", {}).get("solver")
+    folder = data.get("extensions", {}).get("folder")
+    programs = data.get("extensions", {}).get("programs", {})
+    if not isinstance(programs, dict):
+        programs = {}
     angle_unit = data.get("input", {}).get("angle_unit")
     return UserConfig(
         angle_unit=angle_unit if angle_unit in ("deg", "gon", "tau") else "rad",
@@ -101,6 +113,9 @@ def load_user_config(path: Path) -> UserConfig:
         script_font=font if font in SCRIPT_FONTS else "",
         script_font_size=size,
         second_order_loads=variable,
+        solver=solver if solver in ("analytic", "iq100") else "pynite",
+        extensions_folder=folder if isinstance(folder, str) else "",
+        programs={key: v for key, v in programs.items() if isinstance(v, str)},
         hidden_parts=[item for item in hidden if isinstance(item, str)],
         recent_files=recent_paths[:10],
     )
@@ -123,6 +138,16 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
         "",
         "[analysis]",
         f"second_order_loads = {config.second_order_loads}",
+        f"solver = {json.dumps(config.solver)}",
+        "",
+        "[extensions]",
+        f"folder = {json.dumps(config.extensions_folder, ensure_ascii=False)}",
+        "",
+        "[extensions.programs]",
+        *(
+            f"{json.dumps(key)} = {json.dumps(value, ensure_ascii=False)}"
+            for key, value in sorted(config.programs.items())
+        ),
         "",
         "[view]",
         f"hidden = {json.dumps(config.hidden_parts, ensure_ascii=False)}",
