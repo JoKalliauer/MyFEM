@@ -42,6 +42,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
 2026-12-25 07:50 CET: Claude Opus 5.6: Documented relevant combinations and frames from right to left
+2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 -->
 
 # MyFEM
@@ -75,7 +76,7 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
                    |
           +--------+--------+
           |                 |
-       PyNite         IQ100 (planned)
+  PyNite, analytical  IQ100 (planned)
           |                 |
           +--------+--------+
                    |
@@ -84,8 +85,9 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
              GUI / Export
 ```
 
-PyNite is the only solver implemented so far. IQ100 is planned as a second
-solver and is not implemented yet.
+PyNite is the default solver. MyFEM also has its own [analytical solver](./docs/mfs/analysis.md#analytical-solver),
+which needs no finite elements and writes the formulas of the internal forces. IQ100 is planned and is
+not implemented yet.
 
 ## Installation
 
@@ -215,6 +217,8 @@ and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding) or a
 Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 **Analysis > Plastic hinge analysis** calculates
 [plastic hinges and the collapse load](./docs/mfs/analysis.md#plastic-hinges-and-collapse-load).
+**Analysis > Analytical solver** calculates
+[exactly and with formulas](./docs/mfs/analysis.md#analytical-solver).
 **Analysis > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
 and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.

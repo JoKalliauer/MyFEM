@@ -18,6 +18,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
 2026-12-25 02:52 CET: Claude Opus 5.6: Mentions model RuckZuck and the height of diagrams
 2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
+2026-12-25 08:09 CET: Claude Opus 5.6: Corrects local y of beams that run right-to-left in the x-y plane
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -53,8 +54,10 @@ normal to it; for beams in the x-y plane, y lies in the plane and z is normal to
 
 `FX`, `FY`, and `FZ` are global directions; `Fy` and `Fz` are the local axes of the beam.
 In the x-z plane, `Fz` is perpendicular to the beam and positive towards the reference
-fiber. In the x-y plane, `Fy` is perpendicular to the beam; for a beam directed
-left-to-right, it is positive upwards. Reversing the beam reverses these directions.
+fiber. Reversing the beam reverses this direction. In the x-y plane, `Fy` is perpendicular
+to the beam and positive upwards, for beams in both directions; local z then points away
+from the viewer for a beam directed right-to-left, so its `Mz` changes the sign. For a
+vertical beam, `Fy` is positive to the left if it runs upwards, else to the right.
 
 Values refer to the true beam length. With `reference=projected`, they refer to
 `length * sin(angle between beam and load)`.

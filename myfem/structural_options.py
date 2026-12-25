@@ -20,6 +20,7 @@
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Validates the drawing of shear forces
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Contains is_planar, which script.py had before
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 
 """Shared validation of optional structural model fields.
 
@@ -196,6 +197,36 @@ def analysis_order(
             data.get("beams", []), data.get("sections", []), "Second-order analysis"
         )
     return int(order)
+
+
+def analysis_solver(data: dict[str, object]) -> str:
+    """Return the validated solver of a model: ``pynite`` or ``analytic``."""
+    solver = _analysis_options(data).get("solver", "pynite")
+    if solver not in ("pynite", "analytic"):
+        raise ValueError("The analysis solver must be pynite or analytic")
+    if solver == "analytic":
+        beams = data.get("beams", [])
+        require_explicit_sections(
+            beams, data.get("sections", []), "The analytical solver"
+        )
+        options = data.get("analysis", {})
+        for used, text in (
+            (data.get("envelopes"), "envelopes"),
+            (data.get("imperfections"), "imperfections"),
+            (data.get("influence_lines"), "influence lines"),
+            (options.get("buckling_modes"), "buckling modes"),
+            (options.get("plastic"), "plastic hinges"),
+            (
+                any(beam.get(flag) for beam in beams for flag in AXIAL_FLAGS),
+                "beams that act in tension or compression only",
+            ),
+            (any("section_end" in beam for beam in beams), "varying cross sections"),
+        ):
+            if used:
+                raise ValueError(
+                    f"The analytical solver does not support {text}. Use solver=pynite"
+                )
+    return solver
 
 
 def buckling_mode_count(data: dict[str, object]) -> int:
@@ -393,10 +424,11 @@ def validate_strain_loads(data: dict[str, object]) -> None:
                 f"material {beam['material']!r}"
             )
         require_explicit_sections([beam], data.get("sections", []), f"{name} load")
-        if analysis_order(data) == 2:
+        if analysis_order(data) == 2 and analysis_solver(data) == "pynite":
             raise ValueError(
                 f"{name} loads need a first-order analysis (order=1): PyNite's "
-                "P-Delta analysis would use a wrong axial force"
+                "P-Delta analysis would use a wrong axial force. solver=analytic "
+                "supports them"
             )
 
 
@@ -602,11 +634,11 @@ def _analysis_options(data: dict[str, object]) -> dict[str, object]:
     if (
         not isinstance(analysis, dict)
         or "order" not in analysis
-        or not set(analysis) <= {"order", "buckling_modes", "plastic"}
+        or not set(analysis) <= {"order", "buckling_modes", "plastic", "solver"}
     ):
         raise TypeError(
             "Model analysis must be an object with the field 'order' and "
-            "optionally 'buckling_modes' and 'plastic'"
+            "optionally 'buckling_modes', 'plastic', and 'solver'"
         )
     return analysis
 

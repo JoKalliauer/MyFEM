@@ -38,6 +38,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Prints which loads give the extreme values of envelopes
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -61,6 +62,7 @@ from myfem.section_shapes import section_warnings
 from myfem.structural_options import (
     STRAIN_LOADS,
     analysis_order,
+    analysis_solver,
     buckling_mode_count,
     plastic_analysis,
     validate_beam_options,
@@ -3128,6 +3130,31 @@ if __name__ == "__main__":
 ''')
 
 
+ANALYTIC_TEMPLATE = Template(
+    """# AI created the file
+# Author: MyFEM
+# Created: $created_date
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# $created_time: MyFEM: Generated from a MyFEM JSON model
+
+\"\"\"Analytical solution of a MyFEM model. It needs the MyFEM package.\"\"\"
+
+from pathlib import Path
+
+from myfem.analytic import run_json
+
+MODEL_DATA = $model_data
+MODEL_WARNINGS = $model_warnings
+OUTPUT_LOG = $output_log
+
+if __name__ == "__main__":
+    run_json(MODEL_DATA, MODEL_WARNINGS, OUTPUT_LOG)
+"""
+)
+
+
 class CalculationError(RuntimeError):
     """The solver could not produce a valid result for the model."""
 
@@ -3410,6 +3437,16 @@ def generate_python_script(model_path: Path, python_path: Path, log_path: Path) 
 
     now = datetime.now().astimezone()
     model_data = json.dumps(data, allow_nan=False, separators=(",", ":"))
+    if analysis_solver(data) == "analytic":
+        source = ANALYTIC_TEMPLATE.substitute(
+            created_date=now.strftime("%Y-%m-%d"),
+            created_time=now.strftime("%Y-%m-%d %H:%M %Z"),
+            output_log=_output_log_expression(python_path, log_path),
+            model_data=repr(model_data),
+            model_warnings=repr(warnings),
+        )
+        python_path.write_text(source, encoding="utf-8")
+        return
     source = PYTHON_TEMPLATE.substitute(
         created_date=now.strftime("%Y-%m-%d"),
         created_time=now.strftime("%Y-%m-%d %H:%M %Z"),

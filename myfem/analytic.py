@@ -1,0 +1,874 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-25
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Solves frames with the exact solution of the beam equations
+
+"""Analytical solver: frames from the exact solution of the beam equations.
+
+Along a beam, the displacements and internal forces are one vector y that follows
+``y' = A y + b`` with constant A and linear b. The matrix exponential solves this
+exactly, so a beam needs no finite elements, also with second-order theory, shear
+strains, and elastic bedding. The unknowns are the displacements of the nodes.
+
+It does not use PyNite and is therefore an independent check of it. The results also
+contain the formulas of the internal forces.
+"""
+
+import json
+import math
+from dataclasses import dataclass
+from itertools import pairwise
+from pathlib import Path
+from typing import TextIO
+
+import numpy as np
+from scipy.linalg import eigvalsh, expm
+from scipy.optimize import brentq
+
+from myfem.distributed_loads import beam_axes
+from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS, analysis_order
+
+FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
+_MAX_ITERATIONS = 100
+# Growth of the solution in one part. Clamped at both ends, it buckles at 2 pi, so the
+# sign of the global stiffness alone shows whether a load is critical.
+_MAX_ARGUMENT = 3.0
+_STEPS = 16  # Places of a part between which extremes are searched
+_VARYING_PIECES = 8  # Pieces of a part whose axial force varies
+# State: displacements 0 to 5, internal forces 6 to 11, loads per length 12, 13
+_SIZE = 14
+
+
+class AnalyticError(ValueError):
+    """The structure cannot be calculated; the message explains why."""
+
+
+@dataclass
+class _Part:
+    """A piece of a beam without point loads inside, in local axes."""
+
+    beam: str
+    start: float
+    length: float
+    flexibility: np.ndarray
+    strain: np.ndarray
+    bedding: np.ndarray
+    loads: np.ndarray  # Six loads per length at the start (row 0) and end (row 1)
+    # Unknowns that move the ends, and the matrix from them to both ends
+    used: np.ndarray | None = None
+    place: np.ndarray | None = None
+    axial: tuple[float, float, float] = (0.0, 0.0, 0.0)  # At the start, middle, and end
+    pieces: list[tuple[float, np.ndarray]] | None = None
+    state: np.ndarray | None = None  # At the start
+
+    def generator(self, axial: float) -> np.ndarray:
+        """Return A, extended by the loads, for an axial force."""
+        result = np.zeros((_SIZE, _SIZE))
+        result[:6, 6:12] = np.diag(self.flexibility)
+        result[:6, 12] = self.strain
+        result[1, 5], result[2, 4] = 1.0, -1.0
+        result[6:12, :6] = self.bedding
+        # Shear forces act across the undeformed beam. Second-order theory adds the
+        # moment of the axial force and its part across the deformed beam.
+        result[10, 8], result[11, 7] = 1.0, -1.0
+        if axial:
+            for move, turn, shear, moment, sign in (
+                (2, 4, 8, 10, 1),
+                (1, 5, 7, 11, -1),
+            ):
+                soft = self.flexibility[move]
+                slope = np.zeros(_SIZE)
+                slope[turn], slope[shear] = -sign, soft
+                slope /= 1 + axial * soft
+                result[move] = slope
+                result[moment] -= sign * axial * slope
+        result[6:12, 12] = -self.loads[0]
+        result[6:12, 13] = -(self.loads[1] - self.loads[0]) / self.length
+        result[13, 12] = 1.0
+        return result
+
+    def prepare(self, second_order: bool) -> None:
+        """Divide the part if its axial force varies, and set the equations."""
+        first, middle, last = self.axial if second_order else (0.0, 0.0, 0.0)
+        size = max(abs(first), abs(middle), abs(last))
+        if max(abs(first - middle), abs(last - middle)) <= 1e-12 * size:
+            self.pieces = [(self.length, self.generator(middle))]
+            return
+        step = self.length / _VARYING_PIECES
+        self.pieces = []
+        for index in range(_VARYING_PIECES):
+            # Magnus expansion of fourth order with two Gauss points
+            one, two = (
+                self.generator(self._axial_at((index + 0.5 + shift) * step))
+                for shift in (-math.sqrt(3) / 6, math.sqrt(3) / 6)
+            )
+            twist = math.sqrt(3) / 12 * step * (two @ one - one @ two)
+            self.pieces.append((step, (one + two) / 2 + twist))
+
+    def _axial_at(self, place: float) -> float:
+        """Return the quadratic curve through the three axial forces."""
+        first, middle, last = self.axial
+        share = place / self.length
+        return (
+            first * (1 - share) * (1 - 2 * share)
+            + middle * 4 * share * (1 - share)
+            + last * share * (2 * share - 1)
+        )
+
+    def transfer(self, place: float) -> np.ndarray:
+        """Return the matrix from the state at the start to the one at a place."""
+        result = np.eye(_SIZE)
+        for size, matrix in self.pieces:
+            step = min(size, place)
+            if step <= 0:
+                break
+            result = expm(step * matrix) @ result
+            place -= size
+        return result
+
+    def stiffness(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the forces on both ends: a matrix for their displacements, and loads."""
+        whole = self.transfer(self.length)
+        loads = whole[:12, 12]
+        inverse = np.linalg.inv(whole[:6, 6:12])
+        # Internal forces at the start from the displacements of both ends
+        start = np.hstack([-inverse @ whole[:6, :6], inverse])
+        start_loads = -inverse @ loads[:6]
+        end = whole[6:12, 6:12] @ start
+        end[:, :6] += whole[6:12, :6]
+        end_loads = whole[6:12, 6:12] @ start_loads + loads[6:]
+        return np.vstack([-start, end]), np.concatenate([-start_loads, end_loads])
+
+    def set_state(self, unknowns: np.ndarray, ends: tuple[np.ndarray, ...]) -> None:
+        """Set the state at the start from the displacements."""
+        stiffness, loads = ends
+        moved = self.place @ unknowns[self.used]
+        forces = -(stiffness[:6] @ moved + loads[:6])
+        self.state = np.concatenate([moved[:6], forces, [1.0, 0.0]])
+
+    def at(self, place: float) -> np.ndarray:
+        return (self.transfer(place) @ self.state)[:12]
+
+    def slope(self, place: float) -> np.ndarray:
+        """Return the derivative of the state at a place."""
+        state, end = self.transfer(place) @ self.state, 0.0
+        for size, matrix in self.pieces:
+            end += size
+            if place <= end * (1 + 1e-12):
+                break
+        return (matrix @ state)[:12]
+
+
+class Frame:
+    """A model of one load combination, solved exactly."""
+
+    def __init__(
+        self, data: dict[str, object], factors: dict[str, float], axial: float = 0.0
+    ) -> None:
+        """Solve the model; ``axial`` is an expected size of the axial forces."""
+        self.data, self.factors, self._axial = data, factors, axial
+        self.second_order = analysis_order(data) == 2
+        self.axes = {
+            name: np.array(axes, dtype=float) for name, axes in beam_axes(data).items()
+        }
+        self.materials = {item["id"]: item for item in data["materials"]}
+        self.sections = {item["id"]: item for item in data["sections"]}
+        self.count = 0
+        self._size: float | None = None
+        self.nodes: dict[str, np.ndarray] = {}  # Unknowns to global displacements
+        self.known: dict[int, float] = {}
+        self.springs: dict[int, float] = {}
+        self.turned: dict[str, np.ndarray] = {}
+        self._pushes: list[tuple[np.ndarray, np.ndarray]] = []
+        self._add_nodes()
+        self.parts: dict[str, list[_Part]] = {}
+        # Rows that select unknowns are completed when their number is known.
+        self._rows: list[tuple[_Part, dict, dict]] = []
+        self._ends: list[tuple[dict, np.ndarray]] = []
+        for beam in data["beams"]:
+            self._add_beam(beam)
+        self._complete()
+        self._solve()
+
+    def _add_nodes(self) -> None:
+        supports = {support["node"]: support for support in self.data["supports"]}
+        self._node_maps: dict[str, dict[int, np.ndarray]] = {}
+        for node in self.data["nodes"]:
+            first = self.count
+            self.count += 6
+            turn = np.eye(6)
+            support = supports.get(node["id"])
+            if support is not None:
+                axes = _support_axes(support)
+                if axes is not None:
+                    turn = np.kron(np.eye(2), axes.T)
+                    self.turned[node["id"]] = axes
+                for index, dof in enumerate(GLOBAL_DOFS):
+                    if dof in support.get("springs", {}):
+                        self.springs[first + index] = support["springs"][dof]
+                    elif support[dof]:
+                        moved = support.get("displacements", {}).get(dof, 0.0)
+                        self.known[first + index] = moved
+            for dof in node.get("held_rotations", []):
+                self.known.setdefault(first + GLOBAL_DOFS.index(dof), 0.0)
+            self._node_maps[node["id"]] = {
+                first + index: turn[:, index] for index in range(6)
+            }
+
+    def _cases(self, beam: str | None = None) -> list[tuple[dict, float]]:
+        """Return the acting loads with their factors, of a beam or of all."""
+        return [
+            (load, float(self.factors[load["case"]]))
+            for load in self.data["loads"]
+            if self.factors.get(load["case"])
+            and (beam is None or load.get("beam") == beam)
+        ]
+
+    def _add_beam(self, beam: dict) -> None:
+        name, length, axes = beam["id"], beam["length"], self.axes[beam["id"]]
+        material = self.materials[beam["material"]]
+        section = self.sections[beam["section"]]
+        turn = np.kron(np.eye(2), axes)
+        own = self._cases(name)
+        flexibility = _flexibility(material, section)
+        strain = _strains(own, material, section)
+        bedding = _bedding(beam, axes)
+        spread = self._spread_loads(own, material, section, axes, length)
+
+        cuts = {0.0, length}
+        for load, _ in own:
+            if load["type"] == "beam_point":
+                cuts.add(load["position"])
+        for begin, end, _, _ in spread:
+            cuts |= {begin, end}
+        places = [0.0]
+        for place in sorted(cuts):
+            if place - places[-1] > 1e-9 * length:
+                places.append(place)
+        places[-1] = length
+        places = self._refined(places, flexibility, bedding)
+
+        ends = []
+        for node, key in (
+            ("node_start", "releases_start"),
+            ("node_end", "releases_end"),
+        ):
+            rows = {
+                unknown: turn @ column
+                for unknown, column in self._node_maps[beam[node]].items()
+            }
+            for dof in beam.get(key, []):
+                index = LOCAL_DOFS.index(dof)
+                for column in rows.values():
+                    column[index] = 0.0
+                rows[self.count] = np.eye(6)[index]
+                self.count += 1
+            ends.append(rows)
+        chain = [ends[0]]
+        for _ in places[1:-1]:
+            chain.append({self.count + index: np.eye(6)[index] for index in range(6)})
+            self.count += 6
+        chain.append(ends[1])
+
+        for load, factor in own:
+            if load["type"] == "beam_point":
+                index = int(np.argmin(np.abs(np.array(places) - load["position"])))
+                vector = turn @ _unit(load["direction"]) * load["value"] * factor
+                self._ends.append((chain[index], vector))
+        self.parts[name] = []
+        for index, (begin, end) in enumerate(pairwise(places)):
+            loads = np.zeros((2, 6))
+            for start, stop, one, two in spread:
+                if start <= (begin + end) / 2 <= stop:
+                    for row, place in enumerate((begin, end)):
+                        share = (place - start) / (stop - start)
+                        loads[row, :3] += one + share * (two - one)
+            part = _Part(name, begin, end - begin, flexibility, strain, bedding, loads)
+            self.parts[name].append(part)
+            self._rows.append((part, chain[index], chain[index + 1]))
+
+    def _spread_loads(
+        self, own: list, material: dict, section: dict, axes: np.ndarray, length: float
+    ) -> list[tuple[float, float, np.ndarray, np.ndarray]]:
+        """Return loads per length as start, end, and local forces at both."""
+        result = []
+        for load, factor in own:
+            if load["type"] == "beam_distributed":
+                direction = load["direction"]
+                vector = _unit(direction)[:3]
+                if direction[1].isupper():
+                    vector = axes @ vector
+                result.append(
+                    (
+                        load["position_start"],
+                        load["position_end"],
+                        vector * load["value_start"] * factor,
+                        vector * load["value_end"] * factor,
+                    )
+                )
+        for load, factor in self._cases():
+            if load["type"] == "self_weight":
+                weight = load["factor"] * material["rho"] * section["A"] * factor
+                vector = axes @ _unit(load["direction"])[:3] * weight
+                result.append((0.0, length, vector, vector))
+        return result
+
+    def _load_size(self) -> float:
+        """Return the sum of all forces, which axial forces rarely exceed."""
+        size = self._axial
+        for load, factor in self._cases():
+            if load["type"] in ("node", "beam_point") and load["direction"][0] == "F":
+                size += abs(load["value"] * factor)
+        for beam in self.data["beams"]:
+            for begin, end, one, two in self._spread_loads(
+                self._cases(beam["id"]),
+                self.materials[beam["material"]],
+                self.sections[beam["section"]],
+                self.axes[beam["id"]],
+                beam["length"],
+            ):
+                size += float(np.abs(one).sum() + np.abs(two).sum()) / 2 * (end - begin)
+        return size
+
+    def _refined(
+        self, places: list[float], flexibility: np.ndarray, bedding: np.ndarray
+    ) -> list[float]:
+        """Divide long parts, so that the exponentials neither overflow nor buckle."""
+        growth = 0.0
+        if bedding.any():
+            matrix = np.zeros((12, 12))
+            matrix[:6, 6:] = np.diag(flexibility)
+            matrix[1, 5], matrix[2, 4], matrix[10, 8], matrix[11, 7] = 1, -1, 1, -1
+            matrix[6:, :6] = bedding
+            growth = np.abs(np.linalg.eigvals(_balanced(matrix))).max()
+        if self.second_order:
+            if self._size is None:
+                self._size = self._load_size()
+            growth += math.sqrt(self._size * max(flexibility[4], flexibility[5]))
+        result = places[:1]
+        for begin, end in pairwise(places):
+            count = max(1, math.ceil((end - begin) * growth / _MAX_ARGUMENT))
+            if count > 1000:
+                raise AnalyticError(
+                    "The loads or the bedding are too large for the bending stiffness"
+                )
+            result += [begin + (end - begin) * i / count for i in range(1, count + 1)]
+        return result
+
+    def _complete(self) -> None:
+        def matrix(rows: dict[int, np.ndarray]) -> np.ndarray:
+            result = np.zeros((6, self.count))
+            for unknown, column in rows.items():
+                result[:, unknown] = column
+            return result
+
+        for part, first, last in self._rows:
+            part.used = np.array([*first, *last])
+            part.place = np.zeros((12, len(part.used)))
+            for index, column in enumerate(first.values()):
+                part.place[:6, index] = column
+            for index, column in enumerate(last.values(), len(first)):
+                part.place[6:, index] = column
+        self.nodes = {name: matrix(rows) for name, rows in self._node_maps.items()}
+        self.loads = np.zeros(self.count)
+        for rows, vector in self._ends:
+            self.loads += matrix(rows).T @ vector
+        for load, factor in self._cases():
+            if load["type"] == "node":
+                vector = _unit(load["direction"]) * load["value"] * factor
+                self.loads += self.nodes[load["node"]].T @ vector
+
+    def _all_parts(self) -> list[_Part]:
+        return [part for parts in self.parts.values() for part in parts]
+
+    def _solve(self) -> None:
+        free = np.array(
+            [i for i in range(self.count) if i not in self.known], dtype=int
+        )
+        previous = None
+        for _ in range(_MAX_ITERATIONS):
+            matrix = np.zeros((self.count, self.count))
+            right = self.loads.copy()
+            for unknown, stiffness in self.springs.items():
+                matrix[unknown, unknown] += stiffness
+            ends = []
+            for part in self._all_parts():
+                part.prepare(self.second_order and previous is not None)
+                stiffness, loads = part.stiffness()
+                ends.append((stiffness, loads))
+                small, used = part.place, part.used
+                matrix[np.ix_(used, used)] += small.T @ stiffness @ small
+                right[used] -= small.T @ loads
+            unknowns = np.zeros(self.count)
+            for index, value in self.known.items():
+                unknowns[index] = value
+            reduced = matrix[np.ix_(free, free)]
+            if len(free):
+                self._check(reduced, previous is not None)
+                unknowns[free] = np.linalg.solve(
+                    reduced, right[free] - matrix[free] @ unknowns
+                )
+            for part, end in zip(self._all_parts(), ends, strict=True):
+                part.set_state(unknowns, end)
+            self.unbalanced = matrix @ unknowns - right
+            for unknown, stiffness in self.springs.items():
+                self.unbalanced[unknown] -= stiffness * unknowns[unknown]
+            axial = np.array(
+                [
+                    [part.at(place)[6] for place in (0.0, part.length / 2, part.length)]
+                    for part in self._all_parts()
+                ]
+            )
+            if not self.second_order:
+                return
+            size = max(float(np.abs(axial).max()), 1e-9)
+            if previous is not None and np.abs(axial - previous).max() <= 1e-10 * size:
+                self._size = size
+                return
+            previous = axial
+            for part, values in zip(self._all_parts(), axial, strict=True):
+                # Rounding errors shall not look like a small axial force.
+                part.axial = tuple(
+                    0.0 if abs(value) <= 1e-9 * size else float(value)
+                    for value in values
+                )
+        raise AnalyticError("Second-order theory found no equilibrium")
+
+    def _check(self, matrix: np.ndarray, loaded: bool) -> None:
+        """Reject mechanisms and loads above the critical load."""
+        diagonal = np.sqrt(np.abs(np.diag(matrix)))
+        if not diagonal.all():
+            raise AnalyticError("The structure is unstable: it can move freely")
+        smallest = eigvalsh(
+            matrix / np.outer(diagonal, diagonal), subset_by_index=[0, 0]
+        )[0]
+        if smallest > 1e-11:
+            return
+        if loaded:
+            raise AnalyticError(
+                "The loads exceed the critical load, so second-order theory has no "
+                "stable equilibrium"
+            )
+        raise AnalyticError("The structure is unstable: it can move freely")
+
+    def longest(self) -> float:
+        """Return the largest argument of the functions that second order causes."""
+        if not self.second_order:
+            return 0.0
+        return max(
+            part.length * math.sqrt(self._size * max(part.flexibility[4:]))
+            for part in self._all_parts()
+        )
+
+    def largest_axial(self) -> float:
+        """Return the largest axial force of second-order theory."""
+        return self._size or 0.0
+
+    def _located(self, beam: str, position: float, behind: bool) -> tuple[_Part, float]:
+        """Return the part and the place in it just before or behind a position."""
+        parts = self.parts[beam]
+        gap = 1e-9 * (parts[-1].start + parts[-1].length)
+        for part in parts:
+            end = part.start + part.length
+            if position < end - gap or (position <= end + gap and not behind):
+                break
+        return part, min(max(position - part.start, 0.0), part.length)
+
+    def state(self, beam: str, position: float, behind: bool = False) -> np.ndarray:
+        """Return local displacements and internal forces at a position of a beam."""
+        part, place = self._located(beam, position, behind)
+        return part.at(place)
+
+    def extremes(self, beam: str, index: int) -> tuple[float, float]:
+        """Return the largest and smallest value of a component of the state."""
+        values = []
+        for part in self.parts[beam]:
+            places = np.linspace(0, part.length, _STEPS + 1)
+            slopes = [part.slope(place)[index] for place in places]
+            values += [part.at(place)[index] for place in places]
+            size = max(map(abs, slopes))
+            for (left, one), (right, two) in pairwise(zip(places, slopes, strict=True)):
+                if one * two < 0 and min(abs(one), abs(two)) > 1e-9 * size:
+                    place = brentq(lambda x, p=part: p.slope(x)[index], left, right)
+                    values.append(part.at(place)[index])
+        return max(values), min(values)
+
+    def reaction(self, node: str) -> np.ndarray:
+        """Return the global forces and moments of a support on the structure."""
+        first = next(iter(self._node_maps[node]))
+        return (
+            self.nodes[node][:, first : first + 6] @ self.unbalanced[first : first + 6]
+        )
+
+
+def solve(data: dict[str, object], factors: dict[str, float]) -> Frame:
+    """Return the exact solution for the factors of the load cases.
+
+    If temperature or displacements cause larger axial forces than the loads, the
+    beams are divided again.
+    """
+    frame = Frame(data, factors)
+    if frame.longest() > 2 * _MAX_ARGUMENT:
+        frame = Frame(data, factors, 2 * frame.largest_axial())
+    if frame.longest() > 2 * _MAX_ARGUMENT:
+        raise AnalyticError("Second-order theory found no equilibrium")
+    return frame
+
+
+def _support_axes(support: dict) -> np.ndarray | None:
+    """Return the axes of an inclined support as rows, or None.
+
+    The global axes are turned about the rotation vector by its length in rad.
+    """
+    rotation = support.get("rotation", {})
+    vector = np.array([rotation.get(dof, 0.0) for dof in GLOBAL_DOFS[3:]])
+    if not vector.any():
+        return None
+    x, y, z = vector
+    return expm(np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])).T
+
+
+def _unit(direction: str) -> np.ndarray:
+    return np.eye(6)["FM".index(direction[0]) * 3 + "XYZ".index(direction[1].upper())]
+
+
+def _flexibility(material: dict, section: dict) -> np.ndarray:
+    """Return the strains, shear strains, twist, and curvatures from unit forces."""
+    areas = [section.get(key) for key in ("A_Vy", "A_Vz")]
+    return np.array(
+        [
+            1 / (material["E"] * section["A"]),
+            *(1 / (material["G"] * area) if area else 0.0 for area in areas),
+            1 / (material["G"] * section["I_T"]),
+            1 / (material["E"] * section["I_yy"]),
+            1 / (material["E"] * section["I_zz"]),
+        ]
+    )
+
+
+def _strains(loads: list, material: dict, section: dict) -> np.ndarray:
+    """Return the strains and curvatures of temperature and prestress."""
+    result = np.zeros(6)
+    for load, factor in loads:
+        if load["type"] == "beam_prestress":
+            result[0] -= factor * load["value"] / (material["E"] * section["A"])
+        elif load["type"] == "beam_temperature":
+            alpha = factor * material["alpha"]
+            result[0] += alpha * load["uniform"]
+            result[4] += alpha * load["gradient_z"]
+            result[5] -= alpha * load["gradient_y"]
+    return result
+
+
+def _bedding(beam: dict, axes: np.ndarray) -> np.ndarray:
+    values = beam.get("bedding", {})
+    result = np.diag([float(values.get(dof, 0.0)) for dof in LOCAL_DOFS])
+    along_global = np.diag([float(values.get(dof, 0.0)) for dof in GLOBAL_DOFS[:3]])
+    result[:3, :3] += axes @ along_global @ axes.T
+    return result
+
+
+def _number(value: float) -> str:
+    text = f"{value:.7g}"
+    mantissa, letter, exponent = text.partition("e")
+    return f"{mantissa}E{int(exponent)}" if letter else text
+
+
+def _sum(terms: list[tuple[float, str]]) -> str:
+    """Return a formula from factors and functions, without negligible terms."""
+    size = max((abs(factor) for factor, _ in terms), default=0.0)
+    text = ""
+    for factor, name in terms:
+        if abs(factor) <= 1e-9 * size or not factor:
+            continue
+        sign = "-" if factor < 0 else "+"
+        shown = _number(abs(factor)) + (f"*{name}" if name else "")
+        text += f" {sign} {shown}" if text else f"{'-' if factor < 0 else ''}{shown}"
+    return text or "0"
+
+
+def _powers(factors: list[float]) -> list[tuple[float, str]]:
+    names = ["", "s", *(f"s^{power}" for power in range(2, len(factors)))]
+    return list(zip(factors, names, strict=False))
+
+
+def formula(
+    part: _Part, index: int, plane: tuple[int, ...], scale: float
+) -> str | None:
+    """Return a component of the state as a formula of s, or None without one.
+
+    ``plane`` are the components that depend on each other: displacement, rotation,
+    shear force, and moment, or displacement and force.
+    """
+    if len(part.pieces) == 1:
+        matrix = part.pieces[0][1] * part.length
+    elif part.bedding.any() or index in (1, 2, 4, 5, 10, 11):
+        return None
+    else:
+        # The axial force only changes moments and deflections across the beam.
+        matrix = part.generator(0.0) * part.length
+    others = [i for i in range(12) if i not in plane]
+    if np.abs(matrix[np.ix_(plane, others)]).max() > 0:
+        return None  # An inclined bedding couples the directions.
+    roots = np.roots(np.poly(_balanced(matrix[np.ix_(plane, plane)])))
+    largest = float(np.abs(roots).max()) if len(roots) else 0.0
+
+    def derivatives(count: int) -> np.ndarray:
+        state, result = part.state.copy(), []
+        for _ in range(count):
+            result.append(state[index])
+            state = matrix @ state
+        return scale * np.array(result)
+
+    # A short part, or first-order theory: a polynomial of the displacements
+    if largest < 0.7:
+        count = 6 if largest < 1e-3 else 14
+        values = derivatives(count)
+        factors = [value / math.factorial(n) for n, value in enumerate(values)]
+        size = max(map(abs, factors)) if factors else 0.0
+        factors = [f if abs(f) > 1e-9 * size else 0.0 for f in factors]
+        return _sum(_powers([f / part.length**n for n, f in enumerate(factors)]))
+
+    # Each function: name, and its value for the n-th derivative at the start
+    functions: list[tuple[str, object]] = []
+    for power, name in enumerate(("", "s", "s^2", "s^3")):
+        functions.append((name, _power_derivative(power)))
+    for root in roots:
+        if abs(root) < 1e-3 * largest or root.imag < -1e-9 * largest:
+            continue
+        real, wave = root.real / part.length, root.imag / part.length
+        growing = abs(root.real) > 1e-6 * largest
+        waving = abs(root.imag) > 1e-6 * largest
+        front = f"exp({_number(real)}*s)" if growing else ""
+        for name, factor in (("cos", 1.0), ("sin", -1j)):
+            if not waving and name == "sin":
+                continue
+            wave_text = f"{name}({_number(wave)}*s)" if waving else ""
+            text = "*".join(filter(None, (front, wave_text)))
+            exact = complex(root.real if growing else 0, root.imag if waving else 0)
+            functions.append((text, _exponential_derivative(exact, factor)))
+    count = len(functions)
+    system = np.array([[value(n) for _, value in functions] for n in range(count)])
+    rows = np.abs(system).max(axis=1)
+    factors = np.linalg.solve(system / rows[:, None], derivatives(count) / rows)
+    lengths = [part.length**n for n in range(4)] + [1.0] * (count - 4)
+    return _sum(
+        [
+            (factor / length, name)
+            for factor, length, (name, _) in zip(
+                factors, lengths, functions, strict=True
+            )
+        ]
+    )
+
+
+def _balanced(matrix: np.ndarray) -> np.ndarray:
+    """Scale the forces, so that all entries have a similar size."""
+    half = len(matrix) // 2
+    softness = np.abs(matrix[:half, half:]).max()
+    scale = np.array([1.0] * half + [1 / softness] * half)
+    return matrix * scale[None, :] / scale[:, None]
+
+
+def _power_derivative(power: int):
+    return lambda n: float(math.factorial(power)) if n == power else 0.0
+
+
+def _exponential_derivative(root: complex, factor: complex):
+    return lambda n: (factor * root**n).real
+
+
+def _format(value: float, scale: float, divisor: float = 1000.0) -> str:
+    shown = value / divisor
+    if abs(value) <= 1e-9 * scale or abs(shown) < 0.005:
+        shown = 0.0
+    return f"{shown:.2f}"
+
+
+def write_results(data: dict[str, object], log: TextIO) -> None:
+    """Solve all load combinations and write the results like PyNite's results."""
+    log.write("Analytical solution of the beam equations\n")
+    if analysis_order(data) == 2:
+        log.write("Second-order theory\n")
+    compression = data.get("conventions", {}).get("axial", "tension") == "compression"
+    for combination in data["load_combinations"]:
+        name = combination["id"]
+        frame = solve(data, combination["cases"])
+        _write_combination(frame, name, -1 if compression else 1, log)
+        _write_formulas(frame, name, -1 if compression else 1, log)
+
+
+def _write_combination(frame: Frame, name: str, axial: int, log: TextIO) -> None:
+    data = frame.data
+    limits = {
+        beam: [frame.extremes(beam, index) for index in range(12)]
+        for beam in frame.parts
+    }
+    reactions = {
+        support["node"]: frame.reaction(support["node"]) for support in data["supports"]
+    }
+
+    def scale(first: int, last: int) -> float:
+        inner = [
+            abs(v) for rows in limits.values() for r in rows[first:last] for v in r
+        ]
+        outer = [abs(v) for r in reactions.values() for v in r[first - 6 : last - 6]]
+        return max([*inner, *(outer if first >= 6 else [])], default=0.0)
+
+    force, moment, move = scale(6, 9), scale(9, 12), scale(0, 3)
+    log.write(f"=== RESULTS: {name} ===\n--- Support reactions ---\n")
+    for node, values in reactions.items():
+        entries = [
+            f"{'FM'[i // 3]}{'XYZ'[i % 3]}="
+            + _format(values[i], force if i < 3 else moment)
+            + (" kN" if i < 3 else " kN·m")
+            for i in (0, 2, 1, 3, 4, 5)
+        ]
+        log.write(f"{node}: {', '.join(entries)}\n")
+        if node in frame.turned:
+            turned = np.kron(np.eye(2), frame.turned[node]) @ values
+            entries = [
+                f"{'fm'[i // 3]}{'xyz'[i % 3]}="
+                + _format(value, force if i < 3 else moment)
+                + (" kN" if i < 3 else " kN·m")
+                for i, value in enumerate(turned)
+            ]
+            log.write(f"{node} along its inclined axes: {', '.join(entries)}\n")
+    log.write("--- Beam results ---\n")
+    log.write(
+        "Sign convention: positive on the face towards the beam end, along the local "
+        f"axes; N is positive in {'tension' if axial > 0 else 'compression'}\n"
+    )
+    for beam in data["beams"]:
+        beam_id, length, axes = beam["id"], beam["length"], frame.axes[beam["id"]]
+        log.write(f"{beam_id}:\n  Local axes: ")
+        log.write(
+            ", ".join(
+                f"{letter}=" + " ".join(f"{value + 0.0:.6g}" for value in row.round(9))
+                for letter, row in zip("xyz", axes, strict=True)
+            )
+        )
+        places = _sample_places(frame, beam_id, length)
+        states = [frame.state(beam_id, x * length, behind) for x, behind in places]
+        log.write("\n  Positions: " + ", ".join(f"{x:.6g}" for x, _ in places) + "\n")
+        for index, title in enumerate(FORCES, 6):
+            sign = axial if title == "N" else 1
+            size, unit = (force, "kN") if index < 9 else (moment, "kNm")
+            values = ", ".join(_format(sign * state[index], size) for state in states)
+            pair = sorted(
+                (sign * value for value in limits[beam_id][index]), reverse=True
+            )
+            log.write(f"  {title} diagram: {values} {unit}\n")
+            log.write(
+                f"  {title} max/min: "
+                + " / ".join(_format(value, size) for value in pair)
+                + f" {unit}\n"
+            )
+        log.write(f"  dz max: {_format(limits[beam_id][2][0], move, 0.001)} mm\n")
+        pair = " / ".join(_format(value, move, 0.001) for value in limits[beam_id][1])
+        log.write(f"  dy max/min: {pair} mm\n  Deflection line: ")
+        shape = []
+        for x in (index / 20 for index in range(21)):
+            moved = axes.T @ frame.state(beam_id, x * length)[:3]
+            moved = [
+                0.0 if abs(value) <= 1e-9 * move else 1000 * value for value in moved
+            ]
+            shape.append(" ".join(f"{value + 0.0:.6g}" for value in (x, *moved)))
+        log.write("; ".join(shape) + "\n")
+        _write_bedding(frame, beam, axes, log)
+    log.write("\n")
+
+
+def _write_bedding(frame: Frame, beam: dict, axes: np.ndarray, log: TextIO) -> None:
+    states = [frame.state(beam["id"], beam["length"] * i / 100) for i in range(101)]
+    for direction, stiffness in beam.get("bedding", {}).items():
+        turn = direction[0] == "R"
+        axis = np.eye(3)["xyz".index(direction[1].lower())]
+        if direction[1].isupper():
+            axis = axes @ axis
+        first = 3 if turn else 0
+        values = [stiffness * float(axis @ s[first : first + 3]) / 1000 for s in states]
+        log.write(
+            f"  Bedding {'moment' if turn else 'pressure'} {direction} max/min: "
+            f"{max(values):.2f} / {min(values):.2f} {'kNm/m' if turn else 'kN/m'}\n"
+        )
+
+
+def _sample_places(frame: Frame, beam: str, length: float) -> list[tuple[float, bool]]:
+    """Return 11 equal steps, and both sides of the places of point loads."""
+    result = [(index / 10, False) for index in range(11)]
+    jumps = {
+        load["position"] / length
+        for load, _ in frame._cases(beam)
+        if load["type"] == "beam_point"
+        and 1e-6 * length < load["position"] < (1 - 1e-6) * length
+    }
+    result = [item for item in result if all(abs(item[0] - x) > 1e-9 for x in jumps)]
+    return sorted(result + [(x, behind) for x in jumps for behind in (False, True)])
+
+
+def _write_formulas(frame: Frame, name: str, axial: int, log: TextIO) -> None:
+    """Write the exact functions of the internal forces and deflections."""
+    log.write(f"=== FORMULAS: {name} ===\n")
+    log.write(
+        "s in m from the start of each part; N and V in kN, M and T in kNm, d in mm\n"
+    )
+    along, twist = (0, 6), (3, 9)
+    in_y, in_z = (1, 5, 7, 11), (2, 4, 8, 10)
+    components = (
+        ("N", 6, along, axial / 1000), ("Vy", 7, in_y, 1e-3), ("Vz", 8, in_z, 1e-3),
+        ("T", 9, twist, 1e-3), ("My", 10, in_z, 1e-3), ("Mz", 11, in_y, 1e-3),
+        ("dx", 0, along, 1e3), ("dy", 1, in_y, 1e3), ("dz", 2, in_z, 1e3),
+    )  # fmt: skip
+    states = [
+        np.abs(part.at(place))
+        for part in frame._all_parts()
+        for place in (0, part.length)
+    ]
+    sizes = np.max(states, axis=0)
+    limits = [sizes[:3].max()] * 6 + [sizes[6:9].max()] * 3 + [sizes[9:].max()] * 3
+    for beam, parts in frame.parts.items():
+        for part in parts:
+            start, end = _number(part.start), _number(part.start + part.length)
+            shift = "" if not part.start else f", s = x - {start}"
+            log.write(f"{beam}, x = {start} to {end}{shift}:\n")
+            middle = np.abs(part.at(part.length / 2))
+            missing = []
+            for title, index, plane, scale in components:
+                largest = max(abs(part.state[index]), middle[index])
+                if largest <= 1e-9 * limits[index]:
+                    continue
+                text = formula(part, index, plane, scale)
+                if text is None:
+                    missing.append(title)
+                else:
+                    log.write(f"  {title} = {text}\n")
+            if missing:
+                reason = (
+                    "the axial force varies"
+                    if len(part.pieces) > 1
+                    else "the bedding couples the directions"
+                )
+                log.write(f"  {', '.join(missing)}: no elementary formula, {reason}\n")
+    log.write("\n")
+
+
+def run(data: dict[str, object], warnings: list[str], output: Path) -> None:
+    """Solve a prepared model and write its result file."""
+    with output.open("w", encoding="utf-8") as log:
+        for text in warnings:
+            log.write(f"WARNING: {text}\n")
+        try:
+            write_results(data, log)
+        except AnalyticError as error:
+            log.write(f"CALCULATION FAILED: {error}\n")
+            raise
+
+
+def run_json(text: str, warnings: list[str], output: Path) -> None:
+    """Solve a prepared model from JSON text; used by the generated Python file."""
+    run(json.loads(text), warnings, output)

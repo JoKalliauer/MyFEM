@@ -10,6 +10,7 @@ Last Changes:
 2026-12-22 01:09 CET: Claude Opus 5.6: Documented the reduction of plastic moments by axial forces
 2026-12-22 01:49 CET: Claude Opus 5.6: Names the Analysis menu
 2026-12-25 07:50 CET: Claude Opus 5.6: Refers to the relevant combinations
+2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 )
 
 # `analysis`
@@ -21,6 +22,7 @@ analysis order=1
 analysis order=2
 analysis buckling=3
 analysis order=2 buckling=3
+analysis order=2 solver=analytic
 ```
 
 | Option | Values | Default |
@@ -28,6 +30,7 @@ analysis order=2 buckling=3
 | `order` | `1` or `2` | `1` |
 | `buckling` | number of buckling modes, `0` to `20` | `0` |
 | `plastic` | `true` to calculate plastic hinges and the collapse load | `false` |
+| `solver` | `pynite` or [`analytic`](#analytical-solver) | `pynite` |
 
 At least one option is required and the command may appear once.
 
@@ -50,6 +53,40 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 * Initial imperfections are not added automatically. Use the
   [`imperfection`](imperfection.md) command.
 * PyNite's statics table is only written for first-order analysis.
+
+## Analytical solver
+
+`solver=analytic` solves the differential equations of the beams exactly instead
+of dividing the beams into finite elements. In the GUI, use **Analysis > Analytical solver**.
+The result file then also contains the formulas of the internal forces and of
+the displacements `dx`, `dy`, and `dz` along the local axes:
+
+```text
+=== FORMULAS: SLS ===
+s in m from the start of each part; N and V in kN, M and T in kNm, d in mm
+B1, x = 0 to 6:
+  N = -500
+  Vz = 30 - 10*s
+  My = 30*s - 5*s^2
+```
+
+A new part starts at every point load and at the ends of distributed loads.
+
+* Maxima and minima are exact, also between the printed points.
+* With `order=2`, the influence of the axial force is exact for a constant axial
+  force (sine, cosine, and exponential functions) and practically exact for a varying
+  one. If the axial force has little influence, the formula is a polynomial that agrees
+  within the printed accuracy. If it varies, there is no elementary formula
+  for the bending moments; the values are still calculated.
+* With `order=2`, temperature and prestress are possible, unlike with PyNite.
+* Shear deformation, bedding, springs, releases, inclined supports, and prescribed
+  displacements are supported.
+* Beams beyond the critical load are rejected.
+* Not supported: envelopes, imperfections, influence lines, buckling modes, plastic
+  hinges, beams that act in tension or compression only, varying cross sections, and
+  the assumed default section. MyFEM then names the reason and does not calculate.
+
+"Exact" refers to the beam theory with its assumptions, not to the real structure.
 
 ## Buckling loads and shapes
 

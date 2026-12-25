@@ -60,6 +60,7 @@
 # 2026-12-23 21:32 CET: Claude Opus 5.6: Tests the desktop entry name
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Tests crossing frames and the export of relevant combinations
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 
 import json
 import math
@@ -3155,10 +3156,36 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Second-order analysis (P-Delta)",
         "Buckling analysis",
         "Plastic hinge analysis",
+        "Analytical solver",
         "Imperfections...",
         "Influence lines...",
         "Stiffness matrix...",
     ]
+    _close(window)
+
+
+def test_analytical_solver_is_chosen_in_the_menu(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    beam = (
+        "material M E=210E9 G=81E9 nu=0.3 rho=78500\n"
+        "section S A=0.01 I_yy=1E-4 I_zz=1E-4 I_T=1E-5\n"
+        "node N1 x=0 z=0\nnode N2 x=4 z=0\nbeam B1 N1 N2 material=M section=S"
+    )
+    window.script_editor.setPlainText(f"{beam}\nanalysis order=2")
+    window.analytic_action.trigger()
+    assert "analysis order=2 solver=analytic" in window.script_editor.toPlainText()
+    window.analytic_action.trigger()
+    assert "solver" not in window.script_editor.toPlainText()
+    # An unsupported model keeps its solver and names the reason.
+    window.script_editor.setPlainText(f"{beam}\nanalysis buckling=2")
+    messages = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: messages.append(args[2]))
+    window.analytic_action.trigger()
+    assert "does not support buckling modes" in messages[0]
+    assert not window.analytic_action.isChecked()
+    assert "solver" not in window.script_editor.toPlainText()
     _close(window)
 
 

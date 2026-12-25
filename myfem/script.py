@@ -42,6 +42,7 @@
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -77,6 +78,7 @@ from myfem.structural_options import (
     SHEAR_AREAS,
     STRAIN_LOADS,
     analysis_order,
+    analysis_solver,
     buckling_mode_count,
     is_planar,
     plastic_analysis,
@@ -1548,10 +1550,13 @@ class CommandScript:
     def _set_analysis(self, args: list[str]) -> None:
         if self._analysis is not None:
             raise ValueError("The analysis command may only appear once")
-        options = _required(_parse_options(args), (), ("order", "buckling", "plastic"))
+        options = _required(
+            _parse_options(args), (), ("order", "buckling", "plastic", "solver")
+        )
         if not options:
             raise ValueError(
-                "The analysis command needs order=1|2, buckling=<modes>, or plastic=true"
+                "The analysis command needs order=1|2, buckling=<modes>, plastic=true, "
+                "or solver=pynite|analytic"
             )
         order = _number(options.get("order", 1.0), "order")
         modes = _number(options.get("buckling", 0.0), "buckling")
@@ -1567,6 +1572,9 @@ class CommandScript:
             raise TypeError("Option 'plastic' must be true or false")
         if plastic:
             self._analysis["plastic"] = True
+        # PyNite is the default and stays implicit in the JSON file.
+        if options.get("solver", "pynite") != "pynite":
+            self._analysis["solver"] = _identifier(options["solver"], "solver")
 
     @classmethod
     def _resolve_property(
@@ -1639,6 +1647,7 @@ class CommandScript:
         if self._analysis not in (None, {"order": 1}):
             model["analysis"] = self._analysis
         analysis_order(model)
+        analysis_solver(model)
         buckling_mode_count(model)
         if self._imperfections:
             model["imperfections"] = self._imperfections
@@ -1660,6 +1669,8 @@ class CommandScript:
             model["envelopes"] = self._envelopes
         validate_envelopes(model)
         plastic_analysis(model)
+        # Again, because it does not support everything that was added since.
+        analysis_solver(model)
         if self._background is not None:
             model["background"] = self._background
         validate_background(model)
@@ -1960,12 +1971,13 @@ def model_to_commands(data: object) -> str:
             tokens.append(f"{'|'.join(term['cases'])}={factor}")
         lines.append(_script_line(tokens, ""))
     order, modes = analysis_order(data), buckling_mode_count(data)
-    plastic = plastic_analysis(data)
-    if order == 2 or modes or plastic:
+    plastic, solver = plastic_analysis(data), analysis_solver(data)
+    if order == 2 or modes or plastic or solver != "pynite":
         lines.append(
             f"analysis order={order}"
             + (f" buckling={modes}" if modes else "")
             + (" plastic=true" if plastic else "")
+            + (f" solver={solver}" if solver != "pynite" else "")
         )
 
     background = validate_background(data)
