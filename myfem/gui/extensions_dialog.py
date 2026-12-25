@@ -93,7 +93,7 @@ class ExtensionsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.resize(860, 300)
+        self.resize(640, 300)
         self._update()
 
     def _update(self) -> None:

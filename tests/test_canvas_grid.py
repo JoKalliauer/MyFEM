@@ -438,3 +438,25 @@ def test_wrong_ruckzuck_conventions_are_rejected() -> None:
     model["view_plane"] = "xy"
     with pytest.raises(ValueError, match="x-z plane"):
         model_to_commands(model)
+
+
+def test_the_pointer_icon_ends_every_tool(window: MainWindow) -> None:
+    canvas, pointer = window.canvas_2d, window.select_action
+    assert pointer.isChecked()
+    pointer.trigger()  # A click must not switch the only active tool off.
+    assert pointer.isChecked()
+    for start in (
+        window.add_node_action.trigger,
+        window.add_beam_action.trigger,
+        window._start_measuring,
+    ):
+        start()
+        assert canvas.mode != "select"
+        assert not pointer.isChecked()
+        pointer.trigger()
+        assert canvas.mode == "select"
+        assert [a.isChecked() for a in window._tool_actions.values()] == [
+            True,
+            False,
+            False,
+        ]

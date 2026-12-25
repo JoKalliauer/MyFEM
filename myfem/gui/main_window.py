@@ -57,6 +57,7 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the file name in the title
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Follows the settings of model RuckZuck
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinged nodes, the script font, and Settings > Extensions
+# 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and an I-section as icon of the sections
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -168,6 +169,7 @@ from myfem.gui.extensions_dialog import (
     script_font_family,
 )
 from myfem.gui.generator_dialog import GeneratorDialog
+from myfem.gui.icons import pointer_icon, section_icon
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.printing import print_model
 from myfem.gui.section_shape import SectionShapeEditor
@@ -289,7 +291,7 @@ _GUI_INSTRUCTIONS = (
     "effect of a moving load. Analysis > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script; press F1 there for help on the command in the "
-    "current line. Press Esc, or click the pressed Node or Beam icon again, to "
+    "current line. Press Esc, or click the mouse pointer icon, to "
     "return to Select mode."
 )
 _ICON_DIRECTORY = (
@@ -886,12 +888,12 @@ class MainWindow(QMainWindow):
             "select": "Select mode: click a node, beam, or support; double-click to edit.",
             "node": (
                 "Node mode: click the canvas to add a node on the grid. "
-                "Esc or a second click on the icon ends it."
+                "Esc or the mouse pointer icon ends it."
             ),
             "beam": (
                 "Beam mode: click two nodes in order; empty canvas endpoints "
                 "are created automatically. "
-                "Esc or a second click on the icon ends it."
+                "Esc or the mouse pointer icon ends it."
             ),
         }
         self.statusBar().showMessage(messages[mode])
@@ -1842,6 +1844,12 @@ class MainWindow(QMainWindow):
         self.script_editor.redoAvailable.connect(self.redo_action.setEnabled)
         self.redo_action.setEnabled(self.script_editor.document().isRedoAvailable())
 
+        self.select_action = self.file_toolbar.addAction(pointer_icon(), "Select")
+        self.select_action.setToolTip(
+            "Select and edit objects; ends the current command (Esc)"
+        )
+        self.select_action.triggered.connect(lambda: self._set_canvas_mode("select"))
+
         self.add_node_action = self.file_toolbar.addAction(
             _load_icon("newNode_icon_RFEM6.png"), "Add node"
         )
@@ -1863,11 +1871,13 @@ class MainWindow(QMainWindow):
         )
         self.add_beam_action.triggered.connect(lambda: self._toggle_canvas_mode("beam"))
         self._tool_actions = {
+            "select": self.select_action,
             "node": self.add_node_action,
             "beam": self.add_beam_action,
         }
         for action in self._tool_actions.values():
             action.setCheckable(True)
+        self.select_action.setChecked(True)
         self._install_right_click_dialog(
             self.file_toolbar.widgetForAction(self.add_beam_action), "beam"
         )
@@ -1895,7 +1905,7 @@ class MainWindow(QMainWindow):
         self.manage_materials_action.triggered.connect(self.manage_materials)
 
         self.manage_sections_action = self.file_toolbar.addAction(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView),
+            section_icon(),
             "Sections",
         )
         self.manage_sections_action.setObjectName("manage_sections_action")
@@ -3289,9 +3299,10 @@ class MainWindow(QMainWindow):
         self._measured_points = []
         self._set_canvas_mode("select")
         self.canvas_2d.set_mode("measure")
+        self.select_action.setChecked(False)
         self.statusBar().showMessage(
             "Click the first of two points with a known distance in the image. "
-            "Press Esc to cancel."
+            "Press Esc or click the mouse pointer icon to cancel."
         )
 
     def _measure_point(self, x: float, coordinate: float) -> None:

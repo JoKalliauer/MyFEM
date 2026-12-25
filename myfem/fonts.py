@@ -46,7 +46,7 @@ class FreeFont:
 FREE_FONTS = (
     FreeFont(
         "Liberation Mono",
-        "SIL Open Font License 1.1 (copyleft)",
+        "SIL Open Font License",
         "https://github.com/liberationfonts/liberation-fonts",
         "https://github.com/liberationfonts/liberation-fonts/files/7261482/"
         "liberation-fonts-ttf-2.1.5.tar.gz",
@@ -60,7 +60,7 @@ FREE_FONTS = (
     ),
     FreeFont(
         "DejaVu Sans Mono",
-        "Bitstream Vera license (free, not copyleft); changes in the public domain",
+        "Bitstream Vera License",
         "https://dejavu-fonts.github.io",
         "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/"
         "dejavu-fonts-ttf-2.37.zip",

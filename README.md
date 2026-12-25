@@ -158,7 +158,7 @@ Alternatively, use `run_myfem.bat` on Windows or `./run_myfem.sh` on Linux/WSL.
 
 ## Using the GUI
 
-The toolbar provides **New**, **Open**, **Save**, **Undo**, **Redo**, **Node**, **Beam**,
+The toolbar provides **New**, **Open**, **Save**, **Undo**, **Redo**, **Select**, **Node**, **Beam**,
 **Support**, **Load**, and **Calculate**. Load opens a dialog for nodal loads,
 point loads on a beam, or distributed beam loads. Nodal and beam point loads
 support all three global force axes and all three global moment axes. Distributed
@@ -169,7 +169,7 @@ support distributed moments. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
 dialog. Press
-**Esc**, or click the pressed icon again, to return to Select mode. Scroll the mouse wheel to zoom the canvas,
+**Esc**, or click the mouse pointer icon, to return to Select mode. Scroll the mouse wheel to zoom the canvas,
 drag with the middle button to move it, and double-click the middle button to show the
 whole model. Near a node, a click selects the node rather than a beam or load.
 Click a node, beam, or support to select it;
