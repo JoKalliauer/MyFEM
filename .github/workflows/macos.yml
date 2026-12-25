@@ -1,0 +1,65 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-25
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-25 08:44 CET: Claude Opus 5.6: Builds the disk images for macOS
+
+# Apple allows building for macOS only on a Mac, so GitHub builds the .dmg files.
+# Start: Actions > macOS > Run workflow; the files are at the bottom of the finished run.
+name: macOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/macos.yml, packaging/launcher.py, packaging/myfem.spec]
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, name: apple-silicon}
+          - {runner: macos-15-intel, name: intel}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Pack the program
+        run: >
+          uv run --no-dev --python 3.14 --with pyinstaller
+          pyinstaller --noconfirm --log-level WARN packaging/myfem.spec
+      - name: Calculate and open a window with the packed program
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          model=tests/reference/simply_supported_beam/simply_supported_beam_heb300.json
+          uv run --no-dev --python 3.14 python -c "
+          from pathlib import Path
+          from myfem.pynite_export import generate_python_script
+          generate_python_script(Path('$model'), Path('test.py'), Path('test.out'))"
+          dist/MyFEM.app/Contents/MacOS/MyFEM test.py
+          grep "My max/min" test.out
+          dist/MyFEM.app/Contents/MacOS/MyFEM &
+          sleep 15
+          kill $!
+      - name: Create the disk image
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          mkdir image
+          cp -R dist/MyFEM.app LICENSE image/
+          ln -s /Applications image/Applications
+          hdiutil create -volname MyFEM -srcfolder image -format UDZO \
+            "MyFEM-$version-macos-${{ matrix.name }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyFEM-macos-${{ matrix.name }}
+          path: "*.dmg"
+          if-no-files-found: error

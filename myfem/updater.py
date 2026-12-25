@@ -11,6 +11,7 @@
 #   local commits after backing them up
 # 2026-12-22 00:10 CET: Claude Opus 5.6: Switches clones of the former Codeberg repository
 #   to GitHub before fetching
+# 2026-12-25 08:46 CET: Claude Opus 5.6: Explains that a packed program does not update itself
 
 """Update a MyFEM installation folder from GitHub.
 
@@ -81,6 +82,11 @@ def installation_root() -> Path:
 
 def check_installation_root(root: Path) -> None:
     """Raise UpdateError unless ``root`` is a MyFEM source folder."""
+    if getattr(sys, "frozen", False):
+        raise UpdateError(
+            "This MyFEM was installed as a finished program. Install the new version "
+            "in the same way as this one."
+        )
     pyproject = root / "pyproject.toml"
     try:
         project = tomllib.loads(pyproject.read_text(encoding="utf-8"))

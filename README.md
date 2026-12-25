@@ -43,6 +43,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
 2026-12-25 07:50 CET: Claude Opus 5.6: Documented relevant combinations and frames from right to left
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
+2026-12-25 08:46 CET: Claude Opus 5.6: Mentions installable programs
 -->
 
 # MyFEM
@@ -90,6 +91,9 @@ which needs no finite elements and writes the formulas of the internal forces. I
 not implemented yet.
 
 ## Installation
+
+This installs MyFEM from its source code. Installable programs for Windows, Linux, and macOS that
+need neither Python nor Git can be built as described in [packaging](./packaging/README.md).
 
 MyFEM needs [Git](https://git-scm.com/) and
 [uv](https://docs.astral.sh/uv/getting-started/installation/). Python does not
