@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:23 CET: Claude Opus 5.6: Starts the packed program
+# 2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
 
 """Start the packed MyFEM: the window, or a calculation script.
 
@@ -27,8 +28,13 @@ def _prepare_streams() -> None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
 
 
-def _restore_library_path() -> None:
-    """Keep the packed libraries away from other programs, such as the web browser."""
+def _prepare_environment() -> None:
+    """Keep the packed libraries away from other programs, such as the web browser.
+
+    MyFEM starts itself again for calculations. That process must find its libraries
+    anew instead of expecting the environment of this one.
+    """
+    os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     if sys.platform != "linux":
         return
     original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
@@ -55,7 +61,7 @@ def _run_script(path: str) -> int:
 def main() -> int:
     multiprocessing.freeze_support()
     _prepare_streams()
-    _restore_library_path()
+    _prepare_environment()
     if len(sys.argv) == 2 and sys.argv[1].lower().endswith(".py"):
         return _run_script(sys.argv[1])
 

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:44 CET: Claude Opus 5.6: Builds the disk images for macOS
+# 2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
 
 # Apple allows building for macOS only on a Mac, so GitHub builds the .dmg files.
 # Start: Actions > macOS > Run workflow; the files are at the bottom of the finished run.
@@ -40,13 +41,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          model=tests/reference/simply_supported_beam/simply_supported_beam_heb300.json
-          uv run --no-dev --python 3.14 python -c "
-          from pathlib import Path
-          from myfem.pynite_export import generate_python_script
-          generate_python_script(Path('$model'), Path('test.py'), Path('test.out'))"
-          dist/MyFEM.app/Contents/MacOS/MyFEM test.py
-          grep "My max/min" test.out
+          dist/MyFEM.app/Contents/MacOS/MyFEM packaging/check_calculation.py
           dist/MyFEM.app/Contents/MacOS/MyFEM &
           sleep 15
           kill $!

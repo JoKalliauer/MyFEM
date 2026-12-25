@@ -5,6 +5,7 @@ Last Changes:
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-25 08:44 CET: Claude Opus 5.6: Describes how the installable programs are built
 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
+2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
 )
 
 # Packaging
@@ -63,6 +64,7 @@ The update check finds a new version only if it is published as a GitHub release
 | File | Purpose |
 |---|---|
 | `launcher.py` | starts the packed program and runs its calculation scripts |
+| `check_calculation.py` | lets the packed program calculate; every build runs it |
 | `myfem.spec` | describes the program folder for PyInstaller |
 | `Dockerfile` | container with the build tools |
 | `build-binaries.sh` | builds everything that is possible on this computer |

@@ -7,6 +7,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:26 CET: Claude Opus 5.6: Builds .deb, .rpm, .AppImage, .snap, and .flatpak
+# 2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
 
 # Runs inside the container of packaging/Dockerfile; start it with build-binaries.sh.
 # Usage: build-linux.sh <source folder> <output folder>
@@ -28,6 +29,7 @@ UV_PROJECT_ENVIRONMENT="$WORK/venv" uv run -q --no-dev --python 3.14 --with pyin
     pyinstaller --noconfirm --log-level WARN --distpath "$WORK/dist" \
     --workpath "$WORK/build" packaging/myfem.spec
 BUNDLE="$WORK/dist/myfem"
+"$BUNDLE/myfem" packaging/check_calculation.py
 rsvg-convert -w 256 -h 256 "$ICON" -o "$WORK/myfem.png"
 
 # desktop_entry <command> <icon>

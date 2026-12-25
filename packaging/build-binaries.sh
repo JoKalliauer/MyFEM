@@ -7,6 +7,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:26 CET: Claude Opus 5.6: Builds the packages for Linux, and on Windows also the installer
+# 2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
 
 # Usage: packaging/build-binaries.sh [output folder]
 # Needs Docker, on Windows also uv; runs on Linux and in Git Bash. It packs the last commit.
@@ -41,6 +42,7 @@ windows() {
             --with pyinstaller pyinstaller --noconfirm --log-level WARN \
             --distpath "$(native "$WORK/dist")" --workpath "$(native "$WORK/build")" \
             packaging/myfem.spec
+        "$WORK/dist/myfem/MyFEM.exe" packaging/check_calculation.py
     )
     docker run --rm -v "$(native "$WORK"):/work" -v "$(native "$OUTPUT"):/output" \
         myfem-packaging makensis -V2 "-DVERSION=$VERSION" -DBUNDLE=/work/dist/myfem \
