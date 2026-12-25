@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12-25
 Last Changes:
 2026-12-25 05:37 CET: Claude Opus 5.6: Documented envelopes
+2026-12-25 07:50 CET: Claude Opus 5.6: Documented governing loads
 )
 
 # `envelope`
@@ -35,6 +36,19 @@ million. Prescribed displacements of supports always act.
 In the GUI, choose the envelope in the toolbar like a load combination. A model with envelopes
 needs no [`combination`](combination.md).
 
+## Governing loads
+
+The result file lists which loads give the extreme values of the structure and of each cross
+section. `T@56` is the train `T` at position number 56:
+
+```text
+largest My: 3850.83 kNm in beam B2 at 12.5 m; loads: {"G": 1.35, "Q2": 1.35, "T@56": 1.35}
+```
+
+Loads without influence on a value are listed with their larger factor, trains with their
+smaller one. **File > Export > Nonlinear MyFEM** writes these loads as at most 12 combinations
+for second-order theory.
+
 ## Limits
 
 * The values do not belong together: the largest `My` and the `N` printed next to it come from
@@ -42,7 +56,7 @@ needs no [`combination`](combination.md).
   ConDim and INCA2 therefore leave envelopes out.
 * Results can only be added in a linear calculation: `order=1`, no imperfections, no beams
   that act in tension or compression only, and defined cross sections. With second-order
-  theory, use combinations.
+  theory, use combinations; see below.
 * An envelope has no deflection line. The result file has the largest and smallest `dy` and `dz`
   of each beam.
 * Extremes are searched at 40 equal steps per beam and on both sides of point loads.

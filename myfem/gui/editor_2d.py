@@ -39,6 +39,7 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Keeps symbols readable when zoomed out, prefers nodes, and pans with the middle button
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Arranges texts without overlaps, keeps symbols at one size, fills diagrams, and corrects wrong envelope values
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Draws hinged nodes as open circles
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Selects crossed beams with a frame from right to left
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -48,7 +49,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -57,6 +58,7 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPainterPath,
+    QPaintEvent,
     QPen,
     QPixmap,
     QPolygonF,
@@ -132,6 +134,36 @@ _DEFLECTION_COLOR = "#00796b"
 _EXTEND_SELECTION = (
     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
 )
+
+
+class _SelectionFrame(QRubberBand):
+    """A solid blue frame, or a dashed green one that also takes what it crosses."""
+
+    crossing = False
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        color = QColor("#2e7d32" if self.crossing else "#1565c0")
+        painter = QPainter(self)
+        style = Qt.PenStyle.DashLine if self.crossing else Qt.PenStyle.SolidLine
+        painter.setPen(QPen(color, 1, style))
+        color.setAlpha(40)
+        painter.setBrush(color)
+        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+
+
+def _touches(frame: QRectF, line: QLineF) -> bool:
+    """Return whether a part of a line lies in a frame."""
+    if frame.contains(line.p1()) or frame.contains(line.p2()):
+        return True
+    corners = [
+        *(frame.topLeft(), frame.topRight()),
+        *(frame.bottomRight(), frame.bottomLeft()),
+    ]
+    return any(
+        line.intersects(QLineF(corners[index - 1], corners[index]))[0]
+        == QLineF.IntersectionType.BoundedIntersection
+        for index in range(4)
+    )
 
 
 def _smooth_path(points: list[QPointF]) -> QPainterPath:
@@ -307,7 +339,7 @@ class ModelCanvas2D(QGraphicsView):
         # Two or more nodes and beams, or empty if at most one object is selected.
         self._selected_group: list[tuple[str, str]] = []
         self._frame_origin: QPoint | None = None
-        self._frame = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
+        self._frame = _SelectionFrame(QRubberBand.Shape.Rectangle, self.viewport())
         self._pending_node_id: str | None = None
         self.setMinimumSize(360, 300)
         self.viewport().setMouseTracking(True)
@@ -2384,8 +2416,11 @@ class ModelCanvas2D(QGraphicsView):
             names.append(item[1])
         self.select_nodes_and_beams(nodes, beams)
 
-    def _select_in_frame(self, area: QRect, extend: bool) -> None:
-        """Select the nodes in a frame and the beams that lie in it completely."""
+    def _select_in_frame(self, area: QRect, extend: bool, crossing: bool) -> None:
+        """Select the nodes in a frame and the beams that lie in it completely.
+
+        With ``crossing``, beams that lie in it partly are selected as well.
+        """
         frame = QRectF(
             self.mapToScene(area.topLeft()), self.mapToScene(area.bottomRight())
         )
@@ -2397,7 +2432,14 @@ class ModelCanvas2D(QGraphicsView):
         beams = {
             beam_id
             for beam_id, start, end in self._beam_endpoints
-            if start in inside and end in inside
+            if (start in inside and end in inside)
+            or (
+                crossing
+                and _touches(
+                    frame,
+                    QLineF(self._node_positions[start], self._node_positions[end]),
+                )
+            )
         }
         if extend:
             old_nodes, old_beams = self.selected_nodes_and_beams()
@@ -2508,8 +2550,10 @@ class ModelCanvas2D(QGraphicsView):
         position = event.position().toPoint()
         distance = (position - self._frame_origin).manhattanLength()
         if self._frame.isVisible() or distance >= QApplication.startDragDistance():
+            self._frame.crossing = position.x() < self._frame_origin.x()
             self._frame.setGeometry(QRect(self._frame_origin, position).normalized())
             self._frame.show()
+            self._frame.update()
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -2523,8 +2567,12 @@ class ModelCanvas2D(QGraphicsView):
             return
         if self._frame.isVisible():
             self._frame.hide()
-            area = QRect(self._frame_origin, event.position().toPoint()).normalized()
-            self._select_in_frame(area, bool(event.modifiers() & _EXTEND_SELECTION))
+            end = event.position().toPoint()
+            self._select_in_frame(
+                QRect(self._frame_origin, end).normalized(),
+                extend=bool(event.modifiers() & _EXTEND_SELECTION),
+                crossing=end.x() < self._frame_origin.x(),
+            )
         self._frame_origin = None
         event.accept()
 

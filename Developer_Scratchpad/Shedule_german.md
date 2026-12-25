@@ -5,6 +5,7 @@
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-11-22 19:55 CET: Copilot: Converted the ODT notes to Markdown without content edits
 2026-11-22 19:58 CET: Copilot: Added current implementation status
+2026-12-25 07:50 CET: Claude Opus 5.6: Writes Ⅱ as one character
 -->
 
 # Ziel von „MyFEM“:
@@ -63,7 +64,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
    1. Präprozessor: Eigengewicht, Stablasten (in globale Richtung, bezogen auf stablänge [Eigengewicht] vs orthongale Länge[Schnee]), Temperatur [Dehnungen/Stauchungen und Krümmungen], Auflagerverschiebung/drehung
    1. Präprozessor: Querschnitte: Rechteck, Rund, selbst definiert
    1. Icons
-      1. Neue Datei, Öffnen, Rückgängig, Widerherstellen, Rechner [z.B.Qualculate!],Theorie I oder Theorie II Ordnung, Normalkraft anzeigen,Querkraft anzeigen,Moment anzeigen,Durchbiegung anzeigen,Auflagerkräfte anzeigen, Maus (aktuelle Auswahl beenden), Punkt erstellen, Stab zwischen bestehenden Punkten erstellen, Stab mit neuen Punkten erstellen, Momentengelenk an Knoten [alle Stäbe gelenkig], Momentengelenk an Stabende [nur der Stab hat ein Momentengelenk], Einzelkraft, Stabeinzellast, orthongale trapezlast, Last mit globalen Komponenten bezogen auf Stabachse, Trapezlast in globalen Komponenten bezogen auf ortogonal-länge, temperatur, Auflagerverschiebung, Pan, Zoom+-, Zoom Fenster, Zoom all
+      1. Neue Datei, Öffnen, Rückgängig, Widerherstellen, Rechner [z.B.Qualculate!],Theorie I oder Theorie Ⅱ Ordnung, Normalkraft anzeigen,Querkraft anzeigen,Moment anzeigen,Durchbiegung anzeigen,Auflagerkräfte anzeigen, Maus (aktuelle Auswahl beenden), Punkt erstellen, Stab zwischen bestehenden Punkten erstellen, Stab mit neuen Punkten erstellen, Momentengelenk an Knoten [alle Stäbe gelenkig], Momentengelenk an Stabende [nur der Stab hat ein Momentengelenk], Einzelkraft, Stabeinzellast, orthongale trapezlast, Last mit globalen Komponenten bezogen auf Stabachse, Trapezlast in globalen Komponenten bezogen auf ortogonal-länge, temperatur, Auflagerverschiebung, Pan, Zoom+-, Zoom Fenster, Zoom all
       1. Quellen: (hierarchisch geordnet)
          1. CC-BY-SA 4.0 https://commons.wikimedia.org/wiki/File:RFEM-6-Scaled-Sums-Envelope.png
          1. CC-BY-SA 3.0 https://commons.wikimedia.org/wiki/File:Screenshot_von_RFEM.png
@@ -104,7 +105,7 @@ Zweizeilige Icon-Leiste.
   f. Wiederherstellen
   g Rechner starten (wenn installiert in dieser Reihenfolge: "Qalculate!" "gnome-calculator" "KCalc" "galculator" "xfe4-calc" "calc.exe", wenn keiner dann ausgegraut)
   h Theorie I-Ordnung (vorausgewählt bei Neuer Datei)
-  i Theorie II-Ordnung
+  i Theorie Ⅱ-Ordnung
   j Material & Querschnitt
   k Mauszeiger zum anklicken (vorausgewählt beim öffnen/erstellen einer Datei)
   l. neuer Knoten erstellen

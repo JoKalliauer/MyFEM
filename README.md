@@ -41,6 +41,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 04:45 CET: Claude Opus 5.6: Documented imported load combinations, jumps, and sections
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
+2026-12-25 07:50 CET: Claude Opus 5.6: Documented relevant combinations and frames from right to left
 -->
 
 # MyFEM
@@ -235,7 +236,8 @@ The section dialog fills in [rolled profiles](./docs/mfs/section.md#rolled-profi
 followed by the script. From there it can also be saved as PDF if the system offers a PDF
 printer.
 
-Ctrl+click nodes and beams, or drag a frame around them, to select several;
+Ctrl+click nodes and beams, or drag a frame, to select several. From left to right, the
+frame takes what lies inside completely; from right to left, also beams that it crosses.
 Ctrl+A on the canvas selects all. **Delete** removes the selection. The **Edit**
 menu changes the selection, or the whole model if nothing is selected:
 
@@ -467,6 +469,26 @@ where the first node shall be, and right-click to finish. The
 sections, materials, supports, hinges, or loads, so add them in RuckZuck. MyFEM cannot read or
 write `.rzf` files. The import was tested with the demo version of RuckZuck 6.0.
 
+## Relevant combinations for second-order theory
+
+Results of second-order theory cannot be added, so every possibility needs its own combination.
+**File > Export > Nonlinear MyFEM** finds the ones that matter and writes them to a new `.mfs`
+file with `analysis order=2`:
+
+* With first-order theory, MyFEM selects up to 12 combinations from each
+  [`envelope`](./docs/mfs/envelope.md), or from the combinations if there is no envelope. The
+  order is: the largest and smallest `N`, `Vy`, `Vz`, `T`, `My`, and `Mz` of the structure, then
+  for each cross section the largest resultant moment `sqrt(My² + Mz²)`, compression, tension,
+  resultant shear force, and torsion. A position of a train becomes a load case.
+* With second-order theory, MyFEM removes all combinations that are nowhere extreme.
+
+Comments in the new file say why each combination of an envelope was selected and what was left
+out. Second-order theory can make other combinations govern, so leave a margin or compare with
+more of them. Temperature and prestress need first-order theory and prevent the export.
+
+In an IQ 100 example with eight such loads, 5 selected combinations gave the same largest
+moments and axial forces as all 256; the shear force differed by 0.3 %.
+
 ## IQ 100 export
 
 **File > Export > IQ 100** writes the frame as one `.esw` file for each load combination.
@@ -502,12 +524,13 @@ differs and writes it as comments at the top of the script.
 * Every load combination keeps its factors. Loads of the type **eventuell** act or are absent, and
   loads of the type **Wechsellast** act in both directions. MyFEM finds the extreme values of any
   number of such loads with an [`envelope`](./docs/mfs/envelope.md). With second-order theory, it
-  needs one combination for each possibility. If there are more than eight such loads, all of them
-  act with their positive factor, and MyFEM warns that the extreme values are missing.
+  needs one combination for each possibility. If a combination has more than four such loads
+  (**Settings > Preferences**, up to eight), the model gets first-order theory and an envelope,
+  with a warning. Then export the [relevant combinations](#relevant-combinations-for-second-order-theory).
 * All kinds of cross sections can be imported, also those that vary along the beam. MyFEM uses up
   to 17 sections per beam for them.
 * If a beam uses second-order theory, the whole model gets `analysis order=2`. Initial rotations
-  and bows become loads that are in equilibrium, calculated with `N II` of the file.
+  and bows become loads that are in equilibrium, calculated with `N Ⅱ` of the file.
 * IQ 100 has no weight and no values out of the plane. `rho=0`, `I_zz`, and `I_T` are placeholders,
   so MyFEM does not check buckling out of the plane.
 * Very large areas, often used for rigid beams, are reduced to a value that is still rigid.

@@ -13,6 +13,7 @@
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Stores the hidden parts of the view
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Stores the grid spacing
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Stores the font of the script window
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Stores the limit of variable loads for second-order theory
 
 """Load and save MyFEM user configuration."""
 
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Literal
 
 from myfem.fonts import SCRIPT_FONTS
+from myfem.relevant import DEFAULT_VARIABLE_LOADS, MAX_VARIABLE_LOADS
 
 
 @dataclass
@@ -47,6 +49,9 @@ class UserConfig:
     # Font of the script window; empty and 0 keep the font of the program.
     script_font: str = ""
     script_font_size: int = 0
+    # Largest number of loads that can act or be absent for second-order theory; each
+    # one doubles the number of load combinations.
+    second_order_loads: int = DEFAULT_VARIABLE_LOADS
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -79,6 +84,13 @@ def load_user_config(path: Path) -> UserConfig:
     size = data.get("view", {}).get("script_font_size")
     if isinstance(size, bool) or not isinstance(size, int) or not 6 <= size <= 48:
         size = 0
+    variable = data.get("analysis", {}).get("second_order_loads")
+    if (
+        isinstance(variable, bool)
+        or not isinstance(variable, int)
+        or not 1 <= variable <= MAX_VARIABLE_LOADS
+    ):
+        variable = DEFAULT_VARIABLE_LOADS
     angle_unit = data.get("input", {}).get("angle_unit")
     return UserConfig(
         angle_unit=angle_unit if angle_unit in ("deg", "gon", "tau") else "rad",
@@ -88,6 +100,7 @@ def load_user_config(path: Path) -> UserConfig:
         grid_step=float(grid_step),
         script_font=font if font in SCRIPT_FONTS else "",
         script_font_size=size,
+        second_order_loads=variable,
         hidden_parts=[item for item in hidden if isinstance(item, str)],
         recent_files=recent_paths[:10],
     )
@@ -107,6 +120,9 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
         f"dimension = {json.dumps(config.result_dimension)}",
         f"compression_positive = {json.dumps(config.compression_positive)}",
         f"shear_drawing = {json.dumps(config.shear_drawing)}",
+        "",
+        "[analysis]",
+        f"second_order_loads = {config.second_order_loads}",
         "",
         "[view]",
         f"hidden = {json.dumps(config.hidden_parts, ensure_ascii=False)}",

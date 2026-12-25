@@ -9,6 +9,7 @@ Last Changes:
 2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
 2026-12-22 01:09 CET: Claude Opus 5.6: Documented the reduction of plastic moments by axial forces
 2026-12-22 01:49 CET: Claude Opus 5.6: Names the Analysis menu
+2026-12-25 07:50 CET: Claude Opus 5.6: Refers to the relevant combinations
 )
 
 # `analysis`
@@ -37,6 +38,8 @@ analysis: equilibrium is formed on the deformed structure, so compression
 increases and tension reduces deflections and moments. In the GUI, use **Analysis > Second-order analysis (P-Delta)**.
 
 * Every beam needs a defined cross section; the assumed default is rejected.
+* Results of load cases cannot be added, so an [`envelope`](envelope.md) is rejected. With first-order theory,
+  **File > Export > Nonlinear MyFEM** writes the relevant combinations instead.
 * Beams are subdivided internally into eight elements. Where beams cross
   without a common node, they stay unconnected.
 * If a load combination exceeds the critical load, the calculation stops and

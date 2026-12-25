@@ -59,6 +59,7 @@
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM shows the model-format version
 # 2026-12-23 21:32 CET: Claude Opus 5.6: Tests the desktop entry name
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Tests crossing frames and the export of relevant combinations
 
 import json
 import math
@@ -92,6 +93,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTableView,
     QTextBrowser,
@@ -2828,6 +2830,9 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
         dialog.findChild(QComboBox, "result_dimension").setCurrentIndex(1)
         dialog.findChild(QComboBox, "axial_convention").setCurrentIndex(1)
         dialog.findChild(QComboBox, "shear_drawing").setCurrentIndex(1)
+        limit = dialog.findChild(QSpinBox, "second_order_loads")
+        assert (limit.value(), limit.maximum()) == (4, 8)
+        limit.setValue(8)
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(QDialog, "exec", choose)
@@ -2849,6 +2854,7 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
     reopened = MainWindow(tmp_path / "config.toml")
     assert reopened._user_config.result_dimension == "3D"
     assert reopened._user_config.shear_drawing == "axes"
+    assert reopened._user_config.second_order_loads == 8
     assert reopened.script_editor.toPlainText() == "convention axial=compression"
     _close(reopened)
 
@@ -2972,6 +2978,23 @@ def test_selecting_and_deleting_several_objects(
     QTest.mouseMove(view, end)
     QTest.mouseRelease(view, left, pos=end)
     assert canvas.selected_nodes_and_beams() == (["N1", "N2"], ["C1"])
+    assert not canvas._frame.crossing
+    # From right to left, it also takes the beam that it crosses.
+    QTest.mousePress(view, left, pos=end)
+    QTest.mouseMove(view, (start + end) / 2)
+    QTest.mouseMove(view, start)
+    assert canvas._frame.crossing
+    QTest.mouseRelease(view, left, pos=start)
+    assert canvas.selected_nodes_and_beams() == (["N1", "N2"], ["C1", "B1"])
+    # No end of the beam has to be in the frame, but the frame must touch it.
+    for low, wanted in ((-3, ["B1"]), (-4.4, [])):
+        first, last = (
+            canvas.mapFromScene(QPointF(30 * x, 30 * z)) for x, z in ((4, low), (2, -5))
+        )
+        QTest.mousePress(view, left, pos=first)
+        QTest.mouseMove(view, last)
+        QTest.mouseRelease(view, left, pos=last)
+        assert canvas.selected_nodes_and_beams() == ([], wanted)
     QTest.keyClick(canvas, Qt.Key.Key_A, control)
     assert canvas.selected_nodes_and_beams() == (["N1", "N2", "N3"], ["C1", "B1"])
 
@@ -2980,6 +3003,42 @@ def test_selecting_and_deleting_several_objects(
     assert "beam" not in window.script_editor.toPlainText()
     window.script_editor.undo()
     assert window.script_editor.toPlainText() == PORTAL
+    _close(window)
+
+
+def test_export_of_relevant_combinations(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    source, target = tmp_path / "a.mfs", tmp_path / "b.mfs"
+    source.write_text(
+        "material M E=210E9 G=81E9 nu=0.3 rho=0\n"
+        "section S A=0.01 I_yy=1E-4 I_zz=1E-4 I_T=1E-5\n"
+        "node A x=0 z=0\nnode B x=6 z=0\nbeam AB A B\n"
+        "support A DX=true DZ=true RY=false\nsupport B DX=false DZ=true RY=false\n"
+        "load point AB direction=FZ value=1000 position=3 case=Q\n"
+        "envelope E Q=0..1.5\n",
+        encoding="utf-8",
+    )
+    window.script_editor.setPlainText(source.read_text(encoding="utf-8"))
+    window.current_script = source
+    chosen = [source]
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *_: (str(chosen[-1]), "")
+    )
+    shown: list[str] = []
+    for kind in ("critical", "information", "warning"):
+        monkeypatch.setattr(
+            QMessageBox, kind, lambda _parent, _title, text: shown.append(text)
+        )
+    assert window.calculate()
+    before = source.read_text(encoding="utf-8")
+    assert not window.export_nonlinear()
+    assert "another file" in shown[-1]
+    assert source.read_text(encoding="utf-8") == before
+    chosen.append(target)
+    assert window.export_nonlinear()
+    assert "combination E_1 Q=1.5" in target.read_text(encoding="utf-8")
     _close(window)
 
 

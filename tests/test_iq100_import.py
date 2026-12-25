@@ -10,6 +10,7 @@
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
 
 """Test the import of plane frames from IQ 100.
 
@@ -298,6 +299,18 @@ def test_second_order_theory_needs_all_combinations() -> None:
     assert len(found) == 4
     assert set(found.values()) == {(1.5, 2), (1.5, -2), (0, 2), (0, -2)}
     assert any("envelope" in note for note in notes)
+
+
+def test_too_many_variable_loads_use_first_order_theory() -> None:
+    loads = [(_POINT, "ja", "eventuell", "1.5"), (_NODE, "ja", "Wechsellast", "2")]
+    data = _with_combinations(_export(f"{_TWO_LOADS}analysis order=2\n"), {"1": loads})
+    text, notes = iq100_commands(data, "a.esw", variable_loads=1)
+    model = compile_commands(text)
+    assert "analysis" not in model
+    limits = [(term["min"], term["max"]) for term in model["envelopes"][0]["terms"]]
+    assert sorted(limits) == [(-2, 2), (0, 1.5)]
+    assert notes[0].startswith("NOT IMPORTED: SECOND-ORDER THEORY")
+    assert "analysis order=2" in iq100_commands(data, "a.esw", variable_loads=2)[0]
 
 
 def test_unknown_combinations_are_not_hidden() -> None:

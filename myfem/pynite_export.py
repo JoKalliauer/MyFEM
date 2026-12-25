@@ -37,6 +37,7 @@
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Prints which loads give the extreme values of envelopes
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -1844,6 +1845,40 @@ class _Superposition:
                 smallest += np.minimum(*both).min(axis=-1)
         return largest, smallest
 
+    def governing_loads(self, envelope: dict, values: np.ndarray) -> dict[str, float]:
+        """Return the factors that give the largest sum of one row of effects.
+
+        ``T@5`` is the train T at its position number 5. Without influence on the sum,
+        a load acts with its larger factor, and a train with its smaller one.
+        """
+        trains = {train["id"] for train in MODEL_DATA.get("trains", [])}
+        tolerance = 1e-9 * float(np.abs(values).max())
+        result = {}
+        for term in envelope["terms"]:
+            options = []
+            for case in term["cases"]:
+                factors = (term["max"], term["min"])
+                for number, column in enumerate(self.columns.get(case, [])):
+                    name = f"{case}@{number}" if case in trains else case
+                    for factor in reversed(factors) if case in trains else factors:
+                        options.append((factor * values[column], name, factor))
+            if options:
+                best = max(value for value, *_ in options) - tolerance
+                _, name, factor = next(item for item in options if item[0] >= best)
+                if factor:
+                    result[name] = factor
+        return result
+
+    def sum_of(self, factors: dict[str, float], values: np.ndarray) -> np.ndarray:
+        """Return the results of governing loads from rows of effects."""
+        total = values[..., -1].copy()
+        for name, factor in factors.items():
+            case, number = name, "0"
+            if case not in self.columns:
+                case, number = name.rsplit("@", 1)
+            total += factor * values[..., self.columns[case][int(number)]]
+        return total
+
 
 def print_envelopes() -> None:
     """Print the extreme values of all envelopes in the layout of the combinations."""
@@ -1958,7 +1993,68 @@ def _print_envelope(
                 )
                 + " mm"
             )
+    _print_governing_loads(structure, envelope, beams, scales)
     print()
+
+
+def _print_governing_loads(
+    structure: _Superposition, envelope: dict, beams: list, scales: dict[str, float]
+) -> None:
+    """Print which loads belong to the extreme values, the most important ones first."""
+    groups: dict[str, list] = {}
+    for beam, _, places, values, _ in beams:
+        section = "-".join(filter(None, (beam["section"], beam.get("section_end"))))
+        groups.setdefault(section, []).append((beam, places, values))
+    everything = [item for items in groups.values() for item in items]
+
+    def show(label: str, items: list, weights: list[tuple], positive: bool) -> None:
+        """Search the largest sum of the forces, each multiplied by its weight."""
+        best = None
+        for beam, places, values in items:
+            for weight in weights:
+                row = np.tensordot(weight, values, axes=(0, 1))
+                largest = structure.limits(envelope, row)[0]
+                # The first of equal places, in spite of rounding errors
+                limit = largest.max() - 1e-9 * np.abs(largest).max()
+                index = int(np.argmax(largest >= limit))
+                factors = structure.governing_loads(envelope, row[index])
+                forces = structure.sum_of(factors, values[index])
+                size = float(np.dot(weight, forces))
+                if len(weights) > 1:
+                    size = float(np.linalg.norm(forces[np.any(weights, axis=0)]))
+                if best is None or size > best[0] + 1e-9 * abs(best[0]):
+                    best = size, beam, places[index] * beam["length"], factors, weight
+        size, beam, position, factors, weight = best
+        kind, unit = ("force", "kN") if np.any(weight[:3]) else ("moment", "kNm")
+        if abs(size) <= 1e-6 * scales[kind] or (positive and size < 0):
+            return
+        value = -size if label.startswith("smallest") else size
+        print(
+            f"{label}: {_format_result(value, scales[kind])} {unit} in beam {beam['id']} "
+            f"at {position:.4g} m; loads: {json.dumps(factors, ensure_ascii=False)}"
+        )
+
+    axes = np.eye(6)
+    names = ("N", "Vy", "Vz", "T", "My", "Mz")
+
+    def around(first: int) -> list[np.ndarray]:
+        angles = np.arange(36) * np.pi / 18
+        return [np.cos(a) * axes[first] + np.sin(a) * axes[first + 1] for a in angles]
+
+    print("--- Governing loads ---")
+    for name, axis in zip(names, axes):
+        show(f"largest {name}", everything, [axis], False)
+        show(f"smallest {name}", everything, [-axis], False)
+    tension = _axial_sign() * axes[0]
+    for text, weights in (
+        ("largest resultant moment", around(4)),
+        ("largest compression", [-tension]),
+        ("largest tension", [tension]),
+        ("largest resultant shear force", around(1)),
+        ("largest torsion", [axes[3], -axes[3]]),
+    ):
+        for section, items in groups.items():
+            show(f"{text} of section {section}", items, weights, True)
 
 
 def _reduced_moments(web: float | None, axis: str) -> list[tuple[float, float]]:

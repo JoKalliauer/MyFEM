@@ -63,6 +63,7 @@
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Exports relevant combinations for second-order theory and limits variable loads
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -194,6 +195,7 @@ from myfem.pynite_export import (
     generate_and_run,
     generate_python_script,
 )
+from myfem.relevant import MAX_VARIABLE_LOADS, relevant_script
 from myfem.ruckzuck_export import ruckzuck_text
 from myfem.script import (
     _script_line,
@@ -275,7 +277,8 @@ _GUI_INSTRUCTIONS = (
     "Three gray dashes indicate the reference fiber (+local z). Click a node, "
     "beam, or support to select it; double-click to edit. Right-click a node "
     "for its context menu. Ctrl+click or drag a frame to select several nodes and "
-    "beams; the Edit menu copies, moves, rotates, mirrors, and scales them, "
+    "beams: from left to right, it takes what lies inside; from right to left, also "
+    "beams that it crosses. The Edit menu copies, moves, rotates, mirrors, and scales them, "
     "and connects crossing beams. Edit > Background image shows a plan to draw "
     "over.\n\n"
     "Number fields accept formulas such as 5*2.5^2/8. Angles are in rad unless "
@@ -1723,6 +1726,11 @@ class MainWindow(QMainWindow):
             "&RuckZuck, nodes and beams (.csv)..."
         )
         export_ruckzuck_action.triggered.connect(self.export_ruckzuck)
+        self.export_menu.addSeparator()
+        export_nonlinear_action = self.export_menu.addAction(
+            "&Nonlinear MyFEM, relevant combinations (.mfs)..."
+        )
+        export_nonlinear_action.triggered.connect(self.export_nonlinear)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
@@ -2139,6 +2147,16 @@ class MainWindow(QMainWindow):
         form.addRow("Result diagrams:", dimension)
         form.addRow("N in new models:", axial)
         form.addRow("Draw positive shear:", shear)
+        variable = QSpinBox(dialog)
+        variable.setObjectName("second_order_loads")
+        variable.setRange(1, MAX_VARIABLE_LOADS)
+        variable.setValue(self._user_config.second_order_loads)
+        variable.setToolTip(
+            "Each load that can act or be absent doubles the number of combinations "
+            "for second-order theory: 4 loads give 16, 8 loads give 256. Imports with "
+            "more such loads use first-order theory and an envelope."
+        )
+        form.addRow("Variable loads, second order:", variable)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save
@@ -2158,6 +2176,7 @@ class MainWindow(QMainWindow):
         size = font_size.value()
         self._user_config.script_font_size = 0 if size == program_size else size
         self._apply_script_font()
+        self._user_config.second_order_loads = variable.value()
         self._user_config.angle_unit = angle_unit.currentData()
         self._user_config.result_dimension = dimension.currentData()
         self._user_config.compression_positive = axial.currentData()
@@ -5517,7 +5536,9 @@ class MainWindow(QMainWindow):
             return False
         path = Path(filename)
         try:
-            text, notes = iq100_commands(path.read_bytes(), path.name)
+            text, notes = iq100_commands(
+                path.read_bytes(), path.name, self._user_config.second_order_loads
+            )
         except (OSError, TypeError, ValueError) as error:
             QMessageBox.critical(self, "Could not import from IQ 100", str(error))
             return False
@@ -5595,6 +5616,45 @@ class MainWindow(QMainWindow):
             "by a qualified person."
         )
         QMessageBox.warning(self, "IQ 100 export", "\n\n".join(notes))
+        return True
+
+    def export_nonlinear(self) -> bool:
+        """Write a model for second-order theory with the relevant combinations."""
+        title = "Could not export the relevant combinations"
+        text = self.script_editor.toPlainText()
+        if self._calculated_script_signature != text:
+            if not self.calculate():
+                return False
+            text = self.script_editor.toPlainText()
+        try:
+            script, notes = relevant_script(text, self._results)
+        except (KeyError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        source = self.current_script
+        suggested = (
+            source.with_name(f"{source.stem}_nonlinear.mfs")
+            if source is not None
+            else Path.home() / "MyFEM_nonlinear.mfs"
+        )
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Export relevant combinations", str(suggested), "MyFEM script (*.mfs)"
+        )
+        if not selected:
+            return False
+        path = Path(selected)
+        if source is not None and path.resolve() == source.resolve():
+            QMessageBox.critical(
+                self, title, "Choose another file, so that the open model is kept."
+            )
+            return False
+        try:
+            path.write_text(script, encoding="utf-8", newline="\n")
+        except OSError as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        notes.append(f"Saved as {path}. Open it and choose Calculate.")
+        QMessageBox.information(self, "Relevant combinations", "\n\n".join(notes))
         return True
 
     def export_ruckzuck(self) -> bool:

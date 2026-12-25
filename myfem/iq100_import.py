@@ -11,6 +11,7 @@
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -41,6 +42,11 @@ from myfem.iq100_reader import (
     point_key,
     read_iq100,
 )
+from myfem.relevant import (
+    DEFAULT_VARIABLE_LOADS,
+    FIRST_ORDER_ONLY,
+    MAX_VARIABLE_LOADS,
+)
 from myfem.script import compile_commands
 from myfem.varying_sections import interpolate
 
@@ -55,17 +61,20 @@ _TOLERANCE = 1e-9
 _RIGID = 1e8
 # Beams of a plane program cannot buckle out of the plane, so they are stiff there.
 _OUT_OF_PLANE = 100
-# With second-order theory, each load that can be absent or reversed doubles the number
-# of load combinations.
-_MAX_VARIABLE_LOADS = 8
 Factor = float | tuple[float, float]
 _LOADS, _IMPERFECTIONS = "IQ100", "imperfections"
 # Values 5 to 10 of a point load: forces, moment, kink, and jumps across and along
 _PARTS = ("Py", "Px", "Me", "phi", "W", "U")
 
 
-def iq100_commands(data: bytes, source: str) -> tuple[str, list[str]]:
+def iq100_commands(
+    data: bytes, source: str, variable_loads: int = DEFAULT_VARIABLE_LOADS
+) -> tuple[str, list[str]]:
     """Return the commands for an .esw file, and notes on what differs.
+
+    ``variable_loads`` is the largest number of loads that can be absent or reversed
+    in a combination for second-order theory. With more, the model gets first-order
+    theory and an envelope.
 
     A ``ValueError`` explains why a file cannot be read.
     """
@@ -73,7 +82,7 @@ def iq100_commands(data: bytes, source: str) -> tuple[str, list[str]]:
     if not file.beams:
         raise ValueError("The file contains no beams")
     _set_names(file)
-    writer = _Writer(file)
+    writer = _Writer(file, variable_loads)
     commands = writer.commands()
     notes = list(dict.fromkeys(writer.notes))
     header = [f"# Imported from {_one_line(source)} (IQ 100)"]
@@ -196,6 +205,23 @@ def _factor(factor: Factor) -> str:
     return _value(factor)
 
 
+def _most_variable_loads(file: Iq100File) -> int:
+    """Return the largest number of loads in a combination that act in several ways."""
+    keys = list(_load_keys(file))
+    return max(
+        (
+            sum(
+                combination.loads[key].kind != PERMANENT
+                and combination.loads[key].factor != 0
+                for key in keys
+                if key in combination.loads
+            )
+            for combination in file.combinations or []
+        ),
+        default=0,
+    )
+
+
 class _Cases:
     """Sort the loads into cases, so that combinations can have their factors.
 
@@ -255,16 +281,6 @@ class _Cases:
                 "values."
             )
             return
-        if len(variable) > _MAX_VARIABLE_LOADS:
-            self._combinations[name] = factors
-            self.notes.append(
-                f"NOT IMPORTED: THE EXTREME VALUES of combination {name}. It has "
-                f"{len(variable)} loads of the types '{REVERSING}' and '{OPTIONAL}'; "
-                "MyFEM lets all of them act with their positive factor. Results of "
-                "second-order theory cannot be added, so MyFEM would need a combination "
-                "for each way in which they can act."
-            )
-            return
         choices = [
             (1.0, 0.0 if loads[key].kind == OPTIONAL else -1.0) for key in variable
         ]
@@ -321,11 +337,23 @@ class _Cases:
 class _Writer:
     """Turn a file into commands, in N and m, with z = -y."""
 
-    def __init__(self, file: Iq100File) -> None:
+    def __init__(self, file: Iq100File, variable_loads: int) -> None:
         self.file = file
         self.second_order = any(beam.second_order for beam in file.beams.values())
+        self.notes: list[str] = []
+        count = _most_variable_loads(file)
+        if self.second_order and count > variable_loads:
+            self.second_order = False
+            self.notes.append(
+                f"{FIRST_ORDER_ONLY}. A combination has {count} loads of the types "
+                f"'{REVERSING}' or '{OPTIONAL}', which need {2**count} combinations; "
+                f"the limit is {variable_loads} loads (Settings > Preferences, up to "
+                f"{MAX_VARIABLE_LOADS}). THIS MODEL USES FIRST-ORDER THEORY, which can "
+                "be on the unsafe side. File > Export > Nonlinear MyFEM then writes "
+                "the relevant combinations for second-order theory."
+            )
         self.cases = _Cases(file, self.second_order)
-        self.notes: list[str] = list(self.cases.notes)
+        self.notes += self.cases.notes
         self.loads: list[str] = []
         self.areas: dict[int, float] = {}
 
@@ -353,7 +381,7 @@ class _Writer:
             lines.append("analysis order=2")
             self.notes.append(
                 "Second-order theory: MyFEM uses it for all beams, with its own axial "
-                "forces instead of N II of the file."
+                "forces instead of N Ⅱ of the file."
             )
         if any(beam.vibrates for beam in self.file.beams.values()):
             self.notes.append("Not imported: harmonic vibration.")
@@ -716,7 +744,7 @@ class _Writer:
         if not beam.second_order or not axial:
             self.notes.append(
                 f"Not imported: initial rotation or bow of beam {beam.name}. IQ 100 "
-                "ignores it too, because N II is 0."
+                "ignores it too, because N Ⅱ is 0."
             )
             return
         start, end = self._nodes(beam)
@@ -745,7 +773,7 @@ class _Writer:
             self._add_line(beam, "Fz", (load, load), (0.0, length), case)
         self.notes.append(
             "Initial rotations and bows became loads in the case 'imperfections', "
-            "calculated with N II of the beams in the file. They do not follow later "
+            "calculated with N Ⅱ of the beams in the file. They do not follow later "
             "changes."
         )
 
