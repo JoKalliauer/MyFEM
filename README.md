@@ -524,7 +524,7 @@ RuckZuck, open or create a system, choose **Datei > Importieren > Struktur aus T
 where the first node shall be, and right-click to finish. The
 [manual](https://www.ruckzuck.co.at/Download.aspx) of RuckZuck 6 describes this format. It has no
 sections, materials, supports, hinges, or loads, so add them in RuckZuck. MyFEM cannot read or
-write `.rzf` files. The import was tested with the demo version of RuckZuck 6.0.
+write `.rzf` files.
 
 ## Relevant combinations for second-order theory
 
