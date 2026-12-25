@@ -69,6 +69,7 @@
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 # 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
+# 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -76,6 +77,7 @@ import contextlib
 import dataclasses
 import json
 import math
+import re
 import shlex
 import subprocess
 import sys
@@ -171,11 +173,13 @@ from myfem.config import (
     save_user_config,
 )
 from myfem.crack_width import CrackInput
+from myfem.en1990 import count_combinations, cover_case, without_combinations
 from myfem.envelopes import envelope_warnings
 from myfem.extensions import IQ100, Extension, default_folder, find_extensions
 from myfem.fonts import SCRIPT_FONTS, installed_files
 from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
+from myfem.gui.combinations_dialog import CombinationsDialog
 from myfem.gui.command_help import CommandHelp, help_page
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
 from myfem.gui.extension_run import ExtensionError, run_extension
@@ -420,7 +424,12 @@ def _crack_choices(
         if max(map(abs, item["cases"].values()), default=0) <= 1
     )
     choices = [(name, (name,)) for name in names if name in service]
-    if len(service) > 1:
+    permanent = tuple(name for name in service if re.fullmatch(r"QP\d*", name))
+    if len(permanent) > 1:
+        choices.insert(0, ("Quasi-permanent, all QP", permanent))
+    elif permanent:
+        choices.sort(key=lambda choice: choice[0] != permanent[0])
+    if len(service) > 1 and not permanent:
         choices.insert(0, ("All without a factor above 1", service))
     return choices + [
         (name + _FACTORED, (name,)) for name in names if name not in service
@@ -549,6 +558,31 @@ def _distributed_load_command(
     if not math.isclose(position_end, beam_length, rel_tol=1e-12, abs_tol=5e-7):
         options.append(f"position_end={_format_number(position_end)}")
     return f"load distributed {_script_token(beam_id)} {' '.join(options)}"
+
+
+def _load_case_box(model: dict[str, object], current: str) -> QComboBox:
+    """Return a field for the load case; the user can also write a new name."""
+    box = QComboBox()
+    box.setObjectName("load_case")
+    box.setEditable(True)
+    cases = [str(load["case"]) for load in model["loads"]]
+    box.addItems([*dict.fromkeys(["default", *cases])])
+    box.setCurrentText(current)
+    box.setToolTip(
+        "Loads that always act together, such as G, Q, S, or W. Analysis > Load "
+        "combinations combines the load cases."
+    )
+    return box
+
+
+def _chosen_case(box: QComboBox) -> str:
+    return box.currentText().strip() or "default"
+
+
+def _case_option(box: QComboBox, written: bool) -> str:
+    """Return the option for the load case; ``default`` only if it is ``written``."""
+    case = _chosen_case(box)
+    return f" case={_script_token(case)}" if written or case != "default" else ""
 
 
 def _script_token(value: str) -> str:
@@ -1858,6 +1892,10 @@ class MainWindow(QMainWindow):
         self.plastic_action.setCheckable(True)
         self.plastic_action.triggered.connect(self._set_plastic)
         self.analysis_menu.addSeparator()
+        self.combinations_action = self.analysis_menu.addAction(
+            "&Load combinations (EN 1990)..."
+        )
+        self.combinations_action.triggered.connect(self.make_load_combinations)
         self.imperfections_action = self.analysis_menu.addAction("Imperfections...")
         self.imperfections_action.triggered.connect(self.manage_imperfections)
         self.influence_action = self.analysis_menu.addAction("Influence lines...")
@@ -2950,6 +2988,49 @@ class MainWindow(QMainWindow):
             return False
         self._replace_script_text(candidate)
         return True
+
+    def make_load_combinations(self) -> None:
+        """Write the load combinations of EN 1990 into the script."""
+        title = "Load combinations (EN 1990)"
+        text = self.script_editor.toPlainText()
+        try:
+            try:
+                model = compile_commands(text)
+            except TypeError, ValueError:
+                # Load cases can still wait for their first combination.
+                model = compile_commands(
+                    f"{without_combinations(text)}\ncombination SLS default=1"
+                )
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        loads = model["loads"]
+        cases = list(dict.fromkeys(str(load["case"]) for load in loads))
+        trains = [str(train["id"]) for train in model.get("trains", [])]
+        if not cases and not trains:
+            QMessageBox.information(self, title, "The model has no loads yet.")
+            return
+        linear = (
+            analysis_order(model) == 1
+            and not model.get("imperfections")
+            and not any(b.get(flag) for b in model["beams"] for flag in AXIAL_FLAGS)
+            and self._solver_of(model) == "pynite"
+        )
+        displaced = any(support.get("displacements") for support in model["supports"])
+        dialog = CombinationsDialog(
+            *(self, text, cases, loads, trains),
+            *(count_combinations(text), linear, displaced),
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        candidate = dialog.script()
+        try:
+            compile_commands(candidate)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+        self._replace_script_text(candidate)
+        self.statusBar().showMessage("Load combinations written to the script.", 5000)
 
     def manage_imperfections(self) -> None:
         """List, add, and delete initial imperfections."""
@@ -4754,7 +4835,8 @@ class MainWindow(QMainWindow):
         form.addRow("Start position (m)", position_start)
         form.addRow("End position (m)", position_end)
         form.addRow("Height above shear centre (m)", height)
-        form.addRow(QLabel("Load case: default"))
+        load_case = _load_case_box(model, str(load["case"]))
+        form.addRow("Load case", load_case)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -4786,7 +4868,8 @@ class MainWindow(QMainWindow):
         )
         if height.value():
             command += f" height={_format_number(height.value())}"
-        self._replace_load_command(load_index, command)
+        command += _case_option(load_case, False)
+        self._replace_load_command(load_index, command, load_case)
 
     def edit_load(self, load_index: int) -> None:
         model = self._model_for_dialog()
@@ -4856,7 +4939,8 @@ class MainWindow(QMainWindow):
         form.addRow("Node", node)
         form.addRow("Direction", load_direction)
         form.addRow("Value (N or N·m)", value)
-        form.addRow(QLabel("Load case: default"))
+        load_case = _load_case_box(model, str(load["case"]))
+        form.addRow("Load case", load_case)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -4870,9 +4954,9 @@ class MainWindow(QMainWindow):
         command = (
             f"load node {_script_token(node.currentText())} "
             f"direction={load_direction.currentText()} "
-            f"value={_format_number(value.value())} case=default"
+            f"value={_format_number(value.value())}{_case_option(load_case, True)}"
         )
-        self._replace_load_command(load_index, command)
+        self._replace_load_command(load_index, command, load_case)
 
     def edit_point_load(self, load_index: int) -> None:
         model = self._model_for_dialog()
@@ -4932,7 +5016,8 @@ class MainWindow(QMainWindow):
         form.addRow("Value (N or N·m)", value)
         form.addRow("Position (m)", position)
         form.addRow("Height above shear centre (m)", height)
-        form.addRow(QLabel("Load case: default"))
+        load_case = _load_case_box(model, str(load["case"]))
+        form.addRow("Load case", load_case)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -4949,11 +5034,11 @@ class MainWindow(QMainWindow):
             f"value={_format_number(value.value())} "
             f"position={_format_number(position.value())}"
         )
-        if self._load_has_explicit_option(load_index, "case", "default"):
-            command += " case=default"
+        written = self._load_has_explicit_option(load_index, "case", "default")
+        command += _case_option(load_case, written)
         if height.value() and load_direction.currentText().startswith("F"):
             command += f" height={_format_number(height.value())}"
-        self._replace_load_command(load_index, command)
+        self._replace_load_command(load_index, command, load_case)
 
     def delete_distributed_load(self, load_index: int) -> None:
         lines = self.script_editor.toPlainText().split("\n")
@@ -4974,7 +5059,9 @@ class MainWindow(QMainWindow):
                 matched += 1
         QMessageBox.warning(self, "Could not delete load", "The load no longer exists")
 
-    def _replace_load_command(self, load_index: int, replacement: str) -> None:
+    def _replace_load_command(
+        self, load_index: int, replacement: str, load_case: QComboBox
+    ) -> None:
         lines = self.script_editor.toPlainText().split("\n")
         matched = 0
         for index, line in enumerate(lines):
@@ -4985,13 +5072,15 @@ class MainWindow(QMainWindow):
             if len(tokens) >= 2 and tokens[0] == "load":
                 if matched == load_index:
                     lines[index] = keep_formulas(tokens, replacement)
-                    candidate = "\n".join(lines)
+                    case = _chosen_case(load_case)
+                    candidate, covered = cover_case("\n".join(lines), case)
                     try:
                         compile_commands(candidate)
                     except (TypeError, ValueError) as error:
                         QMessageBox.warning(self, "Could not edit load", str(error))
                         return
                     self._replace_script_text(candidate)
+                    self._report_case(case, covered)
                     self.statusBar().showMessage(
                         f"Load {load_index + 1} updated.", 3000
                     )
@@ -5091,7 +5180,8 @@ class MainWindow(QMainWindow):
         form.addRow(position_start_label, position_start)
         form.addRow(position_end_label, position_end)
         form.addRow(height_label, height)
-        form.addRow(QLabel("Load case: default"))
+        load_case = _load_case_box(model, "default")
+        form.addRow("Load case", load_case)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -5193,7 +5283,7 @@ class MainWindow(QMainWindow):
         if load_kind == "node":
             command = (
                 f"load node {command_target} direction={direction.currentText()} "
-                f"value={_format_number(value_start.value())} case=default"
+                f"value={_format_number(value_start.value())}"
             )
         elif load_kind == "point":
             command = (
@@ -5234,7 +5324,31 @@ class MainWindow(QMainWindow):
         moment = direction.currentText().startswith("M")
         if height.value() and load_kind in ("point", "distributed") and not moment:
             command += f" height={_format_number(height.value())}"
-        self._append_model_command(command, "Could not add load")
+        command += _case_option(load_case, load_kind == "node")
+        case = _chosen_case(load_case)
+        text = self.script_editor.toPlainText()
+        candidate, covered = cover_case(f"{text.rstrip()}\n{command}", case)
+        if candidate == f"{text.rstrip()}\n{command}":
+            if not self._append_model_command(command, "Could not add load"):
+                return
+        else:
+            try:
+                compile_commands(candidate)
+            except (TypeError, ValueError) as error:
+                QMessageBox.warning(self, "Could not add load", str(error))
+                return
+            self._replace_script_text(candidate)
+        self._report_case(case, covered)
+
+    def _report_case(self, case: str, covered: bool) -> None:
+        """Say that a load has no effect, because no combination contains its case."""
+        if not covered:
+            QMessageBox.information(
+                self,
+                "Load case without a combination",
+                f"No load combination contains the load case {case}, so this load has "
+                "no effect yet. Use Analysis > Load combinations.",
+            )
 
     def add_distributed_load(self) -> None:
         """Retain the previous dialog entry point for callers and tests."""

@@ -47,6 +47,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
+2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 -->
 
 # MyFEM
@@ -157,14 +158,6 @@ they may still use the code of the original folder. If anything misbehaves,
 delete `.venv` and run `uv sync` again. Model files (`.mfs`, `.json`, `.dat`)
 can be copied freely.
 
-
-## Already implemented
- [x] first testfile
- [x] decission which GUI-Structure: PySide6
- [x] PyNite-Test-file: https://github.com/JoKalliauer/MyFEM/tree/main/tests/reference
- [x] JSON-Test-file:
- [x] plain-text-GUI-Protokoll for test-file
- [x] command-oriented GUI prototype
 
 ## Start the GUI
 
@@ -294,6 +287,9 @@ joined rectangles, or a polygon and draws the [shape](./docs/mfs/section.md#shap
 
 After a calculation, the toolbar shows the results of one load combination. With
 several combinations, choose one or the **Envelope (max/min)** of the internal forces.
+**Analysis > Load combinations (EN 1990)** writes the
+[combinations of EN 1990](./docs/mfs/combination.md#combinations-by-en-1990) with their factors γ and
+ψ. The load dialogs have a field for the load case, such as `G`, `Q`, or `S`.
 The command [`envelope`](./docs/mfs/envelope.md) finds the extreme values of any number of
 loads that can act, be absent, or exclude each other, and [`train`](./docs/mfs/train.md) moves
 axle loads over a bridge. Both are written in the script.
@@ -481,7 +477,8 @@ An extension is a subfolder with a file `extension.toml`, described in
 With INCA2, MyFEM calculates crack widths directly by EN 1992-1-1, 7.3.4. The dialog asks for
 
 * the **combination**: EN 1992-1-1 uses the quasi-permanent one for reinforced concrete. MyFEM
-  proposes all combinations without a factor above 1. The load safety factor does not apply.
+  proposes the quasi-permanent combinations `QP` of EN 1990, otherwise all combinations without
+  a factor above 1. The load safety factor does not apply.
 * the **bar diameter**, and the **existing bars**: as many whole bars as required, a spacing, or
   an area. Spacing and area apply to both sides of all beams, even if more is required.
 

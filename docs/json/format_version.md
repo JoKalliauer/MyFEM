@@ -29,7 +29,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-25_20-41"
+"format_version": "0.3.2026-12-25_20-51"
 ```
 
 | Type | Required | Default |
@@ -65,5 +65,6 @@ value `axes` draws positive shear forces along the local axis. Version
 `0.3.2026-12-25_14-44` changes only the program, not the format. Version
 `0.3.2026-12-25_18-19` keeps an explicit `solver` `pynite` in `analysis`. Version
 `0.3.2026-12-25_20-24` changes only the program, not the format. Version
-`0.3.2026-12-25_20-41` changes only the program, not the format. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+`0.3.2026-12-25_20-41` changes only the program, not the format. Version
+`0.3.2026-12-25_20-51` changes only the program, not the format. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

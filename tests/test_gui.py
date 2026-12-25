@@ -64,6 +64,7 @@
 # 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
 # 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
+# 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 
 import json
 import math
@@ -3168,6 +3169,7 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Second-order analysis (P-Delta)",
         "Buckling analysis",
         "Plastic hinge analysis",
+        "Load combinations (EN 1990)...",
         "Imperfections...",
         "Influence lines...",
         "Stiffness matrix...",
