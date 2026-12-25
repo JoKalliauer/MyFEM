@@ -29,7 +29,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-25_08-16"
+"format_version": "0.3.2026-12-25_13-43"
 ```
 
 | Type | Required | Default |
@@ -61,5 +61,6 @@ value `axes` draws positive shear forces along the local axis. Version
 (`Rx`, `Ry`, `Rz`) the local axes of beams. Version
 `0.3.2026-12-25_05-25` adds `section_end` and `sections_between` of beams. Version
 `0.3.2026-12-25_05-38` adds `envelopes` and `trains`. Version
-`0.3.2026-12-25_08-16` adds `solver` to `analysis`. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+`0.3.2026-12-25_08-16` adds `solver` to `analysis`. Version
+`0.3.2026-12-25_13-43` changes only the program (update check), not the format. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

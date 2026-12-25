@@ -65,6 +65,7 @@
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Exports relevant combinations for second-order theory and limits variable loads
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
+# 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -236,6 +237,7 @@ from myfem.transform import (
     scale_objects,
 )
 from myfem.updater import (
+    RELEASE_PAGE,
     ForceableUpdateError,
     UpdateError,
     check_installation_root,
@@ -243,6 +245,10 @@ from myfem.updater import (
     describe_update_method,
     find_git,
     installation_root,
+    is_newer,
+    is_packed,
+    latest_release,
+    matching_file,
     run_update,
 )
 from myfem.versioning import (
@@ -1840,8 +1846,12 @@ class MainWindow(QMainWindow):
             "&MyFEM .mfs documentation..."
         )
         self.mfs_documentation_action.triggered.connect(self.open_mfs_documentation)
-        self.update_action = self.help_menu.addAction("&Update instructions...")
-        self.update_action.triggered.connect(self.show_update_information)
+        if is_packed():
+            self.update_action = self.help_menu.addAction("Check for &updates...")
+            self.update_action.triggered.connect(self.check_for_release)
+        else:
+            self.update_action = self.help_menu.addAction("&Update instructions...")
+            self.update_action.triggered.connect(self.show_update_information)
         self.about_action = self.help_menu.addAction("&About MyFEM")
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addSeparator()
@@ -2227,6 +2237,50 @@ class MainWindow(QMainWindow):
         dialog.exec()
         if dialog.clickedButton() is update_button:
             self.install_update()
+
+    def check_for_release(self) -> None:
+        """Look for a newer packed MyFEM and offer its download page."""
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            release = latest_release()
+        except UpdateError as error:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Could not check for updates", str(error))
+            return
+        QApplication.restoreOverrideCursor()
+        if release is None or not is_newer(release.version, FORMAT_VERSION):
+            text = (
+                "No version has been published yet."
+                if release is None
+                else "MyFEM is up to date."
+            )
+            QMessageBox.information(
+                self, "MyFEM update", f"{text}\n\nInstalled: {FORMAT_VERSION}"
+            )
+            return
+        file = matching_file(release)
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Information)
+        dialog.setWindowTitle("MyFEM update")
+        dialog.setText(
+            f"A new version is available: {release.version}\n"
+            f"Installed: {FORMAT_VERSION}\n\n"
+            + (f"Download {file}, " if file else "Download the file for your system, ")
+            + "close MyFEM, and install it in the same way as this version."
+        )
+        button = dialog.addButton(
+            "Open download page", QMessageBox.ButtonRole.AcceptRole
+        )
+        dialog.addButton(QMessageBox.StandardButton.Close)
+        dialog.exec()
+        if dialog.clickedButton() is button and not QDesktopServices.openUrl(
+            QUrl(RELEASE_PAGE)
+        ):
+            QMessageBox.warning(
+                self,
+                "Could not open the download page",
+                f"Open this URL in a browser:\n{RELEASE_PAGE}",
+            )
 
     def install_update(self) -> None:
         """Update this MyFEM folder from GitHub after asking for confirmation."""

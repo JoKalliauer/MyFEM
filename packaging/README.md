@@ -4,6 +4,7 @@
 Last Changes:
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-25 08:44 CET: Claude Opus 5.6: Describes how the installable programs are built
+2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 )
 
 # Packaging
@@ -43,8 +44,19 @@ PyInstaller cannot build for another system, so `setup.exe` needs Windows.
   anyway**. macOS blocks the first start: **System Settings > Privacy & Security > Open Anyway**.
   `--dangerous` only means that the snap does not come from the store.
 * Linux needs an x86-64 computer and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36).
-* Update by installing the new version. **Help > Update instructions** works only for the source folder.
+* **Help > Check for updates** asks GitHub for a newer release and opens its download page.
+  Install the new version in the same way as the old one.
 * On macOS, open `.mfs` files from within MyFEM.
+
+## Publish a release
+
+The update check finds a new version only if it is published as a GitHub release:
+
+1. Raise the version (`AGENTS.md`, section 8), commit, push, and build the files.
+2. On GitHub, open **Releases > Draft a new release** and create the tag `v` plus the version in
+   `pyproject.toml`, such as `v0.3.2026.12.25.8.16`.
+3. Attach the files of `MyFEM-Binary` and the two `.dmg` files. Keep their names.
+4. Press **Publish release**. Drafts and pre-releases are not found by the update check.
 
 ## Files
 

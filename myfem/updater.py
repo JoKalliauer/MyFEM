@@ -12,6 +12,7 @@
 # 2026-12-22 00:10 CET: Claude Opus 5.6: Switches clones of the former Codeberg repository
 #   to GitHub before fetching
 # 2026-12-25 08:46 CET: Claude Opus 5.6: Explains that a packed program does not update itself
+# 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 
 """Update a MyFEM installation folder from GitHub.
 
@@ -27,16 +28,24 @@ Three methods are supported, chosen by :func:`choose_update_method`:
 
 Files that would be overwritten with different content are first copied into a
 backup folder. Files that exist only locally (models, results) are never
-touched or deleted. This module does not import Qt.
+touched or deleted.
+
+A packed MyFEM (``.exe``, ``.deb``, ...) cannot replace itself. :func:`latest_release`
+looks for a newer version among the GitHub releases, and the user installs it.
+This module does not import Qt.
 """
 
 import io
+import json
 import os
+import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tomllib
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Iterable
@@ -47,7 +56,16 @@ from typing import Literal
 REPOSITORY_URL = "https://github.com/JoKalliauer/MyFEM.git"
 BRANCH = "main"
 ARCHIVE_URL = f"https://github.com/JoKalliauer/MyFEM/archive/refs/heads/{BRANCH}.zip"
+RELEASE_PAGE = "https://github.com/JoKalliauer/MyFEM/releases/latest"
+RELEASE_URL = "https://api.github.com/repos/JoKalliauer/MyFEM/releases/latest"
 BACKUP_DIRECTORY = "update_backup"
+# Certificates of Linux distributions, which the packed Python does not all know
+_CERTIFICATES = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+)
 _TIMEOUT_SECONDS = 120
 _FORMER_REPOSITORY = re.compile(
     r"(?:^|[/@])codeberg\.org[:/]JoKalliauer/MyFEM(?:\.git)?/?$", re.IGNORECASE
@@ -75,6 +93,76 @@ class UpdateResult:
     details: str = ""
 
 
+@dataclass(frozen=True)
+class Release:
+    """A published version of the packed program."""
+
+    version: str
+    files: tuple[str, ...]
+
+
+def is_packed() -> bool:
+    """Return whether MyFEM runs as a packed program instead of from its source."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def latest_release(downloader: Downloader | None = None) -> Release | None:
+    """Return the newest GitHub release, or None if there is none yet."""
+    try:
+        data = json.loads((downloader or _download_release)(RELEASE_URL))
+        return Release(
+            str(data["tag_name"]).removeprefix("v"),
+            tuple(str(asset["name"]) for asset in data["assets"]),
+        )
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise UpdateError(f"GitHub did not answer: {error}") from error
+    except OSError as error:
+        raise UpdateError(f"Could not reach GitHub: {error}") from error
+    except (KeyError, TypeError, ValueError) as error:
+        raise UpdateError("GitHub gave an unexpected answer") from error
+
+
+def is_newer(version: str, current: str) -> bool:
+    """Compare versions, written as ``0.3.2026-12-25_08-16`` or ``0.3.2026.12.25.8.16``."""
+    numbers = [
+        tuple(int(number) for number in re.findall(r"\d+", text))
+        for text in (version, current)
+    ]
+    return numbers[0] > numbers[1]
+
+
+def matching_file(release: Release) -> str | None:
+    """Return the file of a release that fits the way this MyFEM was installed."""
+    if sys.platform == "win32":
+        ending = "-setup.exe"
+    elif sys.platform == "darwin":
+        arm = platform.machine() == "arm64"
+        ending = "-apple-silicon.dmg" if arm else "-intel.dmg"
+    elif "APPIMAGE" in os.environ:
+        ending = ".AppImage"
+    elif "FLATPAK_ID" in os.environ:
+        ending = ".flatpak"
+    elif os.environ.get("SNAP_NAME") == "myfem":
+        ending = ".snap"
+    else:
+        ending = ".deb" if shutil.which("dpkg") else ".rpm"
+    return next((name for name in release.files if name.endswith(ending)), None)
+
+
+def _download_release(url: str) -> bytes:
+    context = ssl.create_default_context()
+    if sys.platform == "linux":
+        for file in _CERTIFICATES:
+            if Path(file).is_file():
+                context.load_verify_locations(file)
+                break
+    request = urllib.request.Request(url, headers={"User-Agent": "MyFEM-updater"})
+    with urllib.request.urlopen(request, timeout=10, context=context) as response:
+        return response.read()
+
+
 def installation_root() -> Path:
     """Return the MyFEM folder that contains this package."""
     return Path(__file__).resolve().parents[1]
@@ -82,7 +170,7 @@ def installation_root() -> Path:
 
 def check_installation_root(root: Path) -> None:
     """Raise UpdateError unless ``root`` is a MyFEM source folder."""
-    if getattr(sys, "frozen", False):
+    if is_packed():
         raise UpdateError(
             "This MyFEM was installed as a finished program. Install the new version "
             "in the same way as this one."

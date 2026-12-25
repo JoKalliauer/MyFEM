@@ -61,6 +61,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Tests crossing frames and the export of relevant combinations
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
+# 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 
 import json
 import math
@@ -113,6 +114,7 @@ from myfem.gui.main_window import (
 )
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.script import compile_commands
+from myfem.updater import RELEASE_PAGE, Release
 from myfem.versioning import FORMAT_VERSION
 
 REFERENCE_SCRIPT = (
@@ -3161,6 +3163,45 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Influence lines...",
         "Stiffness matrix...",
     ]
+    _close(window)
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [(None, "No version"), (FORMAT_VERSION, "up to date"), ("9.0", "available: 9.0")],
+)
+def test_packed_program_checks_for_releases(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    version: str | None,
+    expected: str,
+) -> None:
+    monkeypatch.setattr("myfem.gui.main_window.is_packed", lambda: True)
+    release = Release(version, ()) if version else None
+    monkeypatch.setattr("myfem.gui.main_window.latest_release", lambda: release)
+    shown, opened = [], []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda _parent, _title, text: shown.append(text)
+    )
+
+    def press_download(dialog: QMessageBox) -> int:
+        shown.append(dialog.text())
+        dialog.buttons()[0].click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", press_download)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda dialog: dialog.buttons()[0]
+    )
+    monkeypatch.setattr(
+        "myfem.gui.main_window.QDesktopServices.openUrl",
+        lambda url: opened.append(url.toString()) or True,
+    )
+    window = MainWindow()
+    assert window.update_action.text() == "Check for &updates..."
+    window.update_action.trigger()
+    assert expected in shown[0]
+    assert opened == ([RELEASE_PAGE] if version == "9.0" else [])
     _close(window)
 
 
