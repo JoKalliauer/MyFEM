@@ -57,7 +57,7 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the file name in the title
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Follows the settings of model RuckZuck
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinged nodes, the script font, and Settings > Extensions
-# 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and an I-section as icon of the sections
+# 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and draws the icons of loads, materials, and sections
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -123,7 +123,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
-    QStyle,
     QStyleFactory,
     QTableView,
     QTextBrowser,
@@ -169,7 +168,7 @@ from myfem.gui.extensions_dialog import (
     script_font_family,
 )
 from myfem.gui.generator_dialog import GeneratorDialog
-from myfem.gui.icons import pointer_icon, section_icon
+from myfem.gui.icons import load_icon, material_icon, pointer_icon, section_icon
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.printing import print_model
 from myfem.gui.section_shape import SectionShapeEditor
@@ -1888,14 +1887,12 @@ class MainWindow(QMainWindow):
         self.add_support_action.setToolTip("Add a support at a node")
         self.add_support_action.triggered.connect(lambda: self.add_support())
 
-        self.add_load_action = self.file_toolbar.addAction(
-            _load_icon("NodeLoad_icon_RFEM6.png"), "Add load"
-        )
+        self.add_load_action = self.file_toolbar.addAction(load_icon(), "Add load")
         self.add_load_action.setToolTip("Add a nodal, point, or distributed load")
         self.add_load_action.triggered.connect(self.add_load)
 
         self.manage_materials_action = self.file_toolbar.addAction(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_DriveHDIcon),
+            material_icon(),
             "Materials",
         )
         self.manage_materials_action.setObjectName("manage_materials_action")
