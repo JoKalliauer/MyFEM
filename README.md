@@ -36,6 +36,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
 2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid, moving the drawing with the mouse, and the places of texts
 2026-12-25 03:17 CET: Claude Opus 5.6: Documented hinged nodes, the script font, and Settings > Extensions
+2026-12-25 03:55 CET: Claude Opus 5.6: Documented the RuckZuck export
 -->
 
 # MyFEM
@@ -449,6 +450,15 @@ so it appears mirrored compared to the drawing in MyFEM.
 Shear and torsion are not exported. Circles become polygons with 72 corners and the same
 area. Polygons with more than 99 corners are left out, because INCA2 rejects them.
 
+## RuckZuck export
+
+**File > Export > RuckZuck** writes the nodes and beams of a plane model as a `.csv` file. In
+RuckZuck, open or create a system, choose **Datei > Importieren > Struktur aus Textdatei**, click
+where the first node shall be, and right-click to finish. The
+[manual](https://www.ruckzuck.co.at/Download.aspx) of RuckZuck 6 describes this format. It has no
+sections, materials, supports, hinges, or loads, so add them in RuckZuck. MyFEM cannot read or
+write `.rzf` files. The import was tested with the demo version of RuckZuck 6.0.
+
 ## IQ 100 export
 
 **File > Export > IQ 100** writes the frame as one `.esw` file for each load combination.
@@ -576,6 +586,7 @@ Some are compatible with GPLv3, however I try to keep the original license where
 * everything in https://github.com/JoKalliauer/MyFEM/tree/main/not_GPLv3
   * [Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)](https://creativecommons.org/licenses/by-sa/3.0)
     * [Screenshot_von_RFEM.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.wiki).
+    * The load icon of the GUI toolbar in [not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM](not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM) is adapted from the image above.
   * [Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/)
     * [RFEM-6-Scaled-Sums-Envelope.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.wiki).
     * The GUI toolbar icons (also visible in the [screenshots](docs/screenshots/README.md)) in [not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope](not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope) are adapted from the image above.

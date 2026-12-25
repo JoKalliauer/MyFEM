@@ -57,7 +57,8 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the file name in the title
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Follows the settings of model RuckZuck
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinged nodes, the script font, and Settings > Extensions
-# 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and draws the icons of loads, materials, and sections
+# 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and draws the icons of materials and sections
+# 2026-12-25 03:55 CET: Claude Opus 5.6: Exports nodes and beams to RuckZuck
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -168,7 +169,7 @@ from myfem.gui.extensions_dialog import (
     script_font_family,
 )
 from myfem.gui.generator_dialog import GeneratorDialog
-from myfem.gui.icons import load_icon, material_icon, pointer_icon, section_icon
+from myfem.gui.icons import ICON_SIZE, material_icon, pointer_icon, section_icon
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.printing import print_model
 from myfem.gui.section_shape import SectionShapeEditor
@@ -187,6 +188,7 @@ from myfem.pynite_export import (
     generate_and_run,
     generate_python_script,
 )
+from myfem.ruckzuck_export import ruckzuck_text
 from myfem.script import (
     _script_line,
     beams_at_point,
@@ -296,6 +298,7 @@ _GUI_INSTRUCTIONS = (
 _ICON_DIRECTORY = (
     _PROJECT_ROOT / "not_GPLv3" / "CC-BY-SA4.0" / "RFEM-6-Scaled-Sums-Envelope"
 )
+_RFEM5_ICONS = _PROJECT_ROOT / "not_GPLv3" / "CC-BY-SA3.0" / "Screenshot_von_RFEM"
 
 
 def _distribution_version(distribution_name: str, fallback: str) -> str:
@@ -341,8 +344,8 @@ def _about_html() -> str:
         '<a href="https://github.com/JWock82/Pynite/graphs/contributors">'
         "contributor list</a>.</p>"
         "<h4>Artwork and toolbar icons</h4>"
-        "<p><i>Screenshot von RFEM</i> by @ndre@s, Wikimedia Commons "
-        "(CC BY-SA 3.0); and <i>RFEM-6-Scaled-Sums-Envelope</i> plus its "
+        "<p><i>Screenshot von RFEM</i> plus its adapted load icon by @ndre@s, "
+        "Wikimedia Commons (CC BY-SA 3.0); and <i>RFEM-6-Scaled-Sums-Envelope</i> plus its "
         "adapted toolbar icons by @ndre@s, Wikimedia Commons (CC BY-SA 4.0). "
         "See the "
         '<a href="https://commons.wikimedia.org/wiki/File:Screenshot_von_RFEM.png">'
@@ -364,8 +367,8 @@ def _about_html() -> str:
     )
 
 
-def _load_icon(filename: str) -> QIcon:
-    icon_path = _ICON_DIRECTORY / filename
+def _load_icon(filename: str, directory: Path = _ICON_DIRECTORY) -> QIcon:
+    icon_path = directory / filename
     if not icon_path.is_file():
         raise FileNotFoundError(f"Required GUI icon not found: {icon_path}")
     return QIcon(str(icon_path))
@@ -1662,6 +1665,10 @@ class MainWindow(QMainWindow):
         export_inca2_action.triggered.connect(self.export_inca2)
         export_iq100_action = self.export_menu.addAction("I&Q 100, frame (.esw)...")
         export_iq100_action.triggered.connect(self.export_iq100)
+        export_ruckzuck_action = self.export_menu.addAction(
+            "&RuckZuck, nodes and beams (.csv)..."
+        )
+        export_ruckzuck_action.triggered.connect(self.export_ruckzuck)
         file_menu.addSeparator()
         exit_action = file_menu.addAction("E&xit")
         exit_action.triggered.connect(self.close)
@@ -1801,7 +1808,7 @@ class MainWindow(QMainWindow):
         self.file_toolbar.setObjectName("file_toolbar")
         self.file_toolbar.setMovable(False)
         self.file_toolbar.setFloatable(False)
-        self.file_toolbar.setIconSize(QSize(25, 25))
+        self.file_toolbar.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.file_toolbar)
 
         self.new_action = self.file_toolbar.addAction(
@@ -1887,7 +1894,9 @@ class MainWindow(QMainWindow):
         self.add_support_action.setToolTip("Add a support at a node")
         self.add_support_action.triggered.connect(lambda: self.add_support())
 
-        self.add_load_action = self.file_toolbar.addAction(load_icon(), "Add load")
+        self.add_load_action = self.file_toolbar.addAction(
+            _load_icon("nodeLoad_icon_RFEM5.png", _RFEM5_ICONS), "Add load"
+        )
         self.add_load_action.setToolTip("Add a nodal, point, or distributed load")
         self.add_load_action.triggered.connect(self.add_load)
 
@@ -5483,6 +5492,42 @@ class MainWindow(QMainWindow):
             "by a qualified person."
         )
         QMessageBox.warning(self, "IQ 100 export", "\n\n".join(notes))
+        return True
+
+    def export_ruckzuck(self) -> bool:
+        """Export the nodes and beams as a structure for RuckZuck."""
+        title = "Could not export to RuckZuck"
+        try:
+            data = ruckzuck_text(compile_commands(self.script_editor.toPlainText()))
+        except (TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        script = self.current_script
+        suggested = (
+            script.with_name(f"{script.stem}_RuckZuck.csv")
+            if script is not None
+            else Path.home() / "MyFEM_RuckZuck.csv"
+        )
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Export to RuckZuck", str(suggested), "RuckZuck structure (*.csv)"
+        )
+        if not selected:
+            return False
+        path = Path(selected)
+        try:
+            path.write_text(data, encoding="ascii", newline="")
+        except OSError as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        QMessageBox.information(
+            self,
+            "RuckZuck export",
+            f"Saved as {path}\n\nIn RuckZuck, open or create a system and choose "
+            "Datei > Importieren > Struktur aus Textdatei. Then click where the first "
+            "node shall be, and right-click to finish.\n\nThe file contains only nodes "
+            "and beams. Add sections, materials, supports, hinges, and loads in "
+            "RuckZuck.",
+        )
         return True
 
     def _ask_inca2_design(

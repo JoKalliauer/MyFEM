@@ -7,30 +7,25 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 03:35 CET: Claude Opus 5.6: Draws the mouse pointer and the I-section
 # 2026-12-25 03:43 CET: Claude Opus 5.6: Draws a hatched block and a colored load
+# 2026-12-25 03:55 CET: Claude Opus 5.6: Draws sharp lines at the size of the toolbar
 
 """Toolbar icons that MyFEM draws itself."""
 
-import math
 from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 
-# Corners in a square of 32 units.
-_POINTER = ((8, 3), (8, 25), (13, 20), (17, 29), (21, 27), (17, 18.5), (24, 18.5))
-_I_SECTION = (
-    *((5, 4), (27, 4), (27, 9), (18.5, 9), (18.5, 23), (27, 23), (27, 28)),
-    *((5, 28), (5, 23), (13.5, 23), (13.5, 9), (5, 9)),
+# The toolbar shows icons with 25 pixels. Corners at the centers of these pixels give
+# sharp horizontal and vertical lines.
+ICON_SIZE = 25
+_POINTER = (
+    *((6.5, 2.5), (6.5, 19.5), (10.5, 15.5), (13.5, 22.5), (16.5, 21.5)),
+    *((13.5, 14.5), (18.5, 14.5)),
 )
-
-
-_ARROW = ((17.5, 3), (22.5, 3), (22.5, 13), (27, 13), (20, 21), (13, 13), (17.5, 13))
-_STAR = tuple(
-    (
-        8 + radius * math.sin(math.pi * index / 5),
-        9 - radius * math.cos(math.pi * index / 5),
-    )
-    for index, radius in enumerate((7, 3) * 5)
+_I_SECTION = (
+    *((3.5, 3.5), (21.5, 3.5), (21.5, 7.5), (14.5, 7.5), (14.5, 17.5), (21.5, 17.5)),
+    *((21.5, 21.5), (3.5, 21.5), (3.5, 17.5), (10.5, 17.5), (10.5, 7.5), (3.5, 7.5)),
 )
 _OUTLINE = "#24364b"
 
@@ -45,15 +40,17 @@ def _pen(color: str, width: float) -> QPen:
 
 
 def _icon(draw: Callable[[QPainter], None]) -> QIcon:
-    """Return an icon from a drawing in a square of 32 units."""
+    """Return an icon from a drawing in a square of 25 units."""
     icon = QIcon()
-    for size in (32, 64, 128):
+    # Drawn for every usual scale of the screen, so that Qt need not resize it.
+    for scale in (1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4):
+        size = round(ICON_SIZE * scale)
         image = QPixmap(size, size)
         image.fill(Qt.GlobalColor.transparent)
         painter = QPainter(image)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.scale(size / 32, size / 32)
-        painter.setPen(_pen(_OUTLINE, 2))
+        painter.scale(size / ICON_SIZE, size / ICON_SIZE)
+        painter.setPen(_pen(_OUTLINE, 1))
         draw(painter)
         painter.end()
         icon.addPixmap(image)
@@ -82,34 +79,16 @@ def section_icon() -> QIcon:
 
 def material_icon() -> QIcon:
     """Return a hatched block, as drawings show cut materials."""
-    block = QRectF(4, 4, 24, 24)
+    block = QRectF(3.5, 3.5, 18, 18)
 
     def draw(painter: QPainter) -> None:
         painter.fillRect(block, QColor("#f3d9a4"))
         painter.save()
         painter.setClipRect(block)
-        painter.setPen(_pen("#8a5a1c", 1.8))
-        for start in range(-18, 28, 7):
-            painter.drawLine(QPointF(start, 30), QPointF(start + 28, 2))
+        painter.setPen(_pen("#8a5a1c", 1))
+        for start in range(-12, 22, 5):
+            painter.drawLine(QPointF(start, 24), QPointF(start + 24, 0))
         painter.restore()
         painter.drawRect(block)
-
-    return _icon(draw)
-
-
-def load_icon() -> QIcon:
-    """Return a new load: a star, and a blue arrow on a red node."""
-
-    def draw(painter: QPainter) -> None:
-        for fill, outline, corners in (
-            ("#1976d2", "#0d4a8a", _ARROW),
-            ("#ffd92e", "#a88400", _STAR),
-        ):
-            painter.setPen(_pen(outline, 1.2))
-            painter.setBrush(QColor(fill))
-            painter.drawPolygon(_polygon(corners))
-        painter.setPen(_pen("#7f1d1d", 1.2))
-        painter.setBrush(QColor("#d32f2f"))
-        painter.drawEllipse(QPointF(20, 26), 4, 4)
 
     return _icon(draw)
