@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Prints the drawing and the script
+# 2026-12-25 02:45 CET: Claude Opus 5.6: Restores the places of the axis names
 
 """Print the drawing with the shown results, followed by the script."""
 
@@ -54,6 +55,7 @@ def _drawing(canvas: ModelCanvas2D) -> QImage:
         canvas.setTransform(view)
         for bar, place in zip(bars, places, strict=True):
             bar.setValue(place)
+        canvas.place_axis_names()
     return image
 
 

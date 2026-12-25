@@ -35,6 +35,7 @@
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Draws deflections, values, and envelopes; all beams share one scale
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Hides parts of the drawing and zooms to the model
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Draws distributed loads in local axes and per projected length
+# 2026-12-25 02:45 CET: Claude Opus 5.6: Fits the grid to the view and keeps the axis names visible
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -55,15 +56,19 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
+    QResizeEvent,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QGraphicsItem,
     QGraphicsScene,
     QGraphicsSimpleTextItem,
     QGraphicsView,
     QRubberBand,
+    QStyleOptionGraphicsItem,
     QToolTip,
+    QWidget,
 )
 
 from myfem.beam_results import Deflections
@@ -88,8 +93,9 @@ VIEW_PARTS = {
     "result_values": "Values at the &diagrams",
 }
 _PIXELS_PER_METER = 30.0
-_GRID_STEP = 0.5
-_GRID_PIXELS = _PIXELS_PER_METER * _GRID_STEP
+_GRID_STEP = 0.5  # m, finest automatic grid
+_MIN_GRID_PIXELS = 12.0  # Closer lines on the screen are left out.
+_ENDLESS = 1e6
 _NODE_SNAP_RADIUS = 15.0
 _BEAM_NODE_SNAP_RADIUS = 2 * _NODE_SNAP_RADIUS
 _SCENE_RECT = QRectF(-900, -600, 1800, 1200)
@@ -126,6 +132,49 @@ def _smooth_path(points: list[QPointF]) -> QPainterPath:
     return path
 
 
+def _major_factor(step: float) -> int:
+    """Return how many grid steps lie between two stronger lines."""
+    leading = step / 10 ** math.floor(math.log10(step) + 1e-9)
+    return 2 if abs(leading - 5) < 1e-6 else 5
+
+
+class _Grid(QGraphicsItem):
+    """Draw grid lines over the visible area only, so the grid never ends."""
+
+    def __init__(self, canvas: ModelCanvas2D) -> None:
+        super().__init__()
+        self._canvas = canvas
+        self.setFlag(self.GraphicsItemFlag.ItemUsesExtendedStyleOption)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-_ENDLESS, -_ENDLESS, 2 * _ENDLESS, 2 * _ENDLESS)
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionGraphicsItem,
+        widget: QWidget | None = None,
+    ) -> None:
+        area = option.exposedRect
+        scale = self._canvas.transform().m11()
+        minor = self._canvas.grid_step * _PIXELS_PER_METER
+        major = minor * _major_factor(self._canvas.grid_step)
+        for step, color in ((minor, "#e5eaf0"), (major, "#d0d9e3")):
+            if step * scale < _MIN_GRID_PIXELS:
+                continue
+            painter.setPen(QPen(QColor(color), 1 / scale))
+            for index in range(
+                math.floor(area.left() / step), math.ceil(area.right() / step) + 1
+            ):
+                x = index * step
+                painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
+            for index in range(
+                math.floor(area.top() / step), math.ceil(area.bottom() / step) + 1
+            ):
+                y = index * step
+                painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+
+
 class ModelCanvas2D(QGraphicsView):
     """Display a model in the x-z plane and emit requests for graphical input."""
 
@@ -141,6 +190,8 @@ class ModelCanvas2D(QGraphicsView):
 
     def __init__(self) -> None:
         super().__init__()
+        self._view_plane: Literal["xz", "xy"] = "xz"
+        self._axis_names: list[QGraphicsSimpleTextItem] = []
         self.setObjectName("model_canvas_2d")
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
@@ -152,7 +203,6 @@ class ModelCanvas2D(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self._mode: Literal["select", "node", "beam", "measure"] = "select"
-        self._view_plane: Literal["xz", "xy"] = "xz"
         self._node_positions: dict[str, QPointF] = {}
         self._beam_endpoints: list[tuple[str, str, str]] = []
         self._supports: list[tuple[str, bool, bool, bool]] = []
@@ -170,6 +220,7 @@ class ModelCanvas2D(QGraphicsView):
         self._deflections: Deflections = {}
         self._beam_lengths: dict[str, float] = {}
         self._hidden: frozenset[str] = frozenset()
+        self._fixed_grid_step = 0.0
         self._result_diagram: str | None = None
         self._beam_axes: dict[str, dict[str, tuple[float, float, float]]] = {}
         self._shear_drawing: Literal["axes", "forces"] = "forces"
@@ -198,12 +249,80 @@ class ModelCanvas2D(QGraphicsView):
         current_scale = self.transform().m11()
         target_scale = min(
             _MAX_ZOOM,
-            max(_MIN_ZOOM, current_scale * (_ZOOM_FACTOR**steps)),
+            max(self._min_zoom(), current_scale * (_ZOOM_FACTOR**steps)),
         )
         scale_factor = target_scale / current_scale
         if scale_factor != 1.0:
             self.scale(scale_factor, scale_factor)
+            self.place_axis_names()
         event.accept()
+
+    def _min_zoom(self) -> float:
+        """Return the smallest scale, which still allows seeing a large model."""
+        area, size = self.sceneRect(), self.viewport().size()
+        return min(
+            _MIN_ZOOM, size.width() / area.width(), size.height() / area.height()
+        )
+
+    @property
+    def grid_step(self) -> float:
+        """The distance of the grid lines in m, to which clicks snap."""
+        if self._fixed_grid_step:
+            return self._fixed_grid_step
+        smallest = _MIN_GRID_PIXELS / (_PIXELS_PER_METER * self.transform().m11())
+        step, factors = _GRID_STEP, itertools.cycle((2, 2, 2.5))
+        while step < smallest:
+            step *= next(factors)
+        return step
+
+    def set_grid_step(self, step: float) -> None:
+        """Set the distance of the grid lines in m; 0 fits it to the zoom."""
+        self._fixed_grid_step = step
+        self.viewport().update()
+
+    def _snapped(self, position: QPointF) -> tuple[float, float]:
+        """Return the nearest grid point in m, to the right and down."""
+        step = self.grid_step
+        x, down = (
+            round(round(value / _PIXELS_PER_METER / step) * step, 6)
+            for value in (position.x(), position.y())
+        )
+        return x, down
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.place_axis_names()
+
+    def scrollContentsBy(self, dx: int, dy: int) -> None:
+        super().scrollContentsBy(dx, dy)
+        self.place_axis_names()
+
+    def place_axis_names(self) -> None:
+        """Keep the names of the axes at the edge of the visible area."""
+        if not self._axis_names:
+            return
+        size = self.viewport().size()
+        origin = self.mapFromScene(QPointF(0, 0))
+        for name, along_x in zip(self._axis_names, (True, False), strict=True):
+            box = name.boundingRect()
+            right, bottom = size.width() - box.width(), size.height() - box.height()
+            if along_x:
+                x, y = right - 8, max(4, min(bottom - 4, origin.y() + 4))
+            else:
+                # Each name stands at the positive end of its axis.
+                x = max(4, min(right - 4, origin.x() + 6))
+                y = bottom - 8 if self._view_plane == "xz" else 8
+            name.setPos(self.mapToScene(round(x), round(y)))
+
+    def _fit_scene_rect(self) -> None:
+        """Let the view scroll over the whole model and some space around it."""
+        area = QPolygonF(list(self._node_positions.values())).boundingRect()
+        margin = max(area.width(), area.height()) / 2
+        area = _SCENE_RECT.united(area.adjusted(-margin, -margin, margin, margin))
+        if area != self.sceneRect():
+            center = self.mapToScene(self.viewport().rect().center())
+            self.setSceneRect(area)
+            self.centerOn(center)
 
     def set_background_image(
         self,
@@ -272,7 +391,7 @@ class ModelCanvas2D(QGraphicsView):
         self._beam_lengths = {}
         self._result_diagram = None
         self._buckling_shape = None
-        self._scene.clear()
+        self._clear_scene()
         if model is None:
             self._selected_object = None
             self._selected_group = []
@@ -337,6 +456,7 @@ class ModelCanvas2D(QGraphicsView):
             )
 
         self._local_axes = beam_axes(model)
+        self._fit_scene_rect()
 
         support_records = model.get("supports")
         if not isinstance(support_records, list):
@@ -512,9 +632,10 @@ class ModelCanvas2D(QGraphicsView):
             return
         self.fitInView(area.adjusted(-20, -20, 20, 20), _KEEP_RATIO)
         scale = self.transform().m11()
-        factor = max(_MIN_ZOOM, min(_MAX_FIT, scale)) / scale
+        factor = max(self._min_zoom(), min(_MAX_FIT, scale)) / scale
         self.scale(factor, factor)
         self.centerOn(area.center())
+        self.place_axis_names()
 
     @property
     def view_plane(self) -> Literal["xz", "xy"]:
@@ -575,30 +696,28 @@ class ModelCanvas2D(QGraphicsView):
 
     def _draw_grid(self) -> None:
         if "grid" not in self._hidden:
-            minor_pen = QPen(QColor("#e5eaf0"), 0.8)
-            major_pen = QPen(QColor("#d0d9e3"), 1)
-            for x in range(-900, 901, round(_GRID_PIXELS)):
-                pen = major_pen if x % round(_PIXELS_PER_METER) == 0 else minor_pen
-                self._scene.addLine(x, -600, x, 600, pen).setData(0, "grid")
-            for z in range(-600, 601, round(_GRID_PIXELS)):
-                pen = major_pen if z % round(_PIXELS_PER_METER) == 0 else minor_pen
-                self._scene.addLine(-900, z, 900, z, pen).setData(0, "grid")
+            grid = _Grid(self)
+            grid.setData(0, "grid")
+            self._scene.addItem(grid)
         if "axes" in self._hidden:
             return
-        axis_pen = QPen(QColor("#b4c0cc"), 1)
-        x_label = self._scene.addSimpleText("x (m) →")
-        x_label.setPos(820, 8)
-        vertical_label = self._scene.addSimpleText(
-            "z (m) ↓" if self._view_plane == "xz" else "y (m) ↑"
-        )
-        vertical_label.setPos(8, 550)
+        pen = QPen(QColor("#b4c0cc"), 1)
+        pen.setCosmetic(True)
+        self._axis_names = [
+            self._scene.addSimpleText("x (m) →"),
+            self._scene.addSimpleText(
+                "z (m) ↓" if self._view_plane == "xz" else "y (m) ↑"
+            ),
+        ]
+        for name in self._axis_names:
+            name.setFlag(name.GraphicsItemFlag.ItemIgnoresTransformations)
         for item in (
-            self._scene.addLine(-900, 0, 900, 0, axis_pen),
-            self._scene.addLine(0, -600, 0, 600, axis_pen),
-            x_label,
-            vertical_label,
+            self._scene.addLine(-_ENDLESS, 0, _ENDLESS, 0, pen),
+            self._scene.addLine(0, -_ENDLESS, 0, _ENDLESS, pen),
+            *self._axis_names,
         ):
             item.setData(0, "axes")
+        self.place_axis_names()
 
     def _add_label(self, text: str, part: str) -> QGraphicsSimpleTextItem:
         """Add a text that belongs to one of the VIEW_PARTS."""
@@ -607,8 +726,12 @@ class ModelCanvas2D(QGraphicsView):
         label.setVisible(part not in self._hidden)
         return label
 
-    def _redraw_model(self) -> None:
+    def _clear_scene(self) -> None:
+        self._axis_names = []
         self._scene.clear()
+
+    def _redraw_model(self) -> None:
+        self._clear_scene()
         self._draw_background()
         name = self._result_diagram
         largest = max(
@@ -1973,15 +2096,15 @@ class ModelCanvas2D(QGraphicsView):
                 down if self._view_plane == "xz" else -down,
             )
         elif self._mode == "node":
-            x = round(position.x() / _GRID_PIXELS) * _GRID_STEP
-            vertical_screen = round(position.y() / _GRID_PIXELS) * _GRID_STEP
+            x, vertical_screen = self._snapped(position)
             coordinate = (
                 vertical_screen if self._view_plane == "xz" else -vertical_screen
             )
             snapped_position = QPointF(
                 x * _PIXELS_PER_METER, vertical_screen * _PIXELS_PER_METER
             )
-            if self._nearest_node(snapped_position) is not None:
+            taken = min(_NODE_SNAP_RADIUS, 0.5 * self.grid_step * _PIXELS_PER_METER)
+            if self._nearest_node(snapped_position, taken) is not None:
                 self.message_requested.emit("A node already exists at this position.")
             else:
                 self.node_position_clicked.emit(x, coordinate)
@@ -1993,8 +2116,7 @@ class ModelCanvas2D(QGraphicsView):
             if node_id is not None:
                 self.node_selected.emit(node_id)
             else:
-                x = round(position.x() / _GRID_PIXELS) * _GRID_STEP
-                vertical_screen = round(position.y() / _GRID_PIXELS) * _GRID_STEP
+                x, vertical_screen = self._snapped(position)
                 coordinate = (
                     vertical_screen if self._view_plane == "xz" else -vertical_screen
                 )

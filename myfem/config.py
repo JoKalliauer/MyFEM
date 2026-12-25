@@ -11,10 +11,12 @@
 # 2026-12-22 01:29 CET: Claude Opus 5.6: Removes the default directory
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Stores the angle unit of the dialogs
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Stores the hidden parts of the view
+# 2026-12-25 02:45 CET: Claude Opus 5.6: Stores the grid spacing
 
 """Load and save MyFEM user configuration."""
 
 import json
+import math
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +39,8 @@ class UserConfig:
     shear_drawing: Literal["axes", "forces"] = "forces"
     # Parts of the window that are switched off in the View menu.
     hidden_parts: list[str] = field(default_factory=list)
+    # Distance of the grid lines in m; 0 fits it to the zoom.
+    grid_step: float = 0.0
 
 
 def load_user_config(path: Path) -> UserConfig:
@@ -58,12 +62,20 @@ def load_user_config(path: Path) -> UserConfig:
     hidden = data.get("view", {}).get("hidden", [])
     if not isinstance(hidden, list):
         hidden = []
+    grid_step = data.get("view", {}).get("grid_step")
+    if (
+        isinstance(grid_step, bool)
+        or not isinstance(grid_step, (int, float))
+        or not (math.isfinite(grid_step) and 0.001 <= grid_step <= 1000)
+    ):
+        grid_step = 0.0
     angle_unit = data.get("input", {}).get("angle_unit")
     return UserConfig(
         angle_unit=angle_unit if angle_unit in ("deg", "gon", "tau") else "rad",
         result_dimension="3D" if results.get("dimension") == "3D" else "2D",
         compression_positive=results.get("compression_positive") is True,
         shear_drawing="axes" if results.get("shear_drawing") == "axes" else "forces",
+        grid_step=float(grid_step),
         hidden_parts=[item for item in hidden if isinstance(item, str)],
         recent_files=recent_paths[:10],
     )
@@ -86,6 +98,7 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
         "",
         "[view]",
         f"hidden = {json.dumps(config.hidden_parts, ensure_ascii=False)}",
+        f"grid_step = {config.grid_step}",
         "",
         "[recent_files]",
         f"paths = {json.dumps(config.recent_files[:10], ensure_ascii=False)}",

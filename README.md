@@ -34,6 +34,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
 2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
+2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid
 -->
 
 # MyFEM
@@ -167,7 +168,7 @@ support distributed moments. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
 dialog. Press
-**Esc** to return to Select mode. Scroll the mouse wheel to zoom the canvas.
+**Esc**, or click the pressed icon again, to return to Select mode. Scroll the mouse wheel to zoom the canvas.
 Click a node, beam, or support to select it;
 the selected object is highlighted. Double-click to edit it. Node coordinates,
 beam endpoints and material/section references, and support restraints can be
@@ -272,6 +273,10 @@ reference fibers, supports, loads, load values, reactions and their values, and 
 and values of the diagrams. It also hides the script. MyFEM remembers the choice. Hidden
 loads and supports still act; the status bar then names them. **Zoom to model** (Ctrl+0)
 fits the model into the window.
+
+The **grid** covers the whole view, and clicks snap to it. Its lines are 0.5 m apart, and
+further when you zoom out, so it also suits a bridge of 300 m. **Settings > Preferences >
+Grid** sets a fixed distance instead; such a grid is hidden while it is too dense.
 
 **Settings > Preferences** shows where the settings are stored, switches between the 2D diagrams `N`, `V`, `M` and the 3D
 diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`, and sets how signs are shown. See the

@@ -53,6 +53,7 @@
 # 2026-12-23 22:19 CET: Claude Opus 5.6: Adds redo and help for the current command (F1)
 # 2026-12-23 22:25 CET: Claude Opus 5.6: Offers snow and wind loads in the load dialogs
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Offers profiles and materials, generates structures, changes several beams, and prints
+# 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the active tool, ends it by a second click, and sets the grid
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -243,7 +244,9 @@ _AXES = ("DX", "DY", "DZ")
 _PROJECT_URL = "https://github.com/JoKalliauer/MyFEM"
 _GUI_INSTRUCTIONS = (
     "Enter 3D nodes and beams through the selected x-z or x-y canvas plane. "
-    "Canvas clicks snap to 0.5 m; all three node coordinates remain editable.\n\n"
+    "Canvas clicks snap to the grid; all three node coordinates remain editable. "
+    "The grid has at least 0.5 m and grows when you zoom out; Settings > "
+    "Preferences sets a fixed grid.\n\n"
     "Left-click the Node or Beam toolbar icon, then click the canvas to create "
     "objects graphically. Right-click either icon to enter coordinates or "
     "beam endpoints in a dialog.\n\n"
@@ -271,7 +274,8 @@ _GUI_INSTRUCTIONS = (
     "effect of a moving load. Analysis > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script; press F1 there for help on the command in the "
-    "current line. Press Esc to return to Select mode."
+    "current line. Press Esc, or click the pressed Node or Beam icon again, to "
+    "return to Select mode."
 )
 _ICON_DIRECTORY = (
     _PROJECT_ROOT / "not_GPLv3" / "CC-BY-SA4.0" / "RFEM-6-Scaled-Sums-Envelope"
@@ -836,15 +840,25 @@ class MainWindow(QMainWindow):
         self._beam_start_node = None
         self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_mode(mode)
+        for name, action in getattr(self, "_tool_actions", {}).items():
+            action.setChecked(name == mode)
         messages = {
             "select": "Select mode: click a node, beam, or support; double-click to edit.",
-            "node": "Node mode: click the canvas to add a node (snap: 0.5 m).",
+            "node": (
+                "Node mode: click the canvas to add a node on the grid. "
+                "Esc or a second click on the icon ends it."
+            ),
             "beam": (
                 "Beam mode: click two nodes in order; empty canvas endpoints "
-                "are created automatically."
+                "are created automatically. "
+                "Esc or a second click on the icon ends it."
             ),
         }
         self.statusBar().showMessage(messages[mode])
+
+    def _toggle_canvas_mode(self, mode: Literal["node", "beam"]) -> None:
+        """Start a tool, or end it if it is already active."""
+        self._set_canvas_mode("select" if self.canvas_2d.mode == mode else mode)
 
     def _refresh_model_canvas(self) -> None:
         self._calculated_script_signature = None
@@ -1697,6 +1711,7 @@ class MainWindow(QMainWindow):
     def _apply_view(self) -> None:
         hidden = self._user_config.hidden_parts
         self.canvas_2d.set_hidden_parts(hidden)
+        self.canvas_2d.set_grid_step(self._user_config.grid_step)
         for widget in (self.script_editor, self.command_row):
             widget.setVisible(_SCRIPT_PART not in hidden)
         # Hidden loads and supports still act, so this must stay visible.
@@ -1754,9 +1769,10 @@ class MainWindow(QMainWindow):
             _load_icon("newNode_icon_RFEM6.png"), "Add node"
         )
         self.add_node_action.setToolTip(
-            "Left-click: create a node graphically; right-click: enter coordinates"
+            "Left-click: create nodes graphically, click again or press Esc to end; "
+            "right-click: enter coordinates"
         )
-        self.add_node_action.triggered.connect(lambda: self._set_canvas_mode("node"))
+        self.add_node_action.triggered.connect(lambda: self._toggle_canvas_mode("node"))
         self._install_right_click_dialog(
             self.file_toolbar.widgetForAction(self.add_node_action), "node"
         )
@@ -1765,9 +1781,16 @@ class MainWindow(QMainWindow):
             _load_icon("newBeam_icon_RFEM6.png"), "Add beam"
         )
         self.add_beam_action.setToolTip(
-            "Left-click: create a beam graphically; right-click: enter endpoints"
+            "Left-click: create beams graphically, click again or press Esc to end; "
+            "right-click: enter endpoints"
         )
-        self.add_beam_action.triggered.connect(lambda: self._set_canvas_mode("beam"))
+        self.add_beam_action.triggered.connect(lambda: self._toggle_canvas_mode("beam"))
+        self._tool_actions = {
+            "node": self.add_node_action,
+            "beam": self.add_beam_action,
+        }
+        for action in self._tool_actions.values():
+            action.setCheckable(True)
         self._install_right_click_dialog(
             self.file_toolbar.widgetForAction(self.add_beam_action), "beam"
         )
@@ -1916,6 +1939,19 @@ class MainWindow(QMainWindow):
             angle_unit.addItem(name, key)
         angle_unit.setCurrentIndex(angle_unit.findData(self._user_config.angle_unit))
         angle_unit.setToolTip("Dialogs start with this unit; scripts always use rad")
+        grid_step = QDoubleSpinBox(dialog)
+        grid_step.setObjectName("grid_step")
+        grid_step.setRange(0.0, 1000.0)
+        grid_step.setDecimals(3)
+        grid_step.setSingleStep(0.1)
+        grid_step.setSuffix(" m")
+        grid_step.setSpecialValueText("Automatic")
+        grid_step.setValue(self._user_config.grid_step)
+        grid_step.setToolTip(
+            "0 fits the grid to the zoom. Clicks snap to the grid. A fixed grid is "
+            "hidden while its lines are too close together, but clicks still snap."
+        )
+        form.addRow("Grid:", grid_step)
         form.addRow("Angles in dialogs:", angle_unit)
         form.addRow("Result diagrams:", dimension)
         form.addRow("N in new models:", axial)
@@ -1933,6 +1969,8 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
+        self._user_config.grid_step = grid_step.value()
+        self.canvas_2d.set_grid_step(self._user_config.grid_step)
         self._user_config.angle_unit = angle_unit.currentData()
         self._user_config.result_dimension = dimension.currentData()
         self._user_config.compression_positive = axial.currentData()
