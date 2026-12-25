@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 04:31 CET: Claude Opus 5.6: Tests the IQ 100 import
+# 2026-12-25 04:45 CET: Claude Opus 5.6: Tests load combinations, jumps, and ring sections
 
 """Test the import of plane frames from IQ 100.
 
@@ -163,13 +164,133 @@ def test_temperature(tmp_path: Path) -> None:
     clamped = _CLAMPED + _CLAMPED.replace(" A ", " B ")
     script = f"{_BEAM}{clamped}load node B direction=FZ value=1 case=default\n"
     # The difference between both faces belongs to the height of the section.
-    data = _export(script, r11=0.001, r12=0.0006, b66=0.24)
+    data = _export(script, r11=0.001, r12=0.0006, b82=2e-4 / 0.24)
     text, _ = iq100_commands(data, "a.esw")
     diagrams = _calculate(text, tmp_path / "a").diagrams["AB"]
     assert diagrams["N"][0][1] == pytest.approx(-1050, abs=0.01)
     assert diagrams["My"][0][1] == pytest.approx(-42000 * 0.0006 / 0.24, abs=0.01)
-    _, notes = iq100_commands(_export(script, r12=0.0006), "a.esw")
-    assert any("its height is missing" in note for note in notes)
+    with pytest.raises(ValueError, match="I/h is missing"):
+        iq100_commands(_export(script, r12=0.0006), "a.esw")
+
+
+def _with_combinations(
+    data: bytes, combinations: dict[str, list[tuple[str, str, str, str]]]
+) -> bytes:
+    """Add combinations; each load has its keys, yes or no, type, and factor."""
+    lines = ['"Vers2"', len(combinations), 1, 1, 0, 1]
+    for name, loads in [("", next(iter(combinations.values()))), *combinations.items()]:
+        size = len(loads)
+        lines += [f'"{name}"', 0, size, 0, size, '""', *[0] * 5, *['""'] * 3, 0, 0, 0]
+        for key, present, kind, factor in loads:
+            text, *numbers = key.split()
+            lines += [f'"{text}= 1 [kN]"', *numbers, 0, '"        -"']
+            lines += [f'"{present:>7}"', f'"{kind}"', factor, 0, 0]
+        lines += [0, 1, *[0] * 14]
+    return data + "".join(f"{line}\r\n" for line in lines).encode("cp1252")
+
+
+_TWO_LOADS = (
+    f"{_BEAM}{_SIMPLE}"
+    "load point AB direction=FZ value=8000 position=2.5 case=default\n"
+    "load node B direction=FX value=3000 case=default\n"
+)
+_POINT, _NODE = "Py 2 1 7 1", "Px 1 2 4 0"
+
+
+def _combinations(text: str) -> dict[str, tuple[float, float]]:
+    """Return the factors of the point load and of the nodal load."""
+    model = compile_commands(text)
+    cases = {load["type"]: load["case"] for load in model["loads"]}
+    return {
+        item["id"]: (
+            item["cases"][cases["beam_point"]],
+            item["cases"][cases["node"]],
+        )
+        for item in model["load_combinations"]
+    }
+
+
+def test_load_combinations() -> None:
+    data = _with_combinations(
+        _export(_TWO_LOADS),
+        {
+            "ULS": [(_POINT, "ja", "ständig", "1.35"), (_NODE, "ja", "ständig", "1.5")],
+            "SLS": [(_POINT, "ja", "ständig", "1"), (_NODE, "nein", "ständig", "1")],
+        },
+    )
+    text, notes = iq100_commands(data, "a.esw")
+    assert _combinations(text) == {"ULS": (1.35, 1.5), "SLS": (1, 0)}
+    assert not any("IMPORTED" in note for note in notes)
+
+
+def test_loads_that_can_be_absent_or_reversed_give_all_combinations() -> None:
+    loads = [(_POINT, "ja", "eventuell", "1.5"), (_NODE, "ja", "Wechsellast", "2")]
+    text, notes = iq100_commands(
+        _with_combinations(_export(_TWO_LOADS), {"1": loads}), "a.esw"
+    )
+    found = _combinations(text)
+    assert len(found) == 4
+    assert set(found.values()) == {(1.5, 2), (1.5, -2), (0, 2), (0, -2)}
+    assert any("envelope" in note for note in notes)
+
+
+def test_unknown_combinations_are_not_hidden() -> None:
+    known = (_NODE, "ja", "ständig", "1.5")
+    for loads in (
+        [known],
+        [known, (_POINT, "ja", "unbekannt", "1.35")],
+        [known, (_POINT, "ja", "ständig", "abc")],
+    ):
+        text, notes = iq100_commands(
+            _with_combinations(_export(_TWO_LOADS), {"1": loads}), "a.esw"
+        )
+        assert _combinations(text) == {"IQ100": (1, 1)}
+        assert any("THE LOAD COMBINATIONS could not be read" in note for note in notes)
+
+
+def test_factors_of_prescribed_displacements_are_named() -> None:
+    script = f"{_BEAM}{_SIMPLE}{_PUSH}".replace(
+        "support B DX=false DZ=true RY=false",
+        "support B DX=false DZ=true RY=false u_DZ=0.01",
+    )
+    loads = [(_NODE, "ja", "ständig", "1"), ("eing 1 2 2 0", "ja", "ständig", "2")]
+    data = _with_combinations(_export(script), {"1": loads})
+    _, notes = iq100_commands(data, "a.esw")
+    assert any("FACTORS OF PRESCRIBED DISPLACEMENTS" in note for note in notes)
+
+
+def test_jump_along_a_beam_agrees_with_iq100(tmp_path: Path) -> None:
+    clamped = _CLAMPED + _CLAMPED.replace(" A ", " B ")
+    script = (
+        f"{_BEAM}{clamped}"
+        "load point AB direction=FX value=1000 position=1.25 case=default\n"
+    )
+    lines = _export(script).decode("cp1252").split("\r\n")
+    point = lines.index("1.25") - 3
+    assert lines[point + 5] == "-1"
+    lines[point + 5], lines[point + 9] = "0", "0.001"
+    text, notes = iq100_commands("\r\n".join(lines).encode("cp1252"), "a.esw")
+    assert any("load prestress" in note for note in notes)
+    diagrams = _calculate(text, tmp_path / "a").diagrams["AB"]
+    assert diagrams["N"][0][1] == pytest.approx(-210, abs=0.01)
+
+
+def test_ring_section_agrees_with_iq100(tmp_path: Path) -> None:
+    # Outer diameter 0.3 m, wall 0.02 m; A and I follow the sizes in the file.
+    data = _export(
+        f"{_BEAM}{_CLAMPED}load node B direction=FZ value=10000 case=default\n",
+        b19=5,
+        b20=0.3,
+        b24=0.3,
+        b28=0.02,
+        b44=0,
+        b55=0,
+        b78=1.7329025077201293e-4,
+        b80=0.017592918860102832,
+    )
+    text, _ = iq100_commands(data, "a.esw")
+    deflection = _calculate(text, tmp_path / "a").deflections["AB"][-1]
+    assert deflection[3] == pytest.approx(11.4497, abs=1e-3)
 
 
 def test_hinges_at_a_node() -> None:
@@ -189,7 +310,7 @@ def test_hinges_at_a_node() -> None:
 
 def test_huge_areas_can_be_calculated(tmp_path: Path) -> None:
     script = f"{_BEAM}{_SIMPLE}load point AB direction=FZ value=8000 position=2.5\n"
-    text, notes = iq100_commands(_export(script, b55="1E20"), "a.esw")
+    text, notes = iq100_commands(_export(script, b80="1E20"), "a.esw")
     assert any("Very large areas" in note for note in notes)
     diagram = _calculate(text, tmp_path / "a").diagrams["AB"]["My"]
     assert max(value for _, value in diagram) == pytest.approx(10)
@@ -198,10 +319,10 @@ def test_huge_areas_can_be_calculated(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"b19": 3}, "varying or built-up cross section"),
+        ({"b77": "1\r\n2E-4", "b78": "1E-5"}, "varying cross section"),
         ({"b6": "abc"}, "must be a number"),
         ({"b10": 7}, "missing node 7"),
-        ({"b44": 0}, "positive E, I, and A"),
+        ({"b78": 0}, "positive E, I, and A"),
     ],
 )
 def test_unreadable_files_are_explained(
@@ -247,7 +368,7 @@ def test_gui_imports_as_a_new_model(
     assert "beam AB A B" in window.script_editor.toPlainText()
     assert window.current_script is None
     assert window.script_editor.document().isModified()
-    assert "factor 1" in messages[-1]
+    assert "placeholders" in messages[-1]
 
     text = window.script_editor.toPlainText()
     window.script_editor.document().setModified(False)

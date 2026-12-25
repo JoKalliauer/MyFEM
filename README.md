@@ -38,6 +38,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 03:17 CET: Claude Opus 5.6: Documented hinged nodes, the script font, and Settings > Extensions
 2026-12-25 03:55 CET: Claude Opus 5.6: Documented the RuckZuck export
 2026-12-25 04:31 CET: Claude Opus 5.6: Documented the IQ 100 import
+2026-12-25 04:45 CET: Claude Opus 5.6: Documented imported load combinations, jumps, and sections
 -->
 
 # MyFEM
@@ -491,16 +492,22 @@ differs and writes it as comments at the top of the script.
 
 * Imported are nodes, beams with `E`, `A`, `I`, and shear stiffness, hinges, supports with
   springs and prescribed displacements, all loads on nodes and beams, bedding across horizontal
-  and vertical beams, and, with first-order theory, temperature.
+  and vertical beams, and, with first-order theory, temperature and jumps along a beam.
+* Every load combination keeps its factors. Loads of the type **eventuell** act or are absent, and
+  loads of the type **Wechsellast** act in both directions. MyFEM adds one combination for each
+  possibility, so the envelope shows the extreme values. With more than four such loads, all of
+  them act with their positive factor, and MyFEM warns that the extreme values are missing.
+* All kinds of cross sections can be imported, if they are constant along the beam.
 * If a beam uses second-order theory, the whole model gets `analysis order=2`. Initial rotations
   and bows become loads that are in equilibrium, calculated with `N II` of the file.
 * IQ 100 has no weight and no values out of the plane. `rho=0`, `I_zz`, and `I_T` are placeholders,
   so MyFEM does not check buckling out of the plane.
 * Very large areas, often used for rigid beams, are reduced to a value that is still rigid.
 
-Files with varying or built-up cross sections are rejected. Not imported are load combinations
-(all loads act with the factor 1), relative displacements, springs inside beams, bedding against
-rotation or of sloping beams, and temperature with second-order theory.
+Files with varying cross sections are rejected. Not imported are factors of prescribed
+displacements, jumps across a beam, kinks, springs inside beams, bedding against rotation or of
+sloping beams, harmonic vibration, and, with second-order theory, temperature and jumps along a
+beam.
 
 Examples of IQ 100 gave the same first-order results in both programs. With second-order theory,
 the moments differed by up to 1.5 %.
