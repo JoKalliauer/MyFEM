@@ -9,6 +9,7 @@
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Reads mechanism motions and influence lines
 # 2026-12-22 00:59 CET: Claude Opus 5.6: Reads plastic hinges and collapse loads
 # 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 
 """Read buckling shapes, mechanism motions, and influence lines from ``.out``."""
 
@@ -33,6 +34,10 @@ _AXIS = re.compile(
 )
 _TORSION = re.compile(
     r"Torsional buckling .*critical load factor (?P<factor>\S+) at beam (?P<beam>.+)"
+)
+_VIBRATION = re.compile(
+    r"Vibration (?P<number>\d+): f = (?P<frequency>\S+) Hz, .*modal mass "
+    r"X (?P<X>\S+) %, Y (?P<Y>\S+) %, Z (?P<Z>\S+) %, mainly (?P<place>.+)"
 )
 _WARNING = "WARNING: "
 _MOTION = re.compile(r"Motion (?P<number>\d+): mainly (?P<place>.+)")
@@ -81,6 +86,28 @@ class BucklingResult:
     lengths: list[BucklingLength] = field(default_factory=list)
     torsional_factor: float | None = None
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Vibration:
+    """One free vibration; the largest displacement of its shape is 1.
+
+    ``masses`` are the parts of the whole mass in % that move along x, y, and z.
+    """
+
+    number: int
+    frequency: float
+    masses: tuple[float, float, float]
+    place: str
+    shape: BucklingShape = field(default_factory=dict)
+
+
+@dataclass
+class VibrationResult:
+    """All calculated vibrations in ascending order, and what they are based on."""
+
+    modes: list[Vibration] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -174,6 +201,34 @@ def _points(line: str, text: str, size: int) -> list[tuple[float, ...]]:
     if any(len(point) != size for point in points):
         raise ValueError(f"Could not parse result line: {line}")
     return points
+
+
+def read_vibrations(output_path: Path) -> VibrationResult | None:
+    """Return the natural frequencies; None if they were not calculated."""
+    result: VibrationResult | None = None
+    for line in output_path.read_text(encoding="utf-8").splitlines():
+        if line == "=== VIBRATION ===":
+            result = VibrationResult()
+        elif result is None:
+            continue
+        elif line.startswith("=== "):
+            break
+        elif match := _VIBRATION.fullmatch(line):
+            masses = tuple(float(match[axis]) for axis in "XYZ")
+            result.modes.append(
+                Vibration(
+                    int(match["number"]),
+                    float(match["frequency"]),
+                    masses,
+                    match["place"],
+                )
+            )
+        elif match := _SHAPE.fullmatch(line):
+            points = _points(line, match["points"], 4)
+            result.modes[-1].shape[match["beam"]] = points
+        elif line:
+            result.notes.append(line)
+    return result
 
 
 def read_motions(output_path: Path) -> list[Motion]:

@@ -23,6 +23,7 @@
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 
 """Shared validation of optional structural model fields.
 
@@ -41,6 +42,7 @@ LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
 BEDDING_DOFS = (*GLOBAL_DOFS[:3], *LOCAL_DOFS)
 AXIAL_FLAGS = ("tension_only", "compression_only")
 MAX_BUCKLING_MODES = 20
+MAX_VIBRATION_MODES = 50
 STRAIN_LOADS = {
     "beam_temperature": ("uniform", "gradient_y", "gradient_z"),
     "beam_prestress": ("value",),
@@ -225,6 +227,7 @@ def analysis_solver(data: dict[str, object]) -> str:
             (data.get("imperfections"), "imperfections"),
             (data.get("influence_lines"), "influence lines"),
             (options.get("buckling_modes"), "buckling modes"),
+            (options.get("vibration_modes"), "natural frequencies"),
             (options.get("plastic"), "plastic hinges"),
             (
                 any(beam.get(flag) for beam in beams for flag in AXIAL_FLAGS),
@@ -257,6 +260,33 @@ def buckling_mode_count(data: dict[str, object]) -> int:
     if count:
         require_explicit_sections(
             data.get("beams", []), data.get("sections", []), "Buckling analysis"
+        )
+    return count
+
+
+def vibration_mode_count(data: dict[str, object]) -> int:
+    """Return the validated number of requested natural frequencies (0 for none)."""
+    options = _analysis_options(data)
+    count = options.get("vibration_modes", 0)
+    if (
+        isinstance(count, bool)
+        or not isinstance(count, int)
+        or not 0 <= count <= MAX_VIBRATION_MODES
+    ):
+        raise ValueError(
+            f"The number of natural frequencies must be 0 to {MAX_VIBRATION_MODES}"
+        )
+    if "mass" in options:
+        known = [item.get("id") for item in data.get("load_combinations", [])]
+        if not count:
+            raise ValueError("The option mass needs vibration=<number of frequencies>")
+        if options["mass"] not in known:
+            raise ValueError(
+                f"Unknown load combination {options['mass']!r} for the mass"
+            )
+    if count:
+        require_explicit_sections(
+            data.get("beams", []), data.get("sections", []), "Natural frequencies"
         )
     return count
 
@@ -660,11 +690,16 @@ def _analysis_options(data: dict[str, object]) -> dict[str, object]:
     if (
         not isinstance(analysis, dict)
         or "order" not in analysis
-        or not set(analysis) <= {"order", "buckling_modes", "plastic", "solver"}
+        or not set(analysis)
+        <= {
+            *("order", "buckling_modes", "plastic", "solver"),
+            *("vibration_modes", "mass"),
+        }
     ):
         raise TypeError(
             "Model analysis must be an object with the field 'order' and "
-            "optionally 'buckling_modes', 'plastic', and 'solver'"
+            "optionally 'buckling_modes', 'vibration_modes', 'mass', 'plastic', and "
+            "'solver'"
         )
     return analysis
 

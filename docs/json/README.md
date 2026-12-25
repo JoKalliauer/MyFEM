@@ -15,6 +15,7 @@ Last Changes:
 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 )
 
 # MyFEM JSON Manual
@@ -37,7 +38,7 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `loads` | array | yes | [loads](loads.md) |
 | `load_combinations` | array | yes | [load_combinations](load_combinations.md) |
 | `precision` | object | no | [precision](precision.md) |
-| `analysis` | object `{"order": 1, "buckling_modes": 3, "plastic": true, "solver": "analytic"}` | no, default first order without buckling and plastic hinges, solved by PyNite unless the preferences of the GUI name another solver | [analysis](../mfs/analysis.md) |
+| `analysis` | object `{"order": 1, "buckling_modes": 3, "vibration_modes": 5, "mass": "QP", "plastic": true, "solver": "analytic"}` | no, default first order without buckling, natural frequencies, and plastic hinges, solved by PyNite unless the preferences of the GUI name another solver | [analysis](../mfs/analysis.md) |
 | `springs` | array | no | [springs](springs.md) |
 | `imperfections` | array | no | [imperfections](imperfections.md) |
 | `influence_lines` | array | no | [influence_lines](influence_lines.md) |

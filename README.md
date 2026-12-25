@@ -51,6 +51,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 -->
 
 # MyFEM
@@ -229,6 +230,7 @@ and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding) or a
 Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 **Analysis > Plastic hinge analysis** calculates
 [plastic hinges and the collapse load](./docs/mfs/analysis.md#plastic-hinges-and-collapse-load).
+**Analysis > Natural frequencies** calculates [frequencies, modal masses, and shapes](./docs/mfs/analysis.md#natural-frequencies) of free vibration.
 **Settings > Preferences > Solver** sets the solver of all models that do not name one. The
 analytical solver calculates [exactly and with formulas](./docs/mfs/analysis.md#analytical-solver).
 **Analysis > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),

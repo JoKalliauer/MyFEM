@@ -66,6 +66,7 @@
 # 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 # 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 
 import json
 import math
@@ -106,6 +107,7 @@ from PySide6.QtWidgets import (
 )
 
 from myfem.beam_results import read_beam_results
+from myfem.buckling_results import read_vibrations
 from myfem.gui import __main__ as gui_main
 from myfem.gui.__main__ import (
     _APPLICATION_ICON,
@@ -117,7 +119,8 @@ from myfem.gui.main_window import (
     _script_token,
 )
 from myfem.gui.number_field import FormulaSpinBox
-from myfem.script import compile_commands
+from myfem.pynite_export import generate_and_run
+from myfem.script import compile_commands, write_model
 from myfem.updater import RELEASE_PAGE, Release
 from myfem.versioning import FORMAT_VERSION
 
@@ -2486,6 +2489,42 @@ def test_dialogs_edit_springs_and_offsets(
     _close(window)
 
 
+def test_natural_frequencies_are_chosen_and_drawn(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "material S E=2.1E11 G=8E10 nu=0.3 rho=78500\n"
+        "section H A=0.015 I_yy=2.5E-4 I_zz=8E-5 I_T=2E-6\n"
+        "node N1 x=0 z=0\nnode N2 x=6 z=0\nbeam B1 N1 N2\n"
+        "support N1 DX=true DZ=true RY=true\n"
+        "load node N2 direction=FZ value=1E3 case=default\nanalysis buckling=1"
+    )
+
+    def fill(dialog: QDialog) -> QDialog.DialogCode:
+        dialog.findChild(QSpinBox, "vibration_count").setValue(2)
+        dialog.findChild(QComboBox, "vibration_mass").setCurrentIndex(1)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.set_natural_frequencies()
+    last = window.script_editor.toPlainText().splitlines()[-1]
+    assert last == "analysis buckling=1 vibration=2 mass=SLS"
+    path = tmp_path / "model.mfs"
+    path.write_text(window.script_editor.toPlainText(), encoding="utf-8")
+    write_model(path, path.with_suffix(".json"))
+    output = path.with_suffix(".out")
+    generate_and_run(path.with_suffix(".json"), path.with_suffix(".py"), output)
+    window._set_buckling_results([], vibration=read_vibrations(output))
+    assert window.buckling_box.currentText().startswith("Vibration 1: ")
+    assert "Modal mass" in window.canvas_2d._buckling_caption
+    # Other settings of the analysis keep the frequencies.
+    window._set_buckling(False)
+    last = window.script_editor.toPlainText().splitlines()[-1]
+    assert last == "analysis vibration=2 mass=SLS"
+    _close(window)
+
+
 def test_self_weight_dialog_and_second_order_menu(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3208,6 +3247,7 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Second-order analysis (P-Delta)",
         "Buckling analysis",
         "Plastic hinge analysis",
+        "Natural frequencies...",
         "Load combinations (EN 1990)...",
         "Imperfections...",
         "Influence lines...",

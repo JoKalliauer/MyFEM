@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Selects the load combinations that matter for second-order theory
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Leaves out natural frequencies
 
 """Reduce a model to the load combinations that matter for second-order theory.
 
@@ -20,7 +21,11 @@ import shlex
 from myfem.beam_results import CombinationResult, GoverningLoads
 from myfem.envelopes import train_positions
 from myfem.script import _script_line, _split_command_comment, compile_commands
-from myfem.structural_options import analysis_order, buckling_mode_count
+from myfem.structural_options import (
+    analysis_order,
+    buckling_mode_count,
+    vibration_mode_count,
+)
 
 MAX_RELEVANT = 12
 # With second-order theory, each load that can be absent or reversed doubles the number
@@ -93,6 +98,8 @@ def relevant_script(text: str, results: Results) -> tuple[str, list[str]]:
         "First-order results selected these combinations. With second-order theory, "
         "others can be more unfavourable. Imperfections are not added automatically."
     )
+    if vibration_mode_count(model):
+        notes.append("Natural frequencies are not calculated here.")
     modes = buckling_mode_count(model)
     lines.append("analysis order=2" + (f" buckling={modes}" if modes else ""))
     return _finish(_without(text, _REPLACED, removed), lines, notes)

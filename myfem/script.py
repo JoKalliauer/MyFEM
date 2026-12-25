@@ -46,6 +46,7 @@
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -113,6 +114,7 @@ from myfem.structural_options import (
     validate_support_options,
     validate_thermal_expansion,
     validate_warping_constant,
+    vibration_mode_count,
 )
 from myfem.varying_sections import validate_varying_sections
 from myfem.versioning import FORMAT_VERSION, is_compatible_format_version
@@ -1662,12 +1664,14 @@ class CommandScript:
         if self._analysis is not None:
             raise ValueError("The analysis command may only appear once")
         options = _required(
-            _parse_options(args), (), ("order", "buckling", "plastic", "solver")
+            _parse_options(args),
+            (),
+            ("order", "buckling", "vibration", "mass", "plastic", "solver"),
         )
         if not options:
             raise ValueError(
-                "The analysis command needs order=1|2, buckling=<modes>, plastic=true, "
-                "or solver=pynite|analytic"
+                "The analysis command needs order=1|2, buckling=<modes>, "
+                "vibration=<modes>, plastic=true, or solver=pynite|analytic"
             )
         order = _number(options.get("order", 1.0), "order")
         modes = _number(options.get("buckling", 0.0), "buckling")
@@ -1678,6 +1682,15 @@ class CommandScript:
         self._analysis = {"order": int(order)}
         if modes:
             self._analysis["buckling_modes"] = int(modes)
+        frequencies = _number(options.get("vibration", 0.0), "vibration")
+        if not frequencies.is_integer():
+            raise ValueError("The number of natural frequencies must be an integer")
+        if frequencies:
+            self._analysis["vibration_modes"] = int(frequencies)
+        if "mass" in options:
+            # Names of combinations may look like numbers, so use the text.
+            text = next(token for token in args if token.startswith("mass="))
+            self._analysis["mass"] = text.removeprefix("mass=")
         plastic = options.get("plastic", False)
         if not isinstance(plastic, bool):
             raise TypeError("Option 'plastic' must be true or false")
@@ -1763,6 +1776,7 @@ class CommandScript:
         analysis_order(model)
         analysis_solver(model)
         buckling_mode_count(model)
+        vibration_mode_count(model)
         if self._imperfections:
             model["imperfections"] = self._imperfections
         validate_imperfections(model)
@@ -2102,13 +2116,15 @@ def model_to_commands(data: object) -> str:
     plastic = plastic_analysis(data)
     analysis_solver(data)
     solver = data.get("analysis", {}).get("solver")
-    if order == 2 or modes or plastic or solver:
-        lines.append(
-            f"analysis order={order}"
-            + (f" buckling={modes}" if modes else "")
-            + (" plastic=true" if plastic else "")
-            + (f" solver={solver}" if solver else "")
-        )
+    vibration, mass = vibration_mode_count(data), data.get("analysis", {}).get("mass")
+    if order == 2 or modes or vibration or plastic or solver:
+        tokens = ["analysis", f"order={order}"]
+        tokens += [f"buckling={modes}"] if modes else []
+        tokens += [f"vibration={vibration}"] if vibration else []
+        tokens += [f"mass={mass}"] if mass else []
+        tokens += ["plastic=true"] if plastic else []
+        tokens += [f"solver={solver}"] if solver else []
+        lines.append(_script_line(tokens, ""))
 
     design = validate_design(data)
     tokens = [f"{key}={design[key]}" for key in NUMBER_OPTIONS if key in design]

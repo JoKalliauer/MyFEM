@@ -73,6 +73,7 @@
 # 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -157,10 +158,12 @@ from myfem.buckling_results import (
     InfluenceLine,
     Motion,
     PlasticResult,
+    VibrationResult,
     read_buckling_results,
     read_influence_lines,
     read_motions,
     read_plastic_results,
+    read_vibrations,
 )
 from myfem.catalogue import MATERIALS, PROFILE_NAMES, profile_values
 from myfem.checks import (
@@ -252,12 +255,14 @@ from myfem.structural_options import (
     GLOBAL_DOFS,
     LOCAL_DOFS,
     MAX_BUCKLING_MODES,
+    MAX_VIBRATION_MODES,
     SHEAR_AREAS,
     analysis_order,
     analysis_solver,
     buckling_mode_count,
     plastic_analysis,
     validate_distributed_load,
+    vibration_mode_count,
 )
 from myfem.transform import (
     Transformation,
@@ -291,6 +296,8 @@ _ALPHA_CC = (
     "and Austria, 0.85 in Germany"
 )
 _DEFAULT_BUCKLING_MODES = 3
+_DEFAULT_VIBRATION_MODES = 3
+_VIBRATION = "Vibration"
 # More buckling lengths would cover the drawing.
 _CAPTION_LENGTHS = 4
 _RESULT_BUTTONS = {
@@ -341,7 +348,8 @@ _GUI_INSTRUCTIONS = (
     "to P-Delta theory. Analysis > Buckling analysis calculates critical load factors; "
     "choose the displayed buckling shape in the toolbar. Analysis > Imperfections adds "
     "sway, bow, or buckling-shape imperfections. Analysis > Plastic hinge analysis "
-    "calculates the collapse load. Analysis > Influence lines shows the "
+    "calculates the collapse load. Analysis > Natural frequencies calculates free "
+    "vibrations. Analysis > Influence lines shows the "
     "effect of a moving load. Analysis > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script; press F1 there for help on the command in the "
@@ -1291,6 +1299,7 @@ class MainWindow(QMainWindow):
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
             plastic = read_plastic_results(output_path)
+            vibration = read_vibrations(output_path)
         except OSError, ValueError:
             self.statusBar().showMessage(
                 "Live calculation output was incomplete.", 5000
@@ -1298,7 +1307,9 @@ class MainWindow(QMainWindow):
             return
         self._set_combination_results(results)
         self._calculated_script_signature = signature
-        self._set_buckling_results(buckling, influence, plastic=plastic)
+        self._set_buckling_results(
+            buckling, influence, plastic=plastic, vibration=vibration
+        )
         warnings = [
             *section_warnings(model),
             *hinge_warnings(model),
@@ -1650,6 +1661,7 @@ class MainWindow(QMainWindow):
         influence_lines: list[InfluenceLine] | None = None,
         motions: list[Motion] | None = None,
         plastic: list[PlasticResult] | None = None,
+        vibration: VibrationResult | None = None,
     ) -> None:
         """List all calculated shapes and show the previously chosen one again.
 
@@ -1662,8 +1674,9 @@ class MainWindow(QMainWindow):
             or self.plastic_action.isChecked()
             or self._has_influence_lines
             or bool(motions)
+            or vibration is not None
         )
-        if not (results or influence_lines or motions or plastic):
+        if not (results or influence_lines or motions or plastic or vibration):
             box.addItem("Shapes: not calculated")
             self.canvas_2d.set_buckling_shape(None)
             return
@@ -1694,6 +1707,20 @@ class MainWindow(QMainWindow):
                     f"factor {mode.factor:.4g}",
                     ((result.combination, mode.number), mode.shape, caption, False),
                 )
+        for mode in vibration.modes if vibration else []:
+            masses = ", ".join(
+                f"{axis} {mass:.3g} %"
+                for axis, mass in zip("XYZ", mode.masses, strict=True)
+            )
+            caption = (
+                f"Vibration {mode.number}: {mode.frequency:.4g} Hz, mainly {mode.place}\n"
+                f"Modal mass: {masses}"
+            )
+            caption += "".join(f"\n{note}" for note in vibration.notes)
+            box.addItem(
+                f"Vibration {mode.number}: {mode.frequency:.4g} Hz",
+                ((_VIBRATION, mode.number), mode.shape, caption, False),
+            )
         for result in plastic or []:
             key = (f"{_COLLAPSE}{result.combination}", 1)
             if result.factor is None:
@@ -2017,6 +2044,8 @@ class MainWindow(QMainWindow):
         self.plastic_action = self.analysis_menu.addAction("Plastic hinge analysis")
         self.plastic_action.setCheckable(True)
         self.plastic_action.triggered.connect(self._set_plastic)
+        self.vibration_action = self.analysis_menu.addAction("&Natural frequencies...")
+        self.vibration_action.triggered.connect(self.set_natural_frequencies)
         self.analysis_menu.addSeparator()
         self.combinations_action = self.analysis_menu.addAction(
             "&Load combinations (EN 1990)..."
@@ -3081,6 +3110,7 @@ class MainWindow(QMainWindow):
         order: int | None,
         modes: int | None,
         plastic: bool | None = None,
+        vibration: tuple[int, str | None] | None = None,
     ) -> bool:
         """Rewrite the ``analysis`` command; None keeps the current value."""
         try:
@@ -3089,6 +3119,9 @@ class MainWindow(QMainWindow):
             modes = buckling_mode_count(model) if modes is None else modes
             plastic = plastic_analysis(model) if plastic is None else plastic
             solver = model.get("analysis", {}).get("solver")
+            if vibration is None:
+                mass = model.get("analysis", {}).get("mass")
+                vibration = vibration_mode_count(model), mass
         except (TypeError, ValueError) as error:
             self.second_order_action.setChecked(False)
             self.buckling_action.setChecked(False)
@@ -3097,6 +3130,9 @@ class MainWindow(QMainWindow):
             return False
         options = ["order=2"] if order == 2 else []
         options += [f"buckling={modes}"] if modes else []
+        frequencies, mass = vibration
+        options += [f"vibration={frequencies}"] if frequencies else []
+        options += [_script_token(f"mass={mass}")] if frequencies and mass else []
         options += ["plastic=true"] if plastic else []
         if solver:
             options.append(f"solver={solver}")
@@ -3118,6 +3154,48 @@ class MainWindow(QMainWindow):
             return False
         self._replace_script_text(candidate)
         return True
+
+    def set_natural_frequencies(self) -> None:
+        """Choose the number of natural frequencies and the loads that count as mass."""
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        dialog = QDialog(self)
+        dialog.setObjectName("vibration_dialog")
+        dialog.setWindowTitle("Natural frequencies")
+        form = QFormLayout(dialog)
+        given = vibration_mode_count(model)
+        count = QSpinBox()
+        count.setObjectName("vibration_count")
+        count.setRange(0, MAX_VIBRATION_MODES)
+        count.setValue(given or _DEFAULT_VIBRATION_MODES)
+        count.setSpecialValueText("None")
+        mass = QComboBox()
+        mass.setObjectName("vibration_mass")
+        mass.addItem("Only the beams", None)
+        for name in _record_ids(model, "load_combinations"):
+            mass.addItem(f"Beams and downward loads of {name}", name)
+        mass.setCurrentIndex(
+            max(0, mass.findData(model.get("analysis", {}).get("mass")))
+        )
+        mass.setToolTip(
+            "Choose a combination with the loads that are usually present, such as "
+            "1.0 G + 0.3 Q. The self-weight of the beams counts once in any case."
+        )
+        form.addRow("Number of frequencies", count)
+        form.addRow("Mass", mass)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = (count.value(), mass.currentData())
+        if self._set_analysis(None, None, None, chosen) and count.value():
+            self._buckling_choice = (_VIBRATION, 1)
 
     def make_load_combinations(self) -> None:
         """Write the load combinations of EN 1990 into the script."""
@@ -5833,6 +5911,7 @@ class MainWindow(QMainWindow):
             buckling = read_buckling_results(output_path)
             influence = read_influence_lines(output_path)
             plastic = read_plastic_results(output_path)
+            vibration = read_vibrations(output_path)
         except (OSError, ValueError) as error:
             QMessageBox.critical(
                 self,
@@ -5843,7 +5922,9 @@ class MainWindow(QMainWindow):
         self._set_combination_results(results)
         self._calculated_script_signature = self.script_editor.toPlainText()
         self._output_signature = (script_path, self._calculated_script_signature)
-        self._set_buckling_results(buckling, influence, plastic=plastic)
+        self._set_buckling_results(
+            buckling, influence, plastic=plastic, vibration=vibration
+        )
         warnings = [
             *section_warnings(model_data),
             *hinge_warnings(model_data),

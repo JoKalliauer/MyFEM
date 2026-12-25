@@ -43,6 +43,7 @@
 # 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -71,6 +72,7 @@ from myfem.structural_options import (
     analysis_order,
     analysis_solver,
     buckling_mode_count,
+    is_planar,
     plastic_analysis,
     validate_beam_options,
     validate_beddings,
@@ -87,6 +89,7 @@ from myfem.structural_options import (
     validate_support_options,
     validate_thermal_expansion,
     validate_warping_constant,
+    vibration_mode_count,
 )
 from myfem.varying_sections import validate_varying_sections, with_section_tables
 from myfem.versioning import is_compatible_format_version
@@ -126,6 +129,8 @@ MODEL_DATA = json.loads($model_data)
 OUTPUT_LOG = $output_log
 SECOND_ORDER = MODEL_DATA.get("analysis", {}).get("order", 1) == 2
 BUCKLING_MODES = MODEL_DATA.get("analysis", {}).get("buckling_modes", 0)
+VIBRATION_MODES = MODEL_DATA.get("analysis", {}).get("vibration_modes", 0)
+GRAVITY = 9.81  # m/s²
 # Second-order and buckling accuracy need several elements per beam
 # (see _add_inner_nodes).
 BEAM_SEGMENTS = 8
@@ -3192,6 +3197,282 @@ def print_buckling(result_model: FEModel3D) -> None:
         print()
 
 
+def _load_masses(combination: dict | None) -> list[tuple[dict, float]]:
+    """Return the loads that count as mass, with the factor from load to mass.
+
+    These are the downward loads of the combination. The self-weight is left out,
+    because the mass of the beams always counts, with the factor 1.
+    """
+    if combination is None:
+        return []
+    direction, sign = ("FZ", 1.0) if MODEL_DATA["view_plane"] == "xz" else ("FY", -1.0)
+    result = []
+    for load in MODEL_DATA["loads"]:
+        factor = sign * combination["cases"].get(load.get("case"), 0.0) / GRAVITY
+        if load["type"] == "self_weight" or load.get("direction") != direction:
+            continue
+        size = load.get("value", load.get("value_start", 0.0) + load.get("value_end", 0.0))
+        if factor * size > 0:
+            result.append((load, factor))
+    return result
+
+
+def _element_mass(
+    part, beam: dict, offset: float, masses: list[tuple[dict, float]]
+) -> tuple[np.ndarray, float]:
+    """Return the consistent mass matrix in local axes and the mass from loads."""
+    section, length = part.section, part.L()
+    density = part.material.rho / GRAVITY
+    about_y, about_z = _shear_ratios(part)
+    points, weights = np.polynomial.legendre.leggauss(4)
+    # (place, mass, mass moment of inertia about the axis)
+    amounts = [
+        (
+            (point + 1) * length / 2,
+            density * section.A * weight * length / 2,
+            density * (section.Iy + section.Iz) * weight * length / 2,
+        )
+        for point, weight in zip(points, weights)
+    ]
+    from_loads = 0.0
+    for load, factor in masses:
+        if load.get("beam") != beam["id"]:
+            continue
+        if load["type"] == "beam_point":
+            place = load["position"] - offset
+            last = offset + length >= beam["length"] * (1 - 1e-9)
+            if 0 <= place < length or (last and place >= length):
+                amounts.append((min(place, length), factor * load["value"], 0.0))
+                from_loads += factor * load["value"]
+            continue
+        start, end = load["position_start"], load["position_end"]
+        low, high = max(start, offset), min(end, offset + length)
+        if high <= low:
+            continue
+        for point, weight in zip(points, weights):
+            place = low + (point + 1) * (high - low) / 2
+            share = (place - start) / (end - start)
+            value = load["value_start"] + share * (load["value_end"] - load["value_start"])
+            mass = factor * value * weight * (high - low) / 2
+            amounts.append((place - offset, mass, 0.0))
+            from_loads += mass
+    matrix = np.zeros((14, 14))
+    for place, mass, inertia in amounts:
+        along = np.zeros(14)
+        along[[0, 6]] = 1 - place / length, place / length
+        for row, amount in (
+            (along, mass),
+            (_place_functions(_hermite(place, length, about_z)[0], *LATERAL_Y), mass),
+            (_place_functions(_hermite(place, length, about_y)[0], *LATERAL_Z), mass),
+            (_place_functions(_hermite(place, length)[0], *TWIST), inertia),
+        ):
+            matrix += amount * np.outer(row, row)
+    return matrix, from_loads
+
+
+class _Vibration:
+    """Free vibration of the structure with the masses of beams and loads."""
+
+    def __init__(self, result_model: FEModel3D | None) -> None:
+        name = MODEL_DATA["analysis"].get("mass")
+        combination = next(
+            (item for item in MODEL_DATA["load_combinations"] if item["id"] == name), None
+        )
+        self.model, elements, count, free, stiffness = self._stiffness(
+            result_model, combination
+        )
+        masses = _load_masses(combination)
+        self.beam_mass = self.load_mass = 0.0
+        # Forces per acceleration of the whole structure along x, y, and z
+        self.inertia = np.zeros((count, 3))
+        matrices = []
+        for beam, part, offset, transformation, unknowns in elements:
+            matrix, from_loads = _element_mass(part, beam, offset, masses)
+            matrices.append(matrix)
+            motion = np.zeros((14, 3))
+            motion[:3] = motion[6:9] = part.T()[:3, :3]
+            pushed = matrix @ motion
+            np.add.at(self.inertia, unknowns, transformation.T @ pushed)
+            self.beam_mass += float(motion[:, 0] @ pushed[:, 0]) - from_loads
+            self.load_mass += from_loads
+        at_nodes: dict[tuple[int, int], float] = {}
+        for load, factor in masses:
+            if load["type"] != "node":
+                continue
+            node = self.model.nodes[load["node"]]
+            mass = factor * load["value"]
+            axes = getattr(node, "support_axes", None)
+            axes = np.eye(3) if axes is None else axes
+            for row in range(3):
+                unknown = node.ID * 6 + row
+                at_nodes[unknown, unknown] = at_nodes.get((unknown, unknown), 0.0) + mass
+                self.inertia[unknown] += mass * axes[row]
+            self.load_mass += mass
+        self.count = count
+        self.masses = _assemble(elements, matrices, count, at_nodes)[free][:, free]
+        self.stiffness, self.free = stiffness, free
+        self.total = self.beam_mass + self.load_mass
+        if self.total <= 0:
+            raise RuntimeError("The structure has no mass. Set rho or mass=COMBINATION.")
+
+    @staticmethod
+    def _stiffness(result_model: FEModel3D | None, combination: dict | None):
+        beams = [beam["id"] for beam in MODEL_DATA["beams"]]
+        # Short waves need more elements, but large structures have enough of them.
+        count = max(8, min(2 * VIBRATION_MODES, 1000 // max(len(beams), 1)))
+        fractions = {
+            beam["id"]: [index / count for index in range(1, count)]
+            for beam in MODEL_DATA["beams"]
+            if not _divided(beam)
+        }
+        if combination is None:
+            model = build_model(set(beams), fractions)
+            _number_nodes(model)
+            elements, size, free = _elements(model)
+        else:
+            # Slack beams do not hold the structure.
+            active = {
+                name
+                for name in beams
+                if result_model.members[name].active[combination["id"]]
+            }
+            model = build_model(active, fractions)
+            with redirect_stdout(StringIO()):
+                _analyze(model)
+            elements, size, free = _elements(model, combination["id"])
+        if combination is not None and SECOND_ORDER:
+            elastic, geometric, free = _stability_matrices(model, combination)
+            return model, elements, size, free, elastic + geometric
+        matrices = [_element_elastic(part) for _, part, *_ in elements]
+        stiffness = _assemble(elements, matrices, size, _springs(model, elements))
+        return model, elements, size, free, stiffness[free][:, free]
+
+    def _in_plane(self) -> np.ndarray:
+        """Return which free unknowns move only within the plane of a flat model."""
+        plane = {"xz": (0, 2, 4), "xy": (0, 1, 5)}[MODEL_DATA["view_plane"]]
+        links = 0
+        for matrix in (self.stiffness, self.masses):
+            size = np.sqrt(np.maximum(matrix.diagonal(), 1e-300))
+            scale = diags(np.where(size > 1e-140, 1.0 / size, 0.0))
+            linked = abs(scale @ matrix @ scale).tocsr()
+            linked.data[linked.data <= 1e-9] = 0.0
+            linked.eliminate_zeros()
+            links = links + linked
+        _, part_of = connected_components(links, directed=False)
+        nodal = self.free < len(self.model.nodes) * 6
+        inside = set(part_of[nodal & np.isin(self.free % 6, plane)])
+        return np.isin(part_of, list(inside))
+
+    def modes(self, wanted: int, chosen: np.ndarray) -> list[tuple]:
+        """Return (frequency, shape, modal masses) of the lowest modes."""
+        stiffness = self.stiffness[chosen][:, chosen]
+        masses = self.masses[chosen][:, chosen]
+        size = stiffness.shape[0]
+        if not size or not masses.nnz:
+            return []
+        scale = diags(1.0 / np.sqrt(stiffness.diagonal()))
+        stiffness, masses = scale @ stiffness @ scale, scale @ masses @ scale
+        # Solved for 1 / (2 pi f)^2, because parts of the structure can have no mass.
+        if size <= 600:
+            try:
+                values, vectors = eigh(masses.toarray(), stiffness.toarray())
+            except np.linalg.LinAlgError:
+                raise RuntimeError(
+                    "The loads exceed the critical (buckling) load."
+                ) from None
+        else:
+            solver = splu(stiffness.tocsc())
+            values, vectors = eigsh(
+                masses.tocsc(),
+                k=min(wanted + 4, size - 1),
+                M=stiffness.tocsc(),
+                Minv=LinearOperator((size, size), matvec=solver.solve),
+                which="LA",
+                v0=np.ones(size),
+            )
+            if SECOND_ORDER and self._is_unstable(stiffness):
+                raise RuntimeError("The loads exceed the critical (buckling) load.")
+        result = []
+        for index in np.argsort(-values)[:wanted]:
+            if values[index] <= 1e-12 * values.max():
+                break
+            whole = np.zeros(self.count)
+            whole[self.free[chosen]] = scale @ vectors[:, index]
+            modal = float(vectors[:, index] @ (masses @ vectors[:, index]))
+            shares = (whole @ self.inertia) ** 2 / modal / self.total
+            shape = _in_global_axes(
+                self.model, whole[: len(self.model.nodes) * 6].reshape(-1, 6)
+            )
+            result.append((1 / np.sqrt(values[index]) / (2 * np.pi), shape, shares))
+        return result
+
+    @staticmethod
+    def _is_unstable(stiffness) -> bool:
+        lowest = eigsh(
+            stiffness.tocsc(),
+            k=1,
+            sigma=-1e-3,
+            which="LM",
+            v0=np.ones(stiffness.shape[0]),
+            return_eigenvectors=False,
+        )
+        return bool(lowest[0] <= 0)
+
+
+def print_vibration(result_model: FEModel3D | None) -> None:
+    """Print natural frequencies, modal masses, and shapes."""
+    vibration = _Vibration(result_model)
+    name = MODEL_DATA["analysis"].get("mass")
+    flat = MODEL_DATA.get("is_flat", False)
+    print("=== VIBRATION ===")
+    print(
+        f"Mass: {vibration.total:.6g} kg "
+        f"(beams {vibration.beam_mass:.6g} kg, loads {vibration.load_mass:.6g} kg)"
+    )
+    if name:
+        print(f"Loads as mass: downward loads of load combination {name}, without self-weight")
+        if SECOND_ORDER:
+            print(f"The stiffness includes the forces of {name} (second order).")
+    everything = np.ones(len(vibration.free), dtype=bool)
+    inside = vibration._in_plane() if flat else everything
+    modes = vibration.modes(VIBRATION_MODES, inside)
+    sums = np.zeros(3)
+    for number, (frequency, shape, shares) in enumerate(modes, 1):
+        largest = np.abs(shape[:, :3]).max()
+        if largest > 1e-9 * np.abs(shape).max():
+            shape = shape / largest
+        sums += shares
+        masses = ", ".join(
+            f"{axis} {100 * share:.1f} %" for axis, share in zip("XYZ", shares)
+        )
+        print(
+            f"Vibration {number}: f = {frequency:.5g} Hz, T = {1 / frequency:.5g} s, "
+            f"modal mass {masses}, mainly {_describe_mode(vibration.model, shape)}"
+        )
+        _print_shapes(
+            {
+                beam["id"]: [
+                    (position, *_moved_at(node, shape))
+                    for position, node in _nodes_along(vibration.model, beam["id"])
+                ]
+                for beam in MODEL_DATA["beams"]
+            }
+        )
+    print(
+        "Sum of the modal masses: "
+        + ", ".join(f"{axis} {100 * share:.1f} %" for axis, share in zip("XYZ", sums))
+    )
+    if flat:
+        others = vibration.modes(1, ~inside)
+        if others:
+            plane = MODEL_DATA["view_plane"]
+            print(
+                f"Only vibrations in the {plane[0]}-{plane[1]} plane are listed. The lowest "
+                f"frequency out of this plane is {others[0][0]:.5g} Hz."
+            )
+    print()
+
+
 def _initial_shape(
     model: FEModel3D, combination: dict, modes: list[tuple] | None
 ) -> dict[str, np.ndarray]:
@@ -3656,6 +3937,15 @@ def main() -> None:
                 log_file.write(f"CALCULATION FAILED: Buckling analysis: {error}\\n")
                 raise
             log_file.write(buckling_output.getvalue())
+        if VIBRATION_MODES:
+            vibration_output = StringIO()
+            try:
+                with redirect_stdout(vibration_output):
+                    print_vibration(model)
+            except Exception as error:
+                log_file.write(f"CALCULATION FAILED: Natural frequencies: {error}\\n")
+                raise
+            log_file.write(vibration_output.getvalue())
         if PLASTIC:
             plastic_output = StringIO()
             try:
@@ -3840,6 +4130,8 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     plastic_analysis(data)
 
     normalized = dict(data)
+    if vibration_mode_count(data):
+        normalized["is_flat"] = is_planar(data, str(data["view_plane"]))
     defaults = {
         "materials": {"auto_generated": False},
         "sections": {"auto_generated": False},

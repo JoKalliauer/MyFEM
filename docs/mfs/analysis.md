@@ -14,17 +14,19 @@ Last Changes:
 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
+2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 )
 
 # `analysis`
 
-Selects the theory for all load combinations and requests buckling modes.
+Selects the theory for all load combinations and requests buckling modes and natural frequencies.
 
 ```text
 analysis order=1
 analysis order=2
 analysis buckling=3
 analysis order=2 buckling=3
+analysis vibration=5 mass=QP
 analysis order=2 solver=analytic
 ```
 
@@ -32,6 +34,8 @@ analysis order=2 solver=analytic
 |---|---|---|
 | `order` | `1` or `2` | `1` |
 | `buckling` | number of buckling modes, `0` to `20` | `0` |
+| `vibration` | number of [natural frequencies](#natural-frequencies), `0` to `50` | `0` |
+| `mass` | load combination whose downward loads count as mass | only the beams |
 | `plastic` | `true` to calculate plastic hinges and the collapse load | `false` |
 | `solver` | `pynite` or [`analytic`](#analytical-solver) | `pynite` |
 
@@ -89,7 +93,7 @@ A new part starts at every point load and at the ends of distributed loads.
 * Shear deformation, bedding, springs, releases, inclined supports, and prescribed
   displacements are supported.
 * Beams beyond the critical load are rejected.
-* Not supported: envelopes, imperfections, influence lines, buckling modes, plastic
+* Not supported: envelopes, imperfections, influence lines, buckling modes, natural frequencies, plastic
   hinges, beams that act in tension or compression only, varying cross sections, and
   the assumed default section. MyFEM then names the reason and does not calculate.
 
@@ -170,6 +174,47 @@ and the same critical force.
 * Split columns: every part is a beam of its own and gets the length of the whole column.
 * The lengths are for a design with first-order forces. Second-order forces with imperfections
   already contain the effect.
+
+## Natural frequencies
+
+`vibration=N` calculates the `N` lowest frequencies of free vibration, for example for
+floors, footbridges, and earthquakes. In the GUI, use **Analysis > Natural frequencies...**,
+and choose the displayed shape in the toolbar.
+
+```text
+combination QP G=1 Q=0.3
+analysis vibration=5 mass=QP
+```
+
+```text
+=== VIBRATION ===
+Mass: 2516.7 kg (beams 715.9 kg, loads 1800.8 kg)
+Vibration 1: f = 15.49 Hz, T = 0.064558 s, modal mass X 0.0 %, Y 0.0 %, Z 81.1 %, mainly DZ at beam B1
+```
+
+* The mass of the beams always counts, as `A * rho / 9.81 m/s²` (`rho` is a weight per
+  volume). Loads of the type `self_weight` are therefore left out of `mass`.
+* `mass` turns the downward loads of a combination into masses by `F / 9.81 m/s²`, including
+  their factors. They act in all directions at the axis of the beam. Upward and horizontal
+  loads and moments do not count. Without `mass`, only the beams vibrate; for a floor, this
+  gives too high frequencies.
+* The modal mass is the part of the whole mass that moves in a direction. For earthquakes,
+  EN 1998-1 asks for a sum of at least 90 % in each relevant direction; raise `vibration`
+  until it is reached. Masses at supports never move, so the sum can stay below 100 %.
+* In a 2D model, only vibrations in its plane are listed. The lowest frequency out of the
+  plane is printed below. A model with nodes, supports, or loads out of the plane lists all
+  directions.
+* With `order=2` and `mass`, the axial forces of this combination change the stiffness:
+  compression lowers the frequencies.
+* Shear deformation counts for sections with `A_Vy` or `A_Vz`. The rotary inertia of bending
+  is neglected; the one of twist is included.
+* Beams get at least eight elements. The first frequencies of a beam are accurate to about
+  0.2 %.
+* Beams in tension or compression only are part of the structure if they act in the
+  combination of `mass`, and always without it.
+* Damping, response spectra, resonance, and comfort limits are not covered. Compare the
+  frequencies with the limits of your design standard.
+* Not available with the analytical solver and IQ 100.
 
 ## Mechanisms
 
