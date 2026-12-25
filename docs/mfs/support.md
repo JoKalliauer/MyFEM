@@ -66,7 +66,6 @@ degrees, gon, and full turns.
 
 The results list the reactions of all supports in global directions (`FX`, ...), and
 those of inclined supports also along their own axes (`fx`, ...). Loads and nodal
-displacements stay global. A beam with bedding cannot end at or pass through an
-inclined support. The SOFiSTiK export rejects inclined supports.
+displacements stay global. The SOFiSTiK export rejects inclined supports.
 
 Only one support record may exist for a node. Repeated definitions with identical restraint values are merged automatically, including when omitted degrees of freedom have their default value `true`. When saving in the GUI, conflicting definitions prompt whether to replace the earlier definition or keep it. The command-line compiler reports an error for conflicting definitions.

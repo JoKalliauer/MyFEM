@@ -10,6 +10,7 @@
 # 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Understands formulas in scripts
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Turns local and projected distributed loads
+# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -21,7 +22,7 @@ import itertools
 import math
 import re
 import shlex
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -32,7 +33,7 @@ from myfem.script import (
     compile_commands,
     option_number,
 )
-from myfem.structural_options import GLOBAL_DOFS
+from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS
 
 Vector = tuple[float, float, float]
 Matrix = tuple[Vector, Vector, Vector]
@@ -217,13 +218,19 @@ def _with_options(tokens: list[str], values: dict[str, str]) -> list[str]:
 
 def _diagonal(motion: Transformation, values: list[float]) -> list[float] | None:
     """Turn values that belong to axes, or return None if they need inclined axes."""
+    return _turned_diagonal(motion.matrix, values)
+
+
+def _turned_diagonal(
+    matrix: Sequence[Sequence[float]], values: list[float]
+) -> list[float] | None:
     largest = max((abs(value) for value in values), default=0.0)
     turned = [
         [
             sum(a * value * b for a, value, b in zip(row, values, column, strict=True))
-            for column in motion.matrix
+            for column in matrix
         ]
-        for row in motion.matrix
+        for row in matrix
     ]
     for i in range(3):
         for j in range(3):
@@ -468,15 +475,29 @@ class _Transformer:
         if self.supports == "none":
             return rest
         turned = _diagonal(motion, [bedding.get(dof, 0.0) for dof in GLOBAL_DOFS[:3]])
-        if turned is None:
+        # Local axes follow the beam, but y and z can swap or stay behind.
+        change = [
+            [_dot(motion.turned(old), new) for old in self.axes(tokens[1])]
+            for new in self.axes(tokens[1], motion)
+        ]
+        local = [
+            _turned_diagonal(change, [bedding.get(dof, 0.0) for dof in dofs])
+            for dofs in (LOCAL_DOFS[:3], LOCAL_DOFS[3:])
+        ]
+        if turned is None or None in local:
             raise ValueError(
                 f"The bedding of beam {tokens[1]} would become inclined, which MyFEM "
                 "cannot represent. Let supports keep their global directions."
             )
         return rest + [
             f"bedding_{dof}={_number(value)}"
-            for dof, value in zip(GLOBAL_DOFS, turned, strict=False)
-            if value > 1e-9 * max(turned)
+            for dofs, values in (
+                (GLOBAL_DOFS[:3], turned),
+                (LOCAL_DOFS[:3], local[0]),
+                (LOCAL_DOFS[3:], local[1]),
+            )
+            for dof, value in zip(dofs, values, strict=True)
+            if value > 1e-9 * max(values)
         ]
 
     def axes(

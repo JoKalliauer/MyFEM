@@ -244,10 +244,21 @@ def test_a_mechanism_moves_along_the_slope(tmp_path: Path) -> None:
     assert z / x == pytest.approx(-math.tan(ANGLE), abs=1e-3)
 
 
-def test_bedding_at_an_inclined_support_is_rejected(tmp_path: Path) -> None:
-    commands = ROLLER_BEAM.replace("beam B1 N1 N2", "beam B1 N1 N2 bedding_DZ=1E6")
-    with pytest.raises(CalculationError, match="inclined support at node N2"):
-        _run(tmp_path, commands + UNIFORM)
+def test_bedding_at_an_inclined_support(tmp_path: Path) -> None:
+    # A bedding that is hardly there changes nothing, a very stiff one unloads the ends.
+    plain, soft, stiff = (
+        parse_result_log(
+            _run(tmp_path, ROLLER_BEAM.replace("beam B1 N1 N2", beam) + UNIFORM)
+        )["SLS"]["reactions"]["N2"]
+        for beam in (
+            "beam B1 N1 N2",
+            "beam B1 N1 N2 bedding_DZ=1",
+            "beam B1 N1 N2 bedding_DZ=1E12",
+        )
+    )
+    for direction, force in plain.items():
+        assert soft[direction] == pytest.approx(force, abs=11)
+        assert abs(stiff[direction]) <= 0.05 * abs(plain["FZ"])
 
 
 def test_script_and_json_keep_the_rotation() -> None:

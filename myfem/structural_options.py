@@ -19,6 +19,7 @@
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Validates local and projected distributed loads
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Validates the drawing of shear forces
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Contains is_planar, which script.py had before
+# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 
 """Shared validation of optional structural model fields.
 
@@ -32,6 +33,8 @@ from myfem.section_shapes import shape_properties
 
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
+# Bedding along global axes, and along and about local axes
+BEDDING_DOFS = (*GLOBAL_DOFS[:3], *LOCAL_DOFS)
 AXIAL_FLAGS = ("tension_only", "compression_only")
 MAX_BUCKLING_MODES = 20
 STRAIN_LOADS = {
@@ -119,8 +122,10 @@ def validate_beam_options(beam: dict[str, object]) -> None:
     if not isinstance(bedding, dict):
         raise TypeError(f"{kind} bedding must be an object")
     for dof, value in bedding.items():
-        if dof not in GLOBAL_DOFS[:3]:
-            raise ValueError(f"{kind} bedding accepts DX, DY, and DZ, not {dof!r}")
+        if dof not in BEDDING_DOFS:
+            raise ValueError(
+                f"{kind} bedding accepts {', '.join(BEDDING_DOFS)}, not {dof!r}"
+            )
         if not _is_finite_number(value) or value <= 0:
             raise ValueError(f"{kind} bedding {dof} must be a positive number")
     if bedding and any(beam.get(flag, False) for flag in AXIAL_FLAGS):

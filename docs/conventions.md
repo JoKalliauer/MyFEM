@@ -150,4 +150,5 @@ message names internal forces that are not shown.
 A positive temperature change lengthens the beam. A positive gradient means that
 the side in the direction of the local axis is warmer, so the beam bulges towards
 it. Prestress is a positive tension. Bedding pressure
-is positive where the beam moves along the positive global axis.
+is positive where the beam moves along the positive axis named with it, and the
+moment of a bedding against rotation where the beam turns in the positive sense.

@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 04:31 CET: Claude Opus 5.6: Tests the IQ 100 import
 # 2026-12-25 04:45 CET: Claude Opus 5.6: Tests load combinations, jumps, and ring sections
+# 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
 
 """Test the import of plane frames from IQ 100.
 
@@ -154,10 +155,36 @@ def test_imperfections_agree_with_iq100(
 def test_bedding_agrees_with_iq100(tmp_path: Path) -> None:
     script = f"{_BEAM}{_SIMPLE}load node B direction=MY value=-20000 case=default\n"
     text, _ = iq100_commands(_export(script, r3=5000), "a.esw")
-    assert "bedding_DZ=5000000" in text
+    assert "bedding_Dz=5000000" in text
     shear = _calculate(text, tmp_path / "a").diagrams["AB"]["Vz"]
     assert shear[0][1] == pytest.approx(-0.84247, abs=0.01)
     assert shear[-1][1] == pytest.approx(-7.9493, abs=0.01)
+
+
+def test_bedding_of_a_sloping_beam_agrees_with_iq100(tmp_path: Path) -> None:
+    script = (
+        "node A x=0 z=0\nnode B x=8 z=-6\n"
+        "section Q A=5E-3 I_yy=2E-4 I_zz=2E-4 I_T=1E-6\nbeam AB A B\n"
+        "material S E=210E9 G=80E9 nu=0.3 rho=0\n"
+        "support A DX=true DZ=true RY=false\n"
+        "load node B direction=FZ value=20000 case=default\n"
+        "load node B direction=MY value=30000 case=default\n"
+        "load point AB direction=FZ value=50000 position=4 case=default\n"
+    )
+    text, notes = iq100_commands(_export(script, r3=2000, r5=5000), "a.esw")
+    assert "bedding_Dz=2000000 bedding_Ry=5000000" in text
+    assert not any("BEDDING" in note for note in notes)
+    result = _calculate(text, tmp_path / "a")
+    assert result.deflections["AB"][-1] == pytest.approx(
+        (1, 0.98873, 0, 1.69925), abs=1e-3
+    )
+    moments = dict(result.diagrams["AB"]["My"])
+    for place, value in {2: 4.13531, 6: 0.93999, 7: -1.00709, 9: 13.1741}.items():
+        assert moments[place] == pytest.approx(value, abs=0.03)
+    # IQ 100 prints dM/dx, MyFEM the force on the cross section.
+    assert result.diagrams["AB"]["Vz"][0][1] == pytest.approx(
+        0.67587 + 5000 * 0.98316e-3, abs=0.02
+    )
 
 
 def test_temperature(tmp_path: Path) -> None:

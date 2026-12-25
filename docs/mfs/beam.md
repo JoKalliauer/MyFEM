@@ -6,6 +6,7 @@ Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents end releases and one-sided axial behavior
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents elastic bedding
 2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
+2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 )
 
 # `beam`
@@ -13,7 +14,7 @@ Last Changes:
 Adds a beam between existing nodes.
 
 ```text
-beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DX=K] [bedding_DY=K] [bedding_DZ=K]
+beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DIRECTION=K]
 ```
 
 | Argument | Required | Default |
@@ -25,7 +26,9 @@ beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release
 | `section` | no | `default` |
 | `release_start`, `release_end` | no | rigid connection |
 | `tension_only`, `compression_only` | no | `false` |
-| `bedding_DX`, `bedding_DY`, `bedding_DZ` | no | no bedding |
+| `bedding_DX`, `bedding_DY`, `bedding_DZ` (global axes) | no | no bedding |
+| `bedding_Dx`, `bedding_Dy`, `bedding_Dz` (local axes) | no | no bedding |
+| `bedding_Rx`, `bedding_Ry`, `bedding_Rz` (rotation about local axes) | no | no bedding |
 
 The endpoints must exist and must be different. With `default`, MyFEM uses an explicitly named `default` record if present. Otherwise, it uses the first declared named material or section; if none exists, it generates the fallback property.
 
@@ -68,10 +71,26 @@ and displacement): multiply the subgrade modulus in N/m³ by the beam width.
 beam B1 N1 N2 section=footing bedding_DZ=2E7
 ```
 
+For a sloping beam, `bedding_Dx`, `bedding_Dy`, and `bedding_Dz` act along its
+**local** axes. In the x-z view, `bedding_Dz` acts across the beam. Upper and
+lower case matter, as in `DX` and `Dx`. Beddings in several directions add up.
+
+`bedding_Rx`, `bedding_Ry`, and `bedding_Rz` hold the rotation about the local
+axes. The unit is N (moment in N·m per length and rad). `bedding_Ry` belongs to
+bending in the x-z view, `bedding_Rz` to bending in the x-y view.
+
+```text
+beam B2 N2 N3 section=footing bedding_Dz=2E7 bedding_Ry=5E6
+```
+
 * MyFEM divides the beam into short elements with springs at their nodes. For a
   long beam under a point load, the largest moment is within about 0.1 % of the
   exact solution.
-* The results list the largest and smallest bedding pressure in kN/m.
+* The results list the largest and smallest bedding pressure in kN/m and the
+  moment of a bedding against rotation in kNm/m.
+* With a bedding against rotation, the shear force is not the slope of the moment:
+  the moment of the bedding adds to it. MyFEM prints the force that acts on the
+  cross section. IQ 100 prints the slope of the moment.
 * **The bedding also pulls.** If the pressure changes its sign, soil would lift
   off there, and the results are not valid for it.
 * Support reactions do not contain the bedding. A rigid support carries the

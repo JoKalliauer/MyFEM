@@ -491,8 +491,8 @@ about 1 %; `Q` in IQ 100 is normal to the deformed beam and can differ more.
 differs and writes it as comments at the top of the script.
 
 * Imported are nodes, beams with `E`, `A`, `I`, and shear stiffness, hinges, supports with
-  springs and prescribed displacements, all loads on nodes and beams, bedding across horizontal
-  and vertical beams, and, with first-order theory, temperature and jumps along a beam.
+  springs and prescribed displacements, all loads on nodes and beams, constant bedding across
+  beams and against rotation, and, with first-order theory, temperature and jumps along a beam.
 * Every load combination keeps its factors. Loads of the type **eventuell** act or are absent, and
   loads of the type **Wechsellast** act in both directions. MyFEM adds one combination for each
   possibility, so the envelope shows the extreme values. With more than four such loads, all of
@@ -505,8 +505,8 @@ differs and writes it as comments at the top of the script.
 * Very large areas, often used for rigid beams, are reduced to a value that is still rigid.
 
 Files with varying cross sections are rejected. Not imported are factors of prescribed
-displacements, jumps across a beam, kinks, springs inside beams, bedding against rotation or of
-sloping beams, harmonic vibration, and, with second-order theory, temperature and jumps along a
+displacements, jumps across a beam, kinks, springs inside beams, bedding that varies along a
+beam, harmonic vibration, and, with second-order theory, temperature and jumps along a
 beam.
 
 Examples of IQ 100 gave the same first-order results in both programs. With second-order theory,

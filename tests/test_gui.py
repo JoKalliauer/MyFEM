@@ -2730,6 +2730,9 @@ def test_beam_dialog_edits_and_keeps_the_bedding(
 
     def set_bedding(dialog: QDialog) -> QDialog.DialogCode:
         dialog.findChild(QDoubleSpinBox, "edit_beam_bedding_dz").setValue(1e7)
+        dialog.findChild(QDoubleSpinBox, "edit_beam_bedding_local_ry").setValue(1e6)
+        # A plane model does not offer directions out of its plane.
+        assert dialog.findChild(QDoubleSpinBox, "edit_beam_bedding_dy") is None
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(QDialog, "exec", set_bedding)
@@ -2737,7 +2740,7 @@ def test_beam_dialog_edits_and_keeps_the_bedding(
     monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
     window.edit_beam("B1")
     beam = compile_commands(window.script_editor.toPlainText())["beams"][0]
-    assert beam["bedding"] == {"DZ": 1e7}
+    assert beam["bedding"] == {"DZ": 1e7, "Ry": 1e6}
     _close(window)
 
 

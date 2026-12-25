@@ -60,6 +60,7 @@
 # 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and draws the icons of materials and sections
 # 2026-12-25 03:55 CET: Claude Opus 5.6: Exports nodes and beams to RuckZuck
 # 2026-12-25 04:31 CET: Claude Opus 5.6: Imports IQ 100 files
+# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -560,8 +561,13 @@ class _BeamOptionFields:
     """Dialog rows for the end releases and axial behavior of a beam."""
 
     def __init__(
-        self, form: QFormLayout, prefix: str, beam: dict[str, object] | None = None
+        self,
+        form: QFormLayout,
+        prefix: str,
+        beam: dict[str, object] | None = None,
+        plane: str | None = None,
     ) -> None:
+        """Create the rows; with the ``plane`` of a 2D model, only beddings in it."""
         beam = beam or {}
         self._releases: dict[str, dict[str, QCheckBox]] = {}
         for end in ("start", "end"):
@@ -587,18 +593,43 @@ class _BeamOptionFields:
         self._axial.setCurrentIndex(self._axial.findData(current))
         form.addRow("Axial behavior", self._axial)
         self._bedding: dict[str, QDoubleSpinBox] = {}
-        row = QHBoxLayout()
-        for dof in GLOBAL_DOFS[:3]:
-            field = _number_field(float(beam.get("bedding", {}).get(dof, 0)), minimum=0)
-            field.setObjectName(f"{prefix}_bedding_{dof.lower()}")
-            field.setPrefix(f"{dof}: ")
-            field.setToolTip(
-                "Elastic bedding along a global axis; 0 means none. For soil, "
-                "multiply the subgrade modulus (N/m³) by the beam width."
-            )
-            row.addWidget(field)
-            self._bedding[dof] = field
-        form.addRow("Bedding (N/m²)", row)
+        bedding = beam.get("bedding", {})
+        in_plane = {"xz": ("DX", "DZ", "Dz", "Ry"), "xy": ("DX", "DY", "Dy", "Rz")}
+        for title, dofs, tip in (
+            (
+                "Bedding (N/m²)",
+                GLOBAL_DOFS[:3],
+                (
+                    "Elastic bedding along a global axis; 0 means none. For soil, "
+                    "multiply the subgrade modulus (N/m³) by the beam width."
+                ),
+            ),
+            (
+                "Bedding, local axes (N/m²)",
+                LOCAL_DOFS[:3],
+                "Elastic bedding along a local axis, such as across a sloping beam",
+            ),
+            (
+                "Bedding against rotation (N)",
+                LOCAL_DOFS[3:],
+                "Moment per length and rotation about a local axis",
+            ),
+        ):
+            row = QHBoxLayout()
+            for dof in dofs:
+                value = float(bedding.get(dof, 0))
+                field = _number_field(value, minimum=0)
+                self._bedding[dof] = field
+                # Never hide a value, even if it does nothing in the plane.
+                if plane is not None and dof not in in_plane[plane] and not value:
+                    continue
+                # Object names do not distinguish DX from Dx otherwise.
+                axis = f"local_{dof}" if dof in LOCAL_DOFS else dof
+                field.setObjectName(f"{prefix}_bedding_{axis.lower()}")
+                field.setPrefix(f"{dof}: ")
+                field.setToolTip(tip)
+                row.addWidget(field)
+            form.addRow(title, row)
 
     def command_options(self) -> str:
         """Return the options to append to a ``beam`` command."""
@@ -3678,7 +3709,9 @@ class MainWindow(QMainWindow):
         form.addRow("End node", end_node)
         form.addRow("Material", material)
         form.addRow("Section", section)
-        beam_options = _BeamOptionFields(form, "edit_beam", beam)
+        beam_options = _BeamOptionFields(
+            form, "edit_beam", beam, self._plane_if_2d(model)
+        )
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,
@@ -3861,7 +3894,7 @@ class MainWindow(QMainWindow):
         form.addRow("Start node", start_node)
         form.addRow("End node", end_node)
         form.addRow(QLabel("Material and section: default"))
-        beam_options = _BeamOptionFields(form, "beam")
+        beam_options = _BeamOptionFields(form, "beam", plane=self._plane_if_2d(model))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             dialog,

@@ -8,6 +8,7 @@
 # 2026-12-25 04:31 CET: Claude Opus 5.6: Reads plane frames of IQ 100
 # 2026-12-25 04:42 CET: Claude Opus 5.6: Imports load combinations, jumps along beams, and all
 #   constant sections; moves the reading to iq100_reader
+# 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -389,24 +390,19 @@ class _Writer:
         return lines, beam_lines
 
     def _bedding(self, beam: Beam) -> str:
-        """Return the bedding across the beam, which MyFEM only has along global axes."""
-        if any(beam.rotational_bedding):
-            self.notes.append(
-                f"Not imported: bedding of beam {beam.name} against rotation."
-            )
-        if not any(beam.bedding):
-            return ""
-        dx, dy = self._axis(beam)
-        length = self._length(beam)
-        limit = 1e-6 * length
-        if min(abs(dx), abs(dy)) > limit or not _constant(beam.bedding, length):
-            self.notes.append(
-                f"Not imported: bedding of beam {beam.name}, because it is sloping or "
-                "its bedding varies."
-            )
-            return ""
-        direction = "DX" if abs(dx) <= limit else "DZ"
-        return f" bedding_{direction}={_value(beam.bedding[0] * 1e3)}"
+        """Return the bedding across the beam and against rotation."""
+        options = ""
+        for dof, bedding in (("Dz", beam.bedding), ("Ry", beam.rotational_bedding)):
+            if not any(bedding):
+                continue
+            if _constant(bedding, self._length(beam)):
+                options += f" bedding_{dof}={_value(bedding[0] * 1e3)}"
+            else:
+                self.notes.append(
+                    f"NOT IMPORTED: THE BEDDING of beam {beam.name}, because it varies "
+                    "along the beam."
+                )
+        return options
 
     def _support(self, number: int, node: Node) -> list[str]:
         restraints, extra = [], []

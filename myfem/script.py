@@ -39,6 +39,7 @@
 # 2026-12-23 22:41 CET: Claude Opus 5.6: Sets the material and section of several beams
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Adds model RuckZuck
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinge= of nodes
+# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -62,6 +63,7 @@ from myfem.section_shapes import (
 )
 from myfem.structural_options import (
     AXIAL_FLAGS,
+    BEDDING_DOFS,
     GLOBAL_DOFS,
     LOCAL_DOFS,
     SHEAR_AREAS,
@@ -110,7 +112,7 @@ _RELEASE_OPTIONS = {
 _SECTION_VALUES = ("A", "I_yy", "I_zz", "I_T")
 _PLASTIC_OPTIONS = ("W_pl_y", "W_pl_z", "A_web")
 _SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
-_BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in GLOBAL_DOFS[:3])
+_BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in BEDDING_DOFS)
 _LOAD_SYNTAX = (
     "load syntax: load node NODE, load point BEAM, load distributed BEAM, "
     "load temperature BEAM, load prestress BEAM, or load self_weight"

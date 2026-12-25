@@ -131,6 +131,13 @@ def test_an_inclined_rotation_keeps_the_internal_forces(tmp_path: Path) -> None:
     assert model["loads"][:3] == original["loads"][:3]
 
 
+def test_local_bedding_turns_with_the_beam() -> None:
+    frame = FRAME.replace("bedding_DX=1E5", "bedding_Dz=1E5 bedding_Ry=2E5")
+    motion = Transformation.rotation("y", 30, (1, 0, 1))
+    beam = compile_commands(move_objects(frame, NODES, BEAMS, motion).text)["beams"][0]
+    assert beam["bedding"] == pytest.approx({"Dz": 1e5, "Ry": 2e5})
+
+
 def test_moving_keeps_comments_and_stretches_other_beams() -> None:
     result = move_objects(FRAME, ["N1"], [], Transformation.translation(-1, 0, 0.5))
     assert "node N1 x=-1 z=0.5 # base" in result.text

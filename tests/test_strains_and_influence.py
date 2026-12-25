@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Checks temperature, prestress, bedding,
 #   mechanisms, and influence lines
+# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 
 """Imposed strains, bedding, mechanisms, and influence lines."""
 
@@ -137,6 +138,61 @@ def test_bedded_beam_matches_the_infinite_beam(tmp_path: Path) -> None:
     assert 1000 * float(pressure[1]) == pytest.approx(force * decay / 2, rel=5e-3)
     # The bedding is no support, so its share is not a support reaction.
     assert result["reactions"]["N1"]["FZ"] == pytest.approx(0, abs=1)
+
+
+@pytest.mark.parametrize("stiffness", [5e6, 5e7])
+def test_bedding_against_rotation(tmp_path: Path, stiffness: float) -> None:
+    output = _run(
+        tmp_path,
+        SIMPLE.replace("beam B1 N1 N2", f"beam B1 N1 N2 bedding_Ry={stiffness}")
+        + "load distributed B1 value_start=1E4 value_end=1E4\n",
+    )
+    result = parse_result_log(output)["SLS"]
+    # Like a beam in tension: E * I * w(4) - k * w(2) = q
+    u = LENGTH / 2 * math.sqrt(stiffness / (E * I_YY))
+    moment = 1e4 * LENGTH**2 / 8 * 2 * (math.cosh(u) - 1) / (u**2 * math.cosh(u))
+    assert result["beams"]["B1"]["My_max"] == pytest.approx(moment, rel=2e-3)
+    # The hinged end has no moment, and the cross section carries the reaction.
+    assert read_diagram(output, "B1", "My")[0] == pytest.approx(0, abs=20)
+    assert read_diagram(output, "B1", "Vz")[0] == pytest.approx(3e4, rel=1e-3)
+    assert result["reactions"]["N1"]["FZ"] == pytest.approx(-3e4, abs=FORCE_TOLERANCE)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_bedding_across_a_sloping_beam(tmp_path: Path, order: int) -> None:
+    """A beam with a slope of 3:4 behaves like a horizontal one."""
+    frame = (
+        f"{PROPERTIES}analysis order={order}\nnode N1 x=0 z=0\nnode N2 x={{}} z={{}}\n"
+        "beam B1 N1 N2 {}\nsupport N1 DX=true DZ=true RY=false\n"
+    )
+    level = frame.format(10, 0, "bedding_DZ=2E6 bedding_DX=2E6") + (
+        "load point B1 direction=FZ value=1E5 position=4\n"
+    )
+    loads = (
+        "load point B1 direction=FZ value=8E4 position=4\n"
+        "load point B1 direction=FX value=6E4 position=4\n"
+    )
+    expected = parse_result_log(_run(tmp_path, level))["SLS"]["beams"]["B1"]
+    for bedding in ("bedding_Dz=2E6 bedding_Dx=2E6", "bedding_DZ=2E6 bedding_DX=2E6"):
+        result = parse_result_log(_run(tmp_path, frame.format(8, -6, bedding) + loads))[
+            "SLS"
+        ]["beams"]["B1"]
+        for name in ("My_max", "My_min", "Vz_max", "Vz_min"):
+            assert result[name] == pytest.approx(expected[name], abs=11)
+
+
+def test_influence_line_with_bedding_against_rotation(tmp_path: Path) -> None:
+    beam = SIMPLE.replace("beam B1 N1 N2", "beam B1 N1 N2 bedding_Ry=2E8")
+    output = _run(
+        tmp_path,
+        f"{beam}load point B1 direction=FZ value=1E5 position=3\n"
+        "influence section B1 component=My position=1.8\n",
+    )
+    points = read_influence_lines(output)[0].values["B1"]
+    value = next(point[1] for point in points if abs(point[0] - 0.5) < 1e-6)
+    assert 1e5 * value == pytest.approx(read_diagram(output, "B1", "My")[3], rel=0.01)
+    model = compile_commands(beam)
+    assert compile_commands(model_to_commands(model))["beams"] == model["beams"]
 
 
 def test_bedding_at_a_support_spring_is_not_part_of_the_reaction(
