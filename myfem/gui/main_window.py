@@ -59,6 +59,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinged nodes, the script font, and Settings > Extensions
 # 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and draws the icons of materials and sections
 # 2026-12-25 03:55 CET: Claude Opus 5.6: Exports nodes and beams to RuckZuck
+# 2026-12-25 04:31 CET: Claude Opus 5.6: Imports IQ 100 files
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -182,6 +183,7 @@ from myfem.inca2_export import (
 from myfem.intersect import intersect_beams
 from myfem.iq100_export import file_names as iq100_file_names
 from myfem.iq100_export import iq100_file
+from myfem.iq100_import import iq100_commands
 from myfem.node_hinges import hinge_warnings
 from myfem.pynite_export import (
     CalculationError,
@@ -1652,6 +1654,9 @@ class MainWindow(QMainWindow):
         self.print_action = file_menu.addAction("&Print...")
         self.print_action.setShortcut(QKeySequence("Ctrl+P"))
         self.print_action.triggered.connect(self.print_preview)
+        self.import_menu = file_menu.addMenu("&Import")
+        import_iq100_action = self.import_menu.addAction("I&Q 100, frame (.esw)...")
+        import_iq100_action.triggered.connect(lambda: self.import_iq100())
         self.export_menu = file_menu.addMenu("&Export")
         export_teddy_action = self.export_menu.addAction("SOFiSTiK &TEDDY (.dat)...")
         export_teddy_action.triggered.connect(self.export_teddy_dat)
@@ -5424,6 +5429,32 @@ class MainWindow(QMainWindow):
             "by a qualified person."
         )
         QMessageBox.warning(self, "INCA2 export", "\n\n".join(notes))
+        return True
+
+    def import_iq100(self) -> bool:
+        """Import an IQ 100 file as a new model that is not saved yet."""
+        if not self._confirm_discard():
+            return False
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import from IQ 100",
+            str(self._open_start_directory()),
+            "IQ 100 files (*.esw);;All files (*)",
+        )
+        if not filename:
+            return False
+        path = Path(filename)
+        try:
+            text, notes = iq100_commands(path.read_bytes(), path.name)
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, "Could not import from IQ 100", str(error))
+            return False
+        self.current_script = None
+        self._new_model = True
+        self.script_editor.setPlainText(text)
+        self.script_editor.document().setModified(True)
+        notes.append("Compare the results with IQ 100 before you use the model.")
+        QMessageBox.warning(self, "IQ 100 import", "\n\n".join(notes))
         return True
 
     def export_iq100(self) -> bool:

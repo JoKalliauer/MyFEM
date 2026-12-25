@@ -37,6 +37,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid, moving the drawing with the mouse, and the places of texts
 2026-12-25 03:17 CET: Claude Opus 5.6: Documented hinged nodes, the script font, and Settings > Extensions
 2026-12-25 03:55 CET: Claude Opus 5.6: Documented the RuckZuck export
+2026-12-25 04:31 CET: Claude Opus 5.6: Documented the IQ 100 import
 -->
 
 # MyFEM
@@ -482,6 +483,27 @@ prestress, and imperfections.
 The layout of the files is not documented by IQ 100. In a test frame, both programs gave the
 same first-order results. With second-order theory, moments and displacements differed by
 about 1 %; `Q` in IQ 100 is normal to the deformed beam and can differ more.
+
+## IQ 100 import
+
+**File > Import > IQ 100** reads an `.esw` file as a new model in the x-z plane. MyFEM shows what
+differs and writes it as comments at the top of the script.
+
+* Imported are nodes, beams with `E`, `A`, `I`, and shear stiffness, hinges, supports with
+  springs and prescribed displacements, all loads on nodes and beams, bedding across horizontal
+  and vertical beams, and, with first-order theory, temperature.
+* If a beam uses second-order theory, the whole model gets `analysis order=2`. Initial rotations
+  and bows become loads that are in equilibrium, calculated with `N II` of the file.
+* IQ 100 has no weight and no values out of the plane. `rho=0`, `I_zz`, and `I_T` are placeholders,
+  so MyFEM does not check buckling out of the plane.
+* Very large areas, often used for rigid beams, are reduced to a value that is still rigid.
+
+Files with varying or built-up cross sections are rejected. Not imported are load combinations
+(all loads act with the factor 1), relative displacements, springs inside beams, bedding against
+rotation or of sloping beams, and temperature with second-order theory.
+
+Examples of IQ 100 gave the same first-order results in both programs. With second-order theory,
+the moments differed by up to 1.5 %.
 
 ## Tests
 
