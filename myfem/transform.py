@@ -11,6 +11,7 @@
 # 2026-12-22 02:26 CET: Claude Opus 5.6: Understands formulas in scripts
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Turns local and projected distributed loads
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -34,6 +35,7 @@ from myfem.script import (
     option_number,
 )
 from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS
+from myfem.varying_sections import section_names
 
 Vector = tuple[float, float, float]
 Matrix = tuple[Vector, Vector, Vector]
@@ -567,7 +569,7 @@ class _Transformer:
                 > 1 - 1e-6
             ):
                 continue
-            section = self.section[self.beam[name]["section"]]
+            sections = [self.section[key] for key in section_names(self.beam[name])]
             releases = {
                 dof[1]
                 for key in ("releases_start", "releases_end")
@@ -575,6 +577,7 @@ class _Transformer:
             }
             if releases & {"y", "z"} or any(
                 not math.isclose(section.get(a, 0), section.get(b, 0), rel_tol=1e-9)
+                for section in sections
                 for a, b in (("I_yy", "I_zz"), ("A_Vy", "A_Vz"), ("W_pl_y", "W_pl_z"))
             ):
                 affected.append(name)

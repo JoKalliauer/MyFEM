@@ -8,6 +8,7 @@
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Writes cross sections as DXF files for INCA2
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Writes INCA2 files with extreme forces, materials,
 #   and the bars of circles instead of DXF files
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 
 """Write cross sections with their extreme internal forces as INCA2 files.
 
@@ -34,6 +35,7 @@ from myfem.condim_export import (
     concrete_grade,
     is_concrete,
     member_name,
+    varying_beams,
 )
 from myfem.section_shapes import Point, bar_points, shape_centroid, shape_outlines
 
@@ -78,7 +80,7 @@ def prepare_sections(
     sections = {item["id"]: item for item in model["sections"]}
     materials = {item["id"]: item for item in model["materials"]}
     compression = model.get("conventions", {}).get("axial") == "compression"
-    found, skipped = [], []
+    found, skipped = [], varying_beams(model)
     for (section_id, material_id), beams in beam_groups(model).items():
         section, material = sections[section_id], materials[material_id]
         shape = section.get("shape")

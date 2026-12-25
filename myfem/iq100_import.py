@@ -9,6 +9,7 @@
 # 2026-12-25 04:42 CET: Claude Opus 5.6: Imports load combinations, jumps along beams, and all
 #   constant sections; moves the reading to iq100_reader
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -17,7 +18,7 @@ Everything that MyFEM cannot take over is named in the notes of the import.
 
 import math
 from collections.abc import Iterable, Iterator
-from itertools import product
+from itertools import pairwise, product
 
 from myfem.iq100_reader import (
     BOW,
@@ -40,10 +41,13 @@ from myfem.iq100_reader import (
     read_iq100,
 )
 from myfem.script import compile_commands
+from myfem.varying_sections import interpolate
 
 _FREE, _FIXED, _SPRING, _DISPLACED = 0, 1, 2, 3
 _NU = 0.3
 _ALPHA = 1.2e-5  # IQ 100 stores strains; MyFEM needs a temperature.
+_MOST_PARTS = 16  # of a beam with a varying section
+_SECTION_TOLERANCE = 3e-3
 _TOLERANCE = 1e-9
 # IQ 100 users enter huge areas for rigid beams, which makes the solver singular. Beams
 # with this A * L**2 / I are still rigid compared with bending.
@@ -106,6 +110,42 @@ def _constant(polynomial: list[float], length: float) -> bool:
         abs(value) * length**power <= limit
         for power, value in enumerate(polynomial[1:], 1)
     )
+
+
+def _polynomial(coefficients: list[float], x: float) -> float:
+    return sum(value * x**power for power, value in enumerate(coefficients))
+
+
+def _section_places(beam: Beam, length: float) -> list[float]:
+    """Return places of equal distance whose sections describe the whole beam.
+
+    Between them, MyFEM changes areas and radii of gyration linearly.
+    """
+    if _constant(beam.inertia, length) and _constant(beam.area, length):
+        return [0.0]
+    for count in (1, 2, 4, 8, _MOST_PARTS):
+        places = [length * index / count for index in range(count + 1)]
+        sections = [
+            {
+                "A": _polynomial(beam.area, x),
+                **dict.fromkeys(("I_yy", "I_zz", "I_T"), _polynomial(beam.inertia, x)),
+            }
+            for x in places
+        ]
+        if min(min(item.values()) for item in sections) <= 0:
+            raise ValueError(f"Beam {beam.name} needs positive I and A everywhere")
+        if all(
+            math.isclose(
+                interpolate(first, last, share)[key],
+                _polynomial(values, start + share * length / count),
+                rel_tol=_SECTION_TOLERANCE,
+            )
+            for start, (first, last) in zip(places, pairwise(sections))
+            for share in (0.25, 0.5, 0.75)
+            for key, values in (("A", beam.area), ("I_yy", beam.inertia))
+        ):
+            break
+    return places
 
 
 def _value(value: float) -> str:
@@ -323,29 +363,34 @@ class _Writer:
             raise ValueError(f"Beam {beam.name} has no length")
         return length
 
-    def _section(self, number: int, beam: Beam, shortest: float) -> tuple[float, ...]:
-        """Return area, second moment of area, and shear area of a beam."""
-        length = self._length(beam)
-        if not _constant(beam.inertia, length) or not _constant(beam.area, length):
-            raise ValueError(
-                f"Beam {beam.name} has a varying cross section. MyFEM can only import "
-                "beams with constant A and I"
-            )
-        inertia, area = beam.inertia[0], beam.area[0]
-        if min(beam.modulus, inertia, area) <= 0:
+    def _sections(
+        self, number: int, beam: Beam, shortest: float
+    ) -> list[tuple[float, ...]]:
+        """Return area, second moment of area, and shear area along a beam."""
+        places = _section_places(beam, self._length(beam))
+        values = [
+            (_polynomial(beam.area, x), _polynomial(beam.inertia, x)) for x in places
+        ]
+        if min(beam.modulus, *map(min, values)) <= 0:
             raise ValueError(f"Beam {beam.name} needs positive E, I, and A")
-        rigid_area = _RIGID * inertia / shortest**2
-        if area > rigid_area:
-            area = float(f"{rigid_area:.3g}")
+        rigid_area = _RIGID * min(inertia for _, inertia in values) / shortest**2
+        if max(area for area, _ in values) > rigid_area:
+            rigid_area = float(f"{rigid_area:.3g}")
+            values = [(min(area, rigid_area), inertia) for area, inertia in values]
             self.notes.append(
                 "Very large areas were reduced, because MyFEM cannot calculate with "
                 "them. The beams stay practically rigid along their axis."
             )
-        self.areas[number] = area
+        # The area with the same change of length, for an axial force
+        parts = [(a + b) / 2 for (a, _), (b, _) in pairwise(values)]
+        self.areas[number] = (
+            len(parts) / sum(1 / area for area in parts) if parts else values[0][0]
+        )
         shear = beam.shear_stiffness if beam.shear else 0.0
         if beam.shear and shear <= 0:
             raise ValueError(f"Beam {beam.name} needs a positive shear stiffness")
-        return area, inertia, shear / (beam.modulus / (2 * (1 + _NU)))
+        shear_area = shear / (beam.modulus / (2 * (1 + _NU)))
+        return [(area, inertia, shear_area) for area, inertia in values]
 
     def _beams(self) -> tuple[list[str], list[str]]:
         """Return the commands for materials and sections, and those for beams."""
@@ -359,12 +404,17 @@ class _Writer:
                 (beam.modulus, strain and not self.second_order),
                 f"M{len(materials) + 1}",
             )
-            section = sections.setdefault(
-                self._section(number, beam, shortest), f"Q{len(sections) + 1}"
-            )
+            names = [
+                sections.setdefault(values, f"Q{len(sections) + 1}")
+                for values in self._sections(number, beam, shortest)
+            ]
             start, end = nodes = self._nodes(beam)
             line = f"beam {beam.name} {start.name} {end.name}"
-            line += f" material={material} section={section}"
+            line += f" material={material} section={names[0]}"
+            if len(names) > 1:
+                line += f" section_end={names[-1]}"
+            if len(names) > 2:
+                line += f" sections_between={','.join(names[1:-1])}"
             for key, node in zip(("start", "end"), nodes, strict=True):
                 rigid = node.rigid.get(number)
                 if rigid is None:
@@ -586,6 +636,17 @@ class _Writer:
         length = self._length(beam)
         if not _constant(beam.strain, length):
             raise ValueError(f"The strain of beam {beam.name} varies along the beam")
+        if difference and len(_section_places(beam, length)) > 1:
+            ratios = [
+                _polynomial(beam.inertia_by_height, x) / _polynomial(beam.inertia, x)
+                for x in (0.0, length / 2, length)
+            ]
+            if max(ratios) - min(ratios) > _TOLERANCE * abs(max(ratios)):
+                self.notes.append(
+                    f"NOT IMPORTED: THE STRAIN DIFFERENCE of beam {beam.name}, because "
+                    "its height varies."
+                )
+                difference = 0.0
         if difference and beam.inertia_by_height[0] <= 0:
             raise ValueError(
                 f"Beam {beam.name} has a strain difference, but the value I/h is missing"
@@ -627,8 +688,21 @@ class _Writer:
         start, end = self._nodes(beam)
         if beam.rotation:
             case = self.cases.case(beam_key(number, ROTATION), imperfection=True)
-            self._across(beam, start, axial * beam.rotation, case)
-            self._across(beam, end, -axial * beam.rotation, case)
+            # The deviation force follows the axial force, up to a parabola of it.
+            forces = [axial, axial]
+            if not any(beam.axial[3:]):
+                forces = [_polynomial(beam.axial, x) for x in (0.0, length)]
+                slopes = [
+                    beam.rotation * power * value * length ** (power - 1)
+                    for power, value in enumerate([*beam.axial, 0.0, 0.0][:3])
+                    if power
+                ]
+                if any(slopes):
+                    self._add_line(
+                        beam, "Fz", (slopes[0], sum(slopes)), (0.0, length), case
+                    )
+            self._across(beam, start, forces[0] * beam.rotation, case)
+            self._across(beam, end, -forces[1] * beam.rotation, case)
         if beam.bow:
             case = self.cases.case(beam_key(number, BOW), imperfection=True)
             load = -8 * axial * beam.bow / length**2

@@ -58,6 +58,7 @@
 # 2026-12-22 17:08 CET: Claude Opus 5.6: Tests the application icon
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM shows the model-format version
 # 2026-12-23 21:32 CET: Claude Opus 5.6: Tests the desktop entry name
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 
 import json
 import math
@@ -104,6 +105,7 @@ from myfem.gui.__main__ import (
 )
 from myfem.gui.main_window import (
     MainWindow,
+    _renamed_section,
     _script_token,
 )
 from myfem.gui.number_field import FormulaSpinBox
@@ -2741,6 +2743,30 @@ def test_beam_dialog_edits_and_keeps_the_bedding(
     window.edit_beam("B1")
     beam = compile_commands(window.script_editor.toPlainText())["beams"][0]
     assert beam["bedding"] == {"DZ": 1e7, "Ry": 1e6}
+    _close(window)
+
+
+def test_beam_dialog_sets_the_section_at_the_end(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _buckling_window(tmp_path, 1000)
+    text = window.script_editor.toPlainText()
+    window.script_editor.setPlainText(f"section X shape=rectangle b=0.2 h=0.5\n{text}")
+
+    def choose(dialog: QDialog) -> QDialog.DialogCode:
+        dialog.findChild(QComboBox, "edit_beam_section_end").setCurrentText("X")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", choose)
+    window.edit_beam("B1")
+    monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
+    window.edit_beam("B1")
+    beam = compile_commands(window.script_editor.toPlainText())["beams"][0]
+    assert beam["section_end"] == "X"
+    assert _renamed_section("sections_between=X,Y", "X", "Z") == "sections_between=Z,Y"
+    assert _renamed_section("material=X", "X", "Z") == "material=X"
+    window.show_stiffness_matrix()
+    assert "varying cross section" in window.statusBar().currentMessage()
     _close(window)
 
 

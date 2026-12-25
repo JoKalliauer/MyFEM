@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 09:36 CET: Claude Opus 5.6: Calculates section properties from shapes
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Adds evenly spaced bars in circles
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 
 """Cross-section properties of rectangles, circles, joined rectangles, and polygons.
 
@@ -77,7 +78,15 @@ def shape_properties(shape: dict[str, object]) -> dict[str, float]:
 
 def section_warnings(data: dict[str, object]) -> list[str]:
     """Return what the solver neglects for the cross sections that the beams use."""
-    used = {beam.get("section") for beam in data.get("beams", [])}
+    used = {
+        name
+        for beam in data.get("beams", [])
+        for name in (
+            beam.get("section"),
+            beam.get("section_end"),
+            *beam.get("sections_between", []),
+        )
+    }
     names = [
         str(section["id"])
         for section in data.get("sections", [])

@@ -39,6 +39,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 03:55 CET: Claude Opus 5.6: Documented the RuckZuck export
 2026-12-25 04:31 CET: Claude Opus 5.6: Documented the IQ 100 import
 2026-12-25 04:45 CET: Claude Opus 5.6: Documented imported load combinations, jumps, and sections
+2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 -->
 
 # MyFEM
@@ -207,7 +208,8 @@ buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections*
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
 
 Loads can also be [temperature changes and prestress](./docs/mfs/load.md#load-temperature),
-and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding).
+and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding) or a
+[varying cross section](./docs/mfs/beam.md#varying-cross-sections).
 Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 **Analysis > Plastic hinge analysis** calculates
 [plastic hinges and the collapse load](./docs/mfs/analysis.md#plastic-hinges-and-collapse-load).
@@ -497,16 +499,17 @@ differs and writes it as comments at the top of the script.
   loads of the type **Wechsellast** act in both directions. MyFEM adds one combination for each
   possibility, so the envelope shows the extreme values. With more than four such loads, all of
   them act with their positive factor, and MyFEM warns that the extreme values are missing.
-* All kinds of cross sections can be imported, if they are constant along the beam.
+* All kinds of cross sections can be imported, also those that vary along the beam. MyFEM uses up
+  to 17 sections per beam for them.
 * If a beam uses second-order theory, the whole model gets `analysis order=2`. Initial rotations
   and bows become loads that are in equilibrium, calculated with `N II` of the file.
 * IQ 100 has no weight and no values out of the plane. `rho=0`, `I_zz`, and `I_T` are placeholders,
   so MyFEM does not check buckling out of the plane.
 * Very large areas, often used for rigid beams, are reduced to a value that is still rigid.
 
-Files with varying cross sections are rejected. Not imported are factors of prescribed
+Not imported are factors of prescribed
 displacements, jumps across a beam, kinks, springs inside beams, bedding that varies along a
-beam, harmonic vibration, and, with second-order theory, temperature and jumps along a
+beam, strain differences of beams with varying height, harmonic vibration, and, with second-order theory, temperature and jumps along a
 beam.
 
 Examples of IQ 100 gave the same first-order results in both programs. With second-order theory,

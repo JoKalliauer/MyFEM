@@ -7,6 +7,7 @@ Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents elastic bedding
 2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
+2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 )
 
 # `beam`
@@ -14,7 +15,7 @@ Last Changes:
 Adds a beam between existing nodes.
 
 ```text
-beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DIRECTION=K]
+beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section_end=SECTION_ID] [sections_between=SECTION_IDS] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DIRECTION=K]
 ```
 
 | Argument | Required | Default |
@@ -24,6 +25,7 @@ beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [release
 | `NODE_END` | yes | none |
 | `material` | no | `default` |
 | `section` | no | `default` |
+| `section_end`, `sections_between` | no | constant cross section |
 | `release_start`, `release_end` | no | rigid connection |
 | `tension_only`, `compression_only` | no | `false` |
 | `bedding_DX`, `bedding_DY`, `bedding_DZ` (global axes) | no | no bedding |
@@ -51,6 +53,29 @@ At least one member or support must still hold the rotation of each node. If
 every beam end at a node is released, use a rigid end for one of them;
 otherwise the calculation stops with an unstable-structure error. Releasing
 `Dx` or `Rx` at both ends is rejected.
+
+## Varying cross sections
+
+With `section_end`, the cross section changes from `section` at the start to this one
+at the end. `sections_between` lists further sections, separated by commas, that
+divide the beam into parts of equal length. A beam with two haunches is:
+
+```text
+section support shape=rectangle b=0.4 h=0.9
+section span shape=rectangle b=0.4 h=0.5
+beam B1 N1 N2 section=support sections_between=span section_end=support
+```
+
+* If both sections have a [shape](section.md#shapes) of the same kind with the same
+  number of points or rectangles, its dimensions change linearly. Otherwise, areas and
+  radii of gyration change linearly. This is exact for a rectangle whose height or width
+  changes linearly.
+* The solver uses at least 40 elements of constant section per beam.
+* The axis of the beam stays straight, through the centroids of all sections. MyFEM
+  neglects that the edges are inclined to the axis. This matters for the shear stress of
+  steep haunches and for lateral-torsional buckling of tapered I-sections.
+* The beam cannot be split at a node or act in tension or compression only. Stiffness
+  matrices and the exports for ConDim, INCA2, IQ 100, and SOFiSTiK do not support it.
 
 ## Tension-only and compression-only beams
 

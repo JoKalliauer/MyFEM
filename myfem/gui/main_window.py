@@ -61,6 +61,7 @@
 # 2026-12-25 03:55 CET: Claude Opus 5.6: Exports nodes and beams to RuckZuck
 # 2026-12-25 04:31 CET: Claude Opus 5.6: Imports IQ 100 files
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -539,6 +540,15 @@ def _record_ids(model: dict[str, object], collection: str) -> list[str]:
             raise TypeError(f"Each model {collection} item must have a string id")
         identifiers.append(record["id"])
     return identifiers
+
+
+def _renamed_section(token: str, old_id: str, new_id: str) -> str:
+    """Return an option of a beam command with a new name for a section."""
+    key, _, names = token.partition("=")
+    if key not in ("section", "section_end", "sections_between"):
+        return token
+    parts = names.split(",") if key == "sections_between" else [names]
+    return f"{key}={','.join(new_id if name == old_id else name for name in parts)}"
 
 
 def _next_identifier(prefix: str, identifiers: list[str]) -> str:
@@ -3597,7 +3607,12 @@ class MainWindow(QMainWindow):
 
         def fill_table() -> None:
             chosen = axes.currentData()
-            matrix = beam_stiffness(model, beam.currentText(), chosen)
+            try:
+                matrix = beam_stiffness(model, beam.currentText(), chosen)
+            except ValueError as error:
+                items.clear()
+                self.statusBar().showMessage(str(error), 5000)
+                return
             labels = stiffness_labels(chosen)
             items.setHorizontalHeaderLabels(labels)
             items.setVerticalHeaderLabels(labels)
@@ -3699,6 +3714,18 @@ class MainWindow(QMainWindow):
         if current_section not in section_options:
             raise ValueError(f"Unknown section {current_section!r} on beam {beam_id!r}")
         section.setCurrentText(current_section)
+        section_end = QComboBox()
+        section_end.setObjectName("edit_beam_section_end")
+        section_end.addItem("(constant)", None)
+        for name in section_options[1:]:
+            section_end.addItem(name, name)
+        section_end.setCurrentIndex(
+            max(section_end.findData(beam.get("section_end")), 0)
+        )
+        section_end.setToolTip(
+            "The cross section changes from the start to the end of the beam."
+        )
+        between = ",".join(beam.get("sections_between", []))
 
         dialog = QDialog(self)
         dialog.setObjectName("edit_beam_dialog")
@@ -3709,6 +3736,9 @@ class MainWindow(QMainWindow):
         form.addRow("End node", end_node)
         form.addRow("Material", material)
         form.addRow("Section", section)
+        form.addRow("Section at end", section_end)
+        if between:
+            form.addRow("Sections between", QLabel(between))
         beam_options = _BeamOptionFields(
             form, "edit_beam", beam, self._plane_if_2d(model)
         )
@@ -3731,6 +3761,10 @@ class MainWindow(QMainWindow):
             command += f" material={_script_token(material.currentText())}"
         if section.currentText() != "default":
             command += f" section={_script_token(section.currentText())}"
+        if section_end.currentData() is not None:
+            command += f" section_end={_script_token(section_end.currentData())}"
+            if between:
+                command += f" sections_between={_script_token(between)}"
         command += beam_options.command_options()
         self._replace_model_command(
             "beam",
@@ -4355,14 +4389,11 @@ class MainWindow(QMainWindow):
                 for index, line in enumerate(lines):
                     tokens = shlex.split(line, comments=True)
                     if len(tokens) >= 4 and tokens[0] == "beam":
-                        for option_index, token in enumerate(tokens):
-                            if token.startswith("section="):
-                                if token == f"section={old_id}":
-                                    tokens[option_index] = (
-                                        f"section={_script_token(new_id)}"
-                                    )
-                                    lines[index] = _script_line(tokens, "")
-                                break
+                        changed = [
+                            _renamed_section(token, old_id, new_id) for token in tokens
+                        ]
+                        if changed != tokens:
+                            lines[index] = _script_line(changed, "")
             options = shape_editor.options()
             if options:
                 options |= replaced

@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 00:38 CET: Claude Opus 5.6: Returns beam stiffness matrices for teaching
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Includes shear deformation
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 
 """Elastic 12x12 stiffness matrix of one beam, as used by the solver."""
 
@@ -42,6 +43,8 @@ def beam_stiffness(
         raise ValueError(f"Unknown {collection.removesuffix('s')} {identifier!r}")
 
     beam = find("beams", beam_id)
+    if "section_end" in beam:
+        raise ValueError("Not available for beams with a varying cross section")
     material = find("materials", beam["material"])
     section = find("sections", beam["section"])
     solver = FEModel3D()

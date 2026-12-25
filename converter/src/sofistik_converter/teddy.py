@@ -24,6 +24,7 @@
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Rejects inclined supports
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Exports the bars of concrete circles with QC
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Converts projected and local distributed loads
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -254,6 +255,7 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
             "tension_only",
             "compression_only",
             "bedding",
+            "section_end",
         ):
             if beam.get(key):
                 found.append(f"{key} on beam {beam.get('id')!r}")

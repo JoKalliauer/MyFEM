@@ -6,6 +6,7 @@ Last Changes:
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents optional releases and axial behavior
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents bedding
 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
+2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 )
 
 # `beams`
@@ -26,6 +27,8 @@ Contains beam records and references existing nodes.
 | `length` | m | yes | calculated |
 | `material` | material ID | yes | `default` |
 | `section` | section ID | yes | `default` |
+| `section_end` | section ID | no | constant section |
+| `sections_between` | list of section IDs at equal distances | no | none |
 | `material_was_default` | Boolean | no | `false` |
 | `section_was_default` | Boolean | no | `false` |
 | `releases_start`, `releases_end` | list of `Dx`, `Dy`, `Dz`, `Rx`, `Ry`, `Rz` | no | none released |

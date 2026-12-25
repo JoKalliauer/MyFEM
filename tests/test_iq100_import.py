@@ -8,6 +8,7 @@
 # 2026-12-25 04:31 CET: Claude Opus 5.6: Tests the IQ 100 import
 # 2026-12-25 04:45 CET: Claude Opus 5.6: Tests load combinations, jumps, and ring sections
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
 
 """Test the import of plane frames from IQ 100.
 
@@ -343,10 +344,42 @@ def test_huge_areas_can_be_calculated(tmp_path: Path) -> None:
     assert max(value for _, value in diagram) == pytest.approx(10)
 
 
+def test_varying_section_agrees_with_iq100(tmp_path: Path) -> None:
+    """An I-section whose web height changes with a parabola, as in a file of IQ 100."""
+    # The file has the derivatives at the start of the beam, not the coefficients.
+    inertia = "\r\n".join(
+        ["3.098195728E-5", "1.8787216E-5", "2.94559733333333E-6", "-2.7184E-6", "1.864E-7", "1.33333333333334E-7", "-2.22222222222222E-8"]
+    )
+    column = (
+        "material S E=210E9 G=80E9 nu=0.3 rho=0\n"
+        "section Q A=5E-3 I_yy=2E-4 I_zz=2E-4 I_T=1E-6\n"
+        "node A x=0 z=0\nnode B x=0 z=-12\nbeam AB A B\nanalysis order=2\n"
+        "support A DX=true DZ=true RY=false\nsupport B DX=true DZ=false RY=false\n"
+        "load node B direction=FZ value=4E5 case=default\n"
+        "load distributed AB direction=Fz value_start=1E4 value_end=1E4 case=default\n"
+    )
+    data = _export(
+        column,
+        -400,
+        b77="6",
+        b78=inertia,
+        b79="2",
+        b80="0.007596\r\n0.0004\r\n-6.66666666666667E-5",
+        r14=0.048,
+    )
+    text, _ = iq100_commands(data, "a.esw")
+    assert "sections_between" in text
+    result = _calculate(text, tmp_path / "a")
+    moments = dict(result.diagrams["AB"]["My"])
+    assert abs(moments[5]) == pytest.approx(278.145, rel=3e-3)
+    shape = {round(point[0], 3): point for point in result.deflections["AB"]}
+    assert abs(shape[0.5][1]) == pytest.approx(197.364, rel=5e-3)
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"b77": "1\r\n2E-4", "b78": "1E-5"}, "varying cross section"),
+        ({"b77": "1\r\n2E-4", "b78": "-1E-4"}, "positive I and A everywhere"),
         ({"b6": "abc"}, "must be a number"),
         ({"b10": 7}, "missing node 7"),
         ({"b78": 0}, "positive E, I, and A"),

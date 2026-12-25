@@ -40,6 +40,7 @@
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Adds model RuckZuck
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinge= of nodes
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -88,6 +89,7 @@ from myfem.structural_options import (
     validate_thermal_expansion,
     validate_warping_constant,
 )
+from myfem.varying_sections import validate_varying_sections
 from myfem.versioning import FORMAT_VERSION, is_compatible_format_version
 
 _DEFAULT_MATERIAL = {
@@ -113,6 +115,7 @@ _SECTION_VALUES = ("A", "I_yy", "I_zz", "I_T")
 _PLASTIC_OPTIONS = ("W_pl_y", "W_pl_z", "A_web")
 _SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
 _BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in BEDDING_DOFS)
+_VARYING_OPTIONS = ("section_end", "sections_between")
 _LOAD_SYNTAX = (
     "load syntax: load node NODE, load point BEAM, load distributed BEAM, "
     "load temperature BEAM, load prestress BEAM, or load self_weight"
@@ -186,9 +189,11 @@ def set_beam_properties(
 ) -> str:
     """Set the ``material`` or ``section`` of several beams.
 
-    ``default`` removes the option. Everything else in the script stays as it is.
+    ``default`` removes the option. A new section applies to the whole length.
+    Everything else in the script stays as it is.
     """
     wanted = set(beam_ids)
+    replaced = {*properties, *(_VARYING_OPTIONS if "section" in properties else ())}
     lines = text.split("\n")
     for index, line in enumerate(lines):
         source, comment = _split_command_comment(line)
@@ -196,7 +201,7 @@ def set_beam_properties(
         if tokens[:1] != ["beam"] or len(tokens) < 4 or tokens[1] not in wanted:
             continue
         options = [
-            token for token in tokens[4:] if token.partition("=")[0] not in properties
+            token for token in tokens[4:] if token.partition("=")[0] not in replaced
         ]
         chosen = [
             f"{key}={value}" for key, value in properties.items() if value != "default"
@@ -551,6 +556,13 @@ def split_beams_at_node(
             raise ValueError(
                 f"Beam {beam_id!r} acts in tension or compression only and cannot "
                 "be split: its inner node would be unsupported once it goes slack"
+            )
+
+    for beam_id in beam_ids:
+        if "section_end" in beam_records[beam_id]:
+            raise ValueError(
+                f"Beam {beam_id!r} has a varying cross section and cannot be split; "
+                "define the section at the new node and two beams instead"
             )
 
     for item in validate_imperfections(model):
@@ -1063,6 +1075,7 @@ class CommandScript:
             (
                 "material",
                 "section",
+                *_VARYING_OPTIONS,
                 *_RELEASE_OPTIONS,
                 *AXIAL_FLAGS,
                 *_BEDDING_OPTIONS,
@@ -1097,6 +1110,11 @@ class CommandScript:
             beam["material_was_default"] = True
         if section_is_default:
             beam["section_was_default"] = True
+        if "section_end" in options:
+            beam["section_end"] = _identifier(options["section_end"], "section_end")
+        if "sections_between" in options:
+            names = _identifier(options["sections_between"], "sections_between")
+            beam["sections_between"] = names.split(",")
         for option_name, field in _RELEASE_OPTIONS.items():
             if option_name in options:
                 requested = _identifier(options[option_name], option_name).split(",")
@@ -1543,6 +1561,7 @@ class CommandScript:
             model["imperfections"] = self._imperfections
         validate_imperfections(model)
         validate_beddings(model)
+        validate_varying_sections(model)
         validate_strain_loads(model)
         if self._influence_lines:
             model["influence_lines"] = [
@@ -1696,6 +1715,10 @@ def model_to_commands(data: object) -> str:
             tokens.append(f"material={identifier(beam, 'material', kind)}")
         if not beam.get("section_was_default"):
             tokens.append(f"section={identifier(beam, 'section', kind)}")
+        if "section_end" in beam:
+            tokens.append(f"section_end={identifier(beam, 'section_end', kind)}")
+        if beam.get("sections_between"):
+            tokens.append(f"sections_between={','.join(beam['sections_between'])}")
         validate_beam_options(beam)
         for option_name, field in _RELEASE_OPTIONS.items():
             if beam.get(field):

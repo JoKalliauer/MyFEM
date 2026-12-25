@@ -6,12 +6,13 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 04:42 CET: Claude Opus 5.6: Reads frames and load combinations of IQ 100
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Reads polynomials as derivatives
 
 """Read the values of input files (.esw) of IQ 100 without converting them.
 
 The layout of the files was found by comparing files, in the help of IQ 100 6, and by
 checking small files there. Many values are polynomials along the beam, stored as their
-degree followed by the coefficients.
+degree followed by the value and all derivatives at the start of the beam.
 """
 
 import math
@@ -150,7 +151,11 @@ class _Reader:
         return int(value)
 
     def polynomial(self) -> list[float]:
-        return self.numbers(self.count() + 1)
+        """Return the coefficients; the file has the derivatives at x = 0."""
+        derivatives = self.numbers(self.count() + 1)
+        return [
+            value / math.factorial(power) for power, value in enumerate(derivatives)
+        ]
 
     def rest(self) -> list[str]:
         return [line.strip() for line in self._lines[self._next :]]

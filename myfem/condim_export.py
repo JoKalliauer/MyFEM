@@ -9,6 +9,7 @@
 # 2026-12-22 17:49 CET: Claude Opus 5.6: Writes the extreme internal forces of all concrete sections
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Cuts long names off without a note
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Uses the bars of circles
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 
 """Write the extreme internal forces of all concrete sections for ConDim.
 
@@ -141,12 +142,27 @@ def is_concrete(material: dict[str, object]) -> bool:
 
 
 def beam_groups(model: dict[str, object]) -> dict[tuple[str, str], list[str]]:
-    """Return the beams of each pair of section and material."""
+    """Return the beams of each pair of section and material.
+
+    Beams with a varying section are left out, see ``varying_beams``.
+    """
     groups: dict[tuple[str, str], list[str]] = {}
     for beam in model["beams"]:
+        if "section_end" in beam:
+            continue
         key = (beam.get("section"), beam.get("material"))
         groups.setdefault(key, []).append(beam["id"])
     return groups
+
+
+def varying_beams(model: dict[str, object]) -> list[str]:
+    """Return why beams with a varying cross section are not exported."""
+    return [
+        f"{beam['id']} ({beam['section']} to {beam['section_end']}): the cross section "
+        "varies along the beam"
+        for beam in model["beams"]
+        if "section_end" in beam
+    ]
 
 
 def prepare_export(
@@ -161,7 +177,7 @@ def prepare_export(
     compression = model.get("conventions", {}).get("axial") == "compression"
 
     members: list[Member] = []
-    skipped, both_axes, simplified, twisted = [], [], [], []
+    skipped, both_axes, simplified, twisted = varying_beams(model), [], [], []
     for (section_id, material_id), beams in beam_groups(model).items():
         name = member_name(beams)
         section, material = sections.get(section_id), materials.get(material_id)

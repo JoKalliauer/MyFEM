@@ -8,6 +8,7 @@
 # 2026-12-23 00:34 CET: Claude Opus 5.6: Writes plane frames for IQ 100
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Exports local and projected distributed loads
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Exports nodes with hinge=true
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -197,7 +198,7 @@ def _reject_unsupported(
         found.append(f"nodes with different {plane.normal} (IQ 100 is plane)")
     for beam in model["beams"]:
         name = f"beam {beam['id']!r}"
-        for key in ("tension_only", "compression_only", "bedding"):
+        for key in ("tension_only", "compression_only", "bedding", "section_end"):
             if beam.get(key):
                 found.append(f"{key} of {name}")
         released = {*beam.get("releases_start", []), *beam.get("releases_end", [])}
