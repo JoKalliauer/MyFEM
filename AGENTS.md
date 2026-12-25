@@ -7,6 +7,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-05 19:45 CET: Copilot: Updates project guidance for the confirmed 0.3.2026 3D model format
 2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for MyFEM and the model format
 2026-12-23 22:33 CET: Claude Opus 5.6: Adds snow and wind directions of distributed loads
+2026-12-25 04:11 CET: Claude Opus 5.6: Forbids decompiling and disassembling other programs
 )
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -172,3 +173,5 @@ This is structural engineering software. Results must be independently verified 
 ## 14. License
 
 Default license is GPLv3 (the license may still change; do not hard-code license assumptions in code). Respect the exceptions documented in the README for files under `not_GPLv3/`. Do not copy code from other projects without checking license compatibility and recording the source.
+
+**Never decompile or disassemble other programs** (EXE, DLL, or similar), not even to support their file formats. Learn formats only from documentation and by comparing files that the program reads or writes.
