@@ -3172,6 +3172,7 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Load combinations (EN 1990)...",
         "Imperfections...",
         "Influence lines...",
+        "Stresses and deflections...",
         "Stiffness matrix...",
     ]
     _close(window)

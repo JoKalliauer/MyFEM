@@ -21,6 +21,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Contains is_planar, which script.py had before
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Shared validation of optional structural model fields.
 
@@ -55,6 +56,7 @@ _IMPERFECTION_FIELDS = {
 }
 RELEASE_KEYS = ("releases_start", "releases_end")
 SHEAR_AREAS = ("A_Vy", "A_Vz")
+ELASTIC_MODULI = ("W_el_y", "W_el_z")
 
 
 def _is_finite_number(value: object) -> bool:

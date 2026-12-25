@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Selects the load combinations that matter for second-order theory
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Reduce a model to the load combinations that matter for second-order theory.
 
@@ -31,7 +32,7 @@ FIRST_ORDER_ONLY = "NOT IMPORTED: SECOND-ORDER THEORY"
 _LISTED = 20  # More names would only fill the message.
 _FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
 # These commands need first-order theory or are replaced.
-_REPLACED = ("envelope", "train", "influence", "analysis")
+_REPLACED = ("envelope", "train", "influence", "analysis", "design")
 
 Results = dict[str, CombinationResult]
 

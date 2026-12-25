@@ -41,6 +41,7 @@
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Takes the solver of models that do not name one
 # 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -53,6 +54,7 @@ from datetime import datetime
 from pathlib import Path
 from string import Template
 
+from myfem.design_options import validate_design
 from myfem.distributed_loads import with_true_lengths
 from myfem.envelopes import (
     envelope_warnings,
@@ -62,6 +64,7 @@ from myfem.envelopes import (
 from myfem.node_hinges import hinge_warnings, with_node_hinges
 from myfem.section_shapes import section_warnings
 from myfem.structural_options import (
+    ELASTIC_MODULI,
     STRAIN_LOADS,
     analysis_order,
     analysis_solver,
@@ -3431,7 +3434,9 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
         validate_warping_constant(section)
         validate_shear_areas(section)
         validate_section_shape(section)
-        validate_strength(section, "Section", ("W_pl_y", "W_pl_z", "A_web"))
+        validate_strength(
+            section, "Section", ("W_pl_y", "W_pl_z", "A_web", *ELASTIC_MODULI)
+        )
     for material in data.get("materials", []):
         validate_thermal_expansion(material)
         validate_strength(material, "Material", ("f_y",))
@@ -3442,6 +3447,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     validate_influence_lines(data)
     validate_envelopes(data)
     validate_conventions(data)
+    validate_design(data)
     plastic_analysis(data)
 
     normalized = dict(data)

@@ -7,6 +7,7 @@ Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents alpha
 2026-12-22 00:59 CET: Claude Opus 5.6: Documents f_y
 2026-12-23 22:43 CET: Claude Opus 5.6: Documents the catalogue
+2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 )
 
 # `material`
@@ -26,7 +27,7 @@ The first four properties are required for an explicitly named material. Duplica
 | `nu` | dimensionless | yes | none |
 | `rho` | N/m³ (weight per volume) | yes | none |
 | `alpha` (thermal expansion) | 1/K | for temperature loads | none |
-| `f_y` (yield strength) | Pa | for the plastic hinge analysis | none |
+| `f_y` (yield strength) | Pa | for the plastic hinge analysis and [stresses](design.md#normal-stresses) | none |
 
 If a beam selects `default`, MyFEM uses an explicitly named `default` material if present. Otherwise, it uses the first named material declared in the script. If no material is declared, MyFEM generates the fallback material automatically. Adding further named materials does not change which material acts as the implicit default.
 

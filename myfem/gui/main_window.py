@@ -71,6 +71,7 @@
 # 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 # 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 # 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -159,6 +160,13 @@ from myfem.buckling_results import (
     read_plastic_results,
 )
 from myfem.catalogue import MATERIALS, PROFILE_NAMES, profile_values
+from myfem.checks import (
+    Check,
+    deflection_checks,
+    is_unfactored,
+    service_combinations,
+    stress_checks,
+)
 from myfem.condim_export import (
     CONCRETES,
     STEELS,
@@ -174,12 +182,14 @@ from myfem.config import (
     save_user_config,
 )
 from myfem.crack_width import CrackInput
+from myfem.design_options import with_design_options
 from myfem.en1990 import count_combinations, cover_case, without_combinations
 from myfem.envelopes import envelope_warnings
 from myfem.extensions import IQ100, Extension, default_folder, find_extensions
 from myfem.fonts import SCRIPT_FONTS, installed_files
 from myfem.formula import angle_text
 from myfem.gui.angle_field import ANGLE_UNITS, AngleSpinBox, angle_unit_box
+from myfem.gui.checks_dialog import ChecksDialog
 from myfem.gui.combinations_dialog import CombinationsDialog
 from myfem.gui.command_help import CommandHelp, help_page
 from myfem.gui.editor_2d import VIEW_PARTS, ModelCanvas2D
@@ -234,6 +244,7 @@ from myfem.section_shapes import section_warnings
 from myfem.stiffness import beam_stiffness, stiffness_labels
 from myfem.structural_options import (
     AXIAL_FLAGS,
+    ELASTIC_MODULI,
     GLOBAL_DOFS,
     LOCAL_DOFS,
     MAX_BUCKLING_MODES,
@@ -413,6 +424,22 @@ def _load_icon(filename: str, directory: Path = _ICON_DIRECTORY) -> QIcon:
 
 
 _FACTORED = " (with a factor above 1)"
+
+
+def _checks_note(model: dict[str, object], service: tuple[str, ...]) -> str:
+    """Return what the user has to know about the design checks."""
+    notes = [f"Deflections of {', '.join(service) or 'no combination'}."]
+    if is_unfactored(model):
+        notes.append(
+            "No load combination has a factor above 1, so the stresses contain no "
+            "load safety factors."
+        )
+    notes.append(
+        "Stresses are elastic, at the edge of the section, from N, My, and Mz only: "
+        "without shear, torsion, and buckling. Creep is not included in the deflections. "
+        "Results must be verified by a qualified person."
+    )
+    return " ".join(notes)
 
 
 def _crack_choices(
@@ -1916,6 +1943,10 @@ class MainWindow(QMainWindow):
         self.imperfections_action.triggered.connect(self.manage_imperfections)
         self.influence_action = self.analysis_menu.addAction("Influence lines...")
         self.influence_action.triggered.connect(self.manage_influence_lines)
+        self.checks_action = self.analysis_menu.addAction(
+            "Stresses and &deflections..."
+        )
+        self.checks_action.triggered.connect(self.show_checks)
         self.stiffness_action = self.analysis_menu.addAction("Stiffness matrix...")
         self.stiffness_action.triggered.connect(self.show_stiffness_matrix)
 
@@ -4360,7 +4391,9 @@ class MainWindow(QMainWindow):
         form.addRow("Thermal expansion (1/K)", expansion)
         strength = _number_field(0, minimum=0)
         strength.setObjectName("material_f_y")
-        strength.setToolTip("Needed for the plastic hinge analysis; 0: not defined")
+        strength.setToolTip(
+            "Needed for the plastic hinge analysis and stresses; 0: not defined"
+        )
         form.addRow("Yield strength (Pa)", strength)
         layout.addLayout(form)
 
@@ -4569,6 +4602,8 @@ class MainWindow(QMainWindow):
         for key, label in (
             ("W_pl_y", "Plastic modulus W_pl_y (m³)"),
             ("W_pl_z", "Plastic modulus W_pl_z (m³)"),
+            ("W_el_y", "Elastic modulus W_el_y (m³)"),
+            ("W_el_z", "Elastic modulus W_el_z (m³)"),
             ("A_web", "Web area A_web (m²)"),
             ("A_Vy", "Shear area A_Vy (m²)"),
             ("A_Vz", "Shear area A_Vz (m²)"),
@@ -4581,6 +4616,8 @@ class MainWindow(QMainWindow):
                 if key == "A_web"
                 else f"Effective area for the shear force {key[2:]}; 0: rigid in shear"
                 if key in SHEAR_AREAS
+                else "Needed for stresses if there is no shape; 0: not defined"
+                if key in ELASTIC_MODULI
                 else "Needed for the plastic hinge analysis; 0: not defined"
             )
             form.addRow(label, moduli[key])
@@ -5772,6 +5809,37 @@ class MainWindow(QMainWindow):
         dialog = ReinforcementDialog(self, found, lengths)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()
+        return True
+
+    def show_checks(self) -> bool:
+        """Compare stresses and deflections with their limits."""
+        script = (self.current_script, self.script_editor.toPlainText())
+        if self._output_signature != script and not self.calculate():
+            return False
+        text = self.script_editor.toPlainText()
+        try:
+            model = compile_commands(text)
+            results = read_beam_results(
+                self.current_script.with_suffix(".out"),
+                str(model.get("view_plane", "xz")),
+            )
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, "Could not check the results", str(error))
+            return False
+
+        def calculate(design: dict[str, object]) -> tuple[list[Check], str]:
+            changed = {**model, "design": design}
+            service = service_combinations(changed)
+            checks = stress_checks(changed, results)
+            checks += deflection_checks(changed, results, service)
+            return checks, _checks_note(changed, service)
+
+        names = [str(item["id"]) for item in model["load_combinations"]]
+        design = model.get("design", {})
+        dialog = ChecksDialog(self, design, names, calculate)
+        dialog.exec()
+        if dialog.design() != design:
+            self._replace_script_text(with_design_options(text, dialog.design()))
         return True
 
     def export_teddy_dat(self) -> bool:

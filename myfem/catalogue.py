@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:39 CET: Claude Opus 5.6: Adds rolled steel profiles and common materials
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Rolled I-profiles and common materials for the section and material dialogs.
 
@@ -146,8 +147,12 @@ def _i_section(h: float, b: float, web: float, flange: float, r: float) -> dict:
         "I_w": flange * b**3 / 24 * (h - flange) ** 2,
         "W_pl_y": b * flange * (h - flange) + web * inner**2 / 4 + 4 * fillet * depth,
         "W_pl_z": flange * b**2 / 2 + inner * web**2 / 4 + 4 * fillet * side,
+        "W_el_y": 0.0,
+        "W_el_z": 0.0,
         "A_web": min(area - 2 * b * flange, 0.8 * area),
     }
+    values["W_el_y"] = values["I_yy"] / (h / 2)
+    values["W_el_z"] = values["I_zz"] / (b / 2)
     return {key: _significant(value) for key, value in values.items()}
 
 
@@ -181,7 +186,10 @@ def profile_values(name: str, view_plane: str = "xz") -> dict[str, float]:
     values = _i_section(*_PROFILES[name])
     if view_plane == "xz":
         return values
-    swapped = {"I_yy": "I_zz", "I_zz": "I_yy", "W_pl_y": "W_pl_z", "W_pl_z": "W_pl_y"}
+    swapped = {}
+    for key in ("I_{0}{0}", "W_pl_{0}", "W_el_{0}"):
+        along, across = key.format("y"), key.format("z")
+        swapped |= {along: across, across: along}
     return {key: values[swapped.get(key, key)] for key in values}
 
 

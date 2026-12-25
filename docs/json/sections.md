@@ -6,6 +6,7 @@ Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented the optional warping constant
 2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented the bars of circles
+2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 )
 
 # `sections`
@@ -27,6 +28,7 @@ Contains named cross-section records.
 | `I_T` | m⁴ | yes | none |
 | `I_w` | m⁶ | no | `0` |
 | `W_pl_y`, `W_pl_z` | m³ | for `plastic` of `analysis` | none |
+| `W_el_y`, `W_el_z` | m³ | for stresses without a shape | none |
 | `A_web` | m² | no | none |
 | `A_Vy`, `A_Vz` | m² | no | rigid in shear |
 | `shape` | object | no | none |
@@ -34,7 +36,7 @@ Contains named cross-section records.
 | `auto_generated` | Boolean | no | `false` |
 
 `I_w` is the warping constant about the shear centre, `W_pl_y` and `W_pl_z` are
-the plastic section moduli, `A_web` is the web area, and `A_Vy` and `A_Vz` are
+the plastic section moduli, `W_el_y` and `W_el_z` the elastic ones, `A_web` is the web area, and `A_Vy` and `A_Vz` are
 effective shear areas; see
 [`section`](../mfs/section.md).
 

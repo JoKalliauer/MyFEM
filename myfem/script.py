@@ -44,6 +44,7 @@
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -56,6 +57,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
+from myfem.design_options import (
+    MEMBER_OPTIONS,
+    NUMBER_OPTIONS,
+    validate_design,
+)
 from myfem.envelopes import (
     DEFAULT_STEPS,
     beam_chain,
@@ -74,6 +80,7 @@ from myfem.section_shapes import (
 from myfem.structural_options import (
     AXIAL_FLAGS,
     BEDDING_DOFS,
+    ELASTIC_MODULI,
     GLOBAL_DOFS,
     LOCAL_DOFS,
     SHEAR_AREAS,
@@ -122,7 +129,7 @@ _RELEASE_OPTIONS = {
     "release_end": "releases_end",
 }
 _SECTION_VALUES = ("A", "I_yy", "I_zz", "I_T")
-_PLASTIC_OPTIONS = ("W_pl_y", "W_pl_z", "A_web")
+_MODULI_OPTIONS = ("W_pl_y", "W_pl_z", "A_web", *ELASTIC_MODULI)
 _SHEAR_ALIASES = {"Fy": "Vy", "Fz": "Vz"}
 _BEDDING_OPTIONS = tuple(f"bedding_{dof}" for dof in BEDDING_DOFS)
 _VARYING_OPTIONS = ("section_end", "sections_between")
@@ -529,6 +536,10 @@ def _lines_without(text: str, node_id: str | None, beam_ids: set[str]) -> list[s
                 continue
             if changed != tokens:
                 line = _script_line(changed, "", comment)
+        elif tokens[:2] == ["design", "member"]:
+            paths_of = [t.removeprefix("path=") for t in tokens if t[:5] == "path="]
+            if any(beam_ids & set(path.split(",")) for path in paths_of):
+                continue  # Its settings belong to the whole member.
         elif len(tokens) >= 2 and tokens[0] in ("node", "support"):
             if tokens[1] == node_id:
                 continue
@@ -858,7 +869,7 @@ def split_beams_at_node(
                 transformed_lines.append(_script_line(part_tokens, indentation, note))
             continue
 
-        if len(tokens) >= 3 and tokens[0] in ("influence", "train"):
+        if len(tokens) >= 3 and tokens[0] in ("influence", "train", "design"):
             changed = _split_influence_line(tokens, splits)
             if changed != tokens:
                 transformed_lines.append(_script_line(changed, indentation, comment))
@@ -956,6 +967,7 @@ class CommandScript:
         self._trains: list[dict[str, object]] = []
         self._envelopes: list[dict[str, object]] = []
         self._background: dict[str, object] | None = None
+        self._design: dict[str, object] = {}
 
     def execute(self, line: str) -> None:
         """Execute one command line."""
@@ -994,6 +1006,8 @@ class CommandScript:
             self._envelope(args)
         elif command == "analysis":
             self._set_analysis(args)
+        elif command == "design":
+            self._set_design(args)
         elif command == "background":
             self._set_background(args)
         else:
@@ -1053,7 +1067,7 @@ class CommandScript:
             raise ValueError("section requires an identifier")
         options = _parse_options(args[1:])
         section: dict[str, object] = {"id": args[0]}
-        optional = ("I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS)
+        optional = ("I_w", *SHEAR_AREAS, *_MODULI_OPTIONS)
         if "shape" in options:
             kind = options["shape"]
             shape = shape_from_options(kind, options)
@@ -1074,7 +1088,7 @@ class CommandScript:
             section.pop("A_web", None)
         validate_warping_constant(section)
         validate_shear_areas(section)
-        validate_strength(section, "Section", _PLASTIC_OPTIONS)
+        validate_strength(section, "Section", _MODULI_OPTIONS)
         _record(self._sections, section)
 
     def _node(self, args: list[str]) -> None:
@@ -1548,6 +1562,36 @@ class CommandScript:
             **{key: _number(value, key) for key, value in options.items()},
         }
 
+    def _set_design(self, args: list[str]) -> None:
+        kind = args[0] if args else ""
+        if kind == "member":
+            options = _required(_parse_options(args[1:]), ("path",), MEMBER_OPTIONS)
+            path = next(token for token in args[1:] if token.startswith("path="))
+            member: dict[str, object] = {"path": path.removeprefix("path=").split(",")}
+            member |= {
+                key: _number(options[key], key)
+                for key in MEMBER_OPTIONS
+                if key in options
+            }
+            self._design.setdefault("members", []).append(member)
+            return
+        if kind != "options":
+            raise ValueError(
+                "design syntax: design options key=value... or design member path=B1,B2 "
+                "key=value..."
+            )
+        if set(self._design) - {"members"}:
+            raise ValueError("The command design options may only appear once")
+        options = _required(_parse_options(args[1:]), (), (*NUMBER_OPTIONS, "service"))
+        if not options:
+            raise ValueError("design options needs at least one option")
+        for key in NUMBER_OPTIONS:
+            if key in options:
+                self._design[key] = _number(options[key], key)
+        if "service" in options:
+            text = next(token for token in args[1:] if token.startswith("service="))
+            self._design["service"] = text.removeprefix("service=").split(",")
+
     def _set_analysis(self, args: list[str]) -> None:
         if self._analysis is not None:
             raise ValueError("The analysis command may only appear once")
@@ -1669,6 +1713,9 @@ class CommandScript:
         if self._envelopes:
             model["envelopes"] = self._envelopes
         validate_envelopes(model)
+        if self._design:
+            model["design"] = self._design
+        validate_design(model)
         plastic_analysis(model)
         # Again, because it does not support everything that was added since.
         analysis_solver(model)
@@ -1782,7 +1829,7 @@ def model_to_commands(data: object) -> str:
                 f"{key}={value}"
                 for key, value in shape_options(section["shape"]).items()
             )
-        for key in (*_SECTION_VALUES, "I_w", *SHEAR_AREAS, *_PLASTIC_OPTIONS):
+        for key in (*_SECTION_VALUES, "I_w", *SHEAR_AREAS, *_MODULI_OPTIONS):
             if key not in section and key not in _SECTION_VALUES:
                 continue
             text = option(section, key, kind)
@@ -1982,6 +2029,17 @@ def model_to_commands(data: object) -> str:
             + (" plastic=true" if plastic else "")
             + (f" solver={solver}" if solver else "")
         )
+
+    design = validate_design(data)
+    tokens = [f"{key}={design[key]}" for key in NUMBER_OPTIONS if key in design]
+    if design.get("service"):
+        tokens.append(f"service={','.join(design['service'])}")
+    if tokens:
+        lines.append(_script_line(["design", "options", *tokens], ""))
+    for member in design.get("members", []):
+        tokens = ["design", "member", f"path={','.join(member['path'])}"]
+        tokens += [f"{key}={member[key]}" for key in MEMBER_OPTIONS if key in member]
+        lines.append(_script_line(tokens, ""))
 
     background = validate_background(data)
     if background is not None:

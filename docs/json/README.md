@@ -13,6 +13,7 @@ Last Changes:
 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
+2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 )
 
 # MyFEM JSON Manual
@@ -41,6 +42,7 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `envelopes` | array | no | [envelopes](envelopes.md) |
 | `trains` | array | no | [trains](envelopes.md) |
 | `conventions` | object `{"axial": "tension"}` or `"compression"` | no, default tension is positive | [convention](../mfs/convention.md) |
+| `design` | object | no | [design](design.md) |
 | `background` | object `{"file": "plan.png", "x": 0, "z": -6, "width": 12, "opacity": 0.5}` | no | [background](../mfs/background.md) |
 
 Stable string IDs are used for nodes and beams. IDs must be unique within their collection. Values in JSON use metres, newtons, pascals, kilograms, seconds, and radians.

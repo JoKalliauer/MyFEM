@@ -12,6 +12,7 @@
 # 2026-12-23 22:24 CET: Claude Opus 5.6: Turns local and projected distributed loads
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -578,7 +579,12 @@ class _Transformer:
             if releases & {"y", "z"} or any(
                 not math.isclose(section.get(a, 0), section.get(b, 0), rel_tol=1e-9)
                 for section in sections
-                for a, b in (("I_yy", "I_zz"), ("A_Vy", "A_Vz"), ("W_pl_y", "W_pl_z"))
+                for a, b in (
+                    ("I_yy", "I_zz"),
+                    ("A_Vy", "A_Vz"),
+                    ("W_pl_y", "W_pl_z"),
+                    ("W_el_y", "W_el_z"),
+                )
             ):
                 affected.append(name)
         if affected:

@@ -13,6 +13,7 @@ Last Changes:
 2026-12-22 02:11 CET: Claude Opus 5.6: Declares the example as 2D
 2026-12-22 02:26 CET: Claude Opus 5.6: Documents formulas in scripts
 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
+2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 )
 
 # MyFEM `.mfs` Command Manual
@@ -47,6 +48,7 @@ Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
 | [`influence`](influence.md) | Requests an influence line for a moving load |
 | [`convention`](convention.md) | Selects the sign of the axial force |
 | [`analysis`](analysis.md) | Selects first- or second-order analysis and requests buckling modes or plastic hinges |
+| [`design`](design.md) | Sets the limits of stresses and deflections, and the members they are checked for |
 | [`background`](background.md) | Shows an image behind the model |
 | [`precision`](precision.md) | Configures output precision suppression |
 

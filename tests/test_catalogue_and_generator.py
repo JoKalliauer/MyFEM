@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 22:42 CET: Claude Opus 5.6: Checks profiles against published tables and statics
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Profiles, materials, generated structures, and changes of several beams."""
 
@@ -84,6 +85,7 @@ def test_the_web_lies_in_the_plane_of_both_views() -> None:
     first, second = profile_values("IPE300"), profile_values("IPE300", "xy")
     assert first["I_yy"] == second["I_zz"] > first["I_zz"] == second["I_yy"]
     assert first["W_pl_y"] == second["W_pl_z"]
+    assert first["W_el_y"] == second["W_el_z"] == pytest.approx(557.1e-6, rel=1e-3)
     assert first["A"] == second["A"]
 
 

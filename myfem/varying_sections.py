@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 05:21 CET: Claude Opus 5.6: Interpolates cross sections along beams
+# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 
 """Cross sections that vary along a beam, such as haunches and tapered columns.
 
@@ -22,8 +23,12 @@ from myfem.section_shapes import shape_properties
 # Where shapes with dimensions change, their exact properties are calculated at this
 # number of places between two given sections.
 _STEPS = 6
+_SAME_PLACE = 1e-6
 _REQUIRED = ("A", "I_yy", "I_zz", "I_T")
-_OPTIONAL = ("I_w", "W_pl_y", "W_pl_z", "A_web", "A_Vy", "A_Vz")
+_OPTIONAL = (
+    *("I_w", "W_pl_y", "W_pl_z", "A_web", "A_Vy", "A_Vz"),
+    *("W_el_y", "W_el_z"),
+)
 
 
 def section_names(beam: dict[str, object]) -> list[str]:
@@ -130,6 +135,25 @@ def section_table(given: Sequence[dict[str, object]]) -> list[dict[str, float]]:
             table.append(properties)
     table.append(interpolate(given[-1], given[-1], 1.0))
     return table
+
+
+def section_at(given: Sequence[dict[str, object]], place: float) -> dict[str, object]:
+    """Return the section at a place from 0 to 1 of a beam, with its shape if known."""
+    if len(given) == 1:
+        return given[0]
+    position = min(max(place, 0.0), 1.0) * (len(given) - 1)
+    index = min(int(position), len(given) - 2)
+    first, last, share = given[index], given[index + 1], position - index
+    if share < _SAME_PLACE or share > 1 - _SAME_PLACE:
+        return first if share < 0.5 else last
+    shapes = _concrete_shape(first), _concrete_shape(last)
+    if None not in shapes:
+        try:
+            shape = _between(*shapes, share)
+            return {"shape": shape, **shape_properties(shape)}
+        except ValueError:
+            pass  # The number of corners differs, or outlines cross.
+    return interpolate(first, last, share)
 
 
 def with_section_tables(data: dict[str, object]) -> dict[str, object]:

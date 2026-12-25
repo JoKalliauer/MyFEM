@@ -49,6 +49,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
+2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 -->
 
 # MyFEM
@@ -216,6 +217,8 @@ between first- and second-order theory. **Analysis > Buckling analysis** calcula
 critical load factors, buckling shapes, and buckling lengths, including lateral-torsional
 buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections**
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
+**Analysis > Stresses and deflections** compares the normal stresses with `f_y` and the
+deflections with a limit such as [L/300](./docs/mfs/design.md).
 
 Loads can also be [temperature changes and prestress](./docs/mfs/load.md#load-temperature),
 and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding) or a

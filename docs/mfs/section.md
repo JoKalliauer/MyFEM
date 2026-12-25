@@ -11,6 +11,7 @@ Last Changes:
 2026-12-22 23:58 CET: Claude Opus 5.6: Documented the smaller area of the fallback section
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented reinforced circles
 2026-12-23 22:43 CET: Claude Opus 5.6: Documented rolled profiles
+2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 )
 
 # `section`
@@ -18,7 +19,7 @@ Last Changes:
 Defines a beam cross section.
 
 ```text
-section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001688] [W_pl_y=0.001869] [W_pl_z=0.0008701] [A_web=0.00351] [A_Vy=0.0095] [A_Vz=0.0031]
+section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001688] [W_pl_y=0.001869] [W_pl_z=0.0008701] [W_el_y=0.001678] [W_el_z=0.0005709] [A_web=0.00351] [A_Vy=0.0095] [A_Vz=0.0031]
 ```
 
 `A`, `I_yy`, `I_zz`, and `I_T` are required unless a [shape](#shapes) is given. Duplicate IDs are rejected.
@@ -31,6 +32,7 @@ section ID A=0.01491 I_yy=0.0002517 I_zz=0.00008563 I_T=0.00000185 [I_w=0.000001
 | `I_T` | m⁴ | yes | none |
 | `I_w` | m⁶ | no | `0` |
 | `W_pl_y`, `W_pl_z` | m³ | for the plastic hinge analysis | none |
+| `W_el_y`, `W_el_z` | m³ | for [stresses](design.md#normal-stresses) without a shape | none |
 | `A_web` | m² | no | none |
 | `A_Vy`, `A_Vz` | m² | no | rigid in shear |
 
