@@ -77,6 +77,7 @@
 # 2026-12-26 21:44 CET: Claude Opus 5.6: Tests the live calculation with IQ 100
 # 2026-12-26 22:03 CET: Claude Opus 5.6: Expects the new symbol of sliding supports
 # 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
+# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
 
 import json
 import math
@@ -2109,6 +2110,34 @@ def test_calculate_creates_same_basename_outputs(
     output = script_path.with_suffix(".out").read_text(encoding="utf-8")
     assert "My max/min: 80.000 / 0.000 kNm" in output
     assert "dz max: 10.089 mm" in output
+    window.close()
+
+
+def test_live_calculation_like_iq100_does_not_buckle_sideways(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    # The column buckles sideways at 65 kN, but in the plane only at 6.5 MN.
+    script = (
+        "analysis order=2\nmaterial M E=210E9 G=81E9 nu=0.3 rho=78500\n"
+        "section S A=0.01 I_yy=2E-4 I_zz=2E-6 I_T=1E-6\n"
+        "node N1 x=0 z=0\nnode N2 x=0 z=-4\nbeam B1 N1 N2 material=M section=S\n"
+        "support N1 DX=true DZ=true RY=true\n"
+        "load node N2 direction=FZ value=100000 case=default\n"
+    )
+    for solver, calculates in (("iq100", True), ("analytic", False)):
+        window._user_config.solver = solver
+        window._results = {}
+        window.script_editor.setPlainText(script)
+        window._live_signature_pending = window.script_editor.toPlainText()
+        window._start_live_calculation()
+        process = window._live_process
+        assert process.waitForFinished(30000)
+        qapp.processEvents()
+        assert bool(window._results) == calculates
+        message = window.statusBar().currentMessage()
+        assert ("without buckling out of the plane" in message) == calculates
+    window.script_editor.document().setModified(False)
     window.close()
 
 

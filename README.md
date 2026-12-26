@@ -68,6 +68,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
 2026-12-26 23:10 CET: Claude Opus 5.6: Adds the code signing policy
 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
+2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
 -->
 
 # MyFEM
@@ -131,7 +132,8 @@ There are three separate solvers, chosen in **Settings > Preferences > Solver**:
 * The [analytical solver](./docs/mfs/analysis.md#analytical-solver) of MyFEM needs no finite
   elements and writes the formulas of the internal forces.
 * **IQ100** calculates plane frames through an [extension](#extensions), which
-  is available upon request. It needs Windows and an installed IQ100.
+  is available upon request. It needs Windows and an installed IQ100. It does not check buckling
+  out of the plane, and neither does the preview while drawing if IQ100 is chosen.
 
 ## Installation
 

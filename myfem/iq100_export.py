@@ -16,6 +16,7 @@
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
 # 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
+# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -186,6 +187,34 @@ def iq100_file(
         values += [value for record in records for value in record]
     values += _DISPLAY
     return "".join(f"{_text(value)}\r\n" for value in values).encode("cp1252")
+
+
+def held_in_plane(model: dict[str, object]) -> dict[str, object]:
+    """Return the model as IQ 100 calculates it: held and stiff out of its plane.
+
+    IQ 100 is plane, so nothing can buckle sideways there. A ``ValueError`` says why
+    IQ 100 cannot calculate the model.
+    """
+    plane = _PLANES[model["view_plane"]]
+    used = {beam[key] for beam in model["beams"] for key in ("node_start", "node_end")}
+    nodes = {node["id"]: node for node in model["nodes"] if node["id"] in used}
+    checked = with_node_hinges(with_global_loads(model), hold_nodes=False)
+    _reject_unsupported(checked, plane, nodes)
+    normal = f"D{plane.normal.upper()}"
+    turns = {f"R{axis}" for axis in "XYZ"} - {f"R{plane.rotation}"}
+    free = dict.fromkeys(("DX", "DY", "DZ", "RX", "RY", "RZ"), False)
+    supports = {support["node"]: support for support in model["supports"]}
+    for name in nodes:
+        support = supports.get(name, {"node": name, **free})
+        held = {normal, *turns} - support.get("springs", {}).keys()
+        supports[name] = {**support, **dict.fromkeys(held, True)}
+    other = "I_zz" if plane.inertia == "I_yy" else "I_yy"
+    # The same values as in models imported from IQ 100
+    sections = [
+        {**item, **dict.fromkeys((other, "I_T"), 100 * item[plane.inertia])}
+        for item in model["sections"]
+    ]
+    return {**model, "supports": list(supports.values()), "sections": sections}
 
 
 def file_names(

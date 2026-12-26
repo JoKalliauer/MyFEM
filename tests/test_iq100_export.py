@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 00:55 CET: Claude Opus 5.6: Tests the IQ 100 export
 # 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
+# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
 
 """Test the export of plane frames to IQ 100.
 
@@ -22,9 +23,11 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
+from myfem import analytic
 from myfem.beam_results import CombinationResult, read_beam_results
 from myfem.gui.main_window import MainWindow
-from myfem.iq100_export import file_names, iq100_file
+from myfem.iq100_export import file_names, held_in_plane, iq100_file
+from myfem.node_hinges import with_node_hinges
 from myfem.pynite_export import generate_and_run
 from myfem.script import compile_commands, write_model
 
@@ -307,6 +310,72 @@ def test_iq100_and_myfem_agree(tmp_path: Path) -> None:
     ]
     assert file["nodes"][3]["loads"] == pytest.approx((0, 40.5, 9))
     assert file["nodes"][5]["amounts"] == pytest.approx((0, -0.01, 0))
+
+
+def _column(load: float, view: str) -> dict[str, object]:
+    """A column, clamped at its foot and free at its top, that is weak sideways."""
+    up, turn, inertia = (
+        ("z", "RY", (2e-4, 2e-6)) if view == "xz" else ("y", "RZ", (2e-6, 2e-4))
+    )
+    sign = -1 if view == "xz" else 1
+    axes = "model 2D xz x=right z=down" if view == "xz" else "model IQ100"
+    return compile_commands(
+        f"{axes}\nanalysis order=2 solver=analytic\n{_MATERIAL}"
+        f"section Q A=5E-3 I_yy={inertia[0]} I_zz={inertia[1]} I_T=1E-6\n"
+        f"node A x=0 {up}=0\nnode B x=0 {up}={4 * sign}\n"
+        "beam AB A B material=S section=Q\n"
+        f"support A DX=true D{up.upper()}=true {turn}=true\n"
+        f"load node B direction=F{up.upper()} value={-sign * load} case=default\n"
+        "load node B direction=FX value=1000 case=default\n"
+    )
+
+
+@pytest.mark.parametrize("view", ["xz", "xy"])
+def test_held_in_plane_buckles_only_in_the_plane(view: str) -> None:
+    critical = math.pi**2 * 210e9 * 2e-4 / (2 * 4) ** 2
+    load = 0.5 * critical
+    model = _column(load, view)
+    with pytest.raises(analytic.AnalyticError, match="critical load"):
+        analytic.solve(model, {"default": 1.0})  # Buckles sideways
+
+    frame = analytic.solve(held_in_plane(model), {"default": 1.0})
+    # Exact clamping moment of second-order theory: H * tan(k * L) / k
+    k = math.sqrt(load / (210e9 * 2e-4))
+    moments = [abs(float(value)) for value in frame.state("AB", 0)[9:12]]
+    assert max(moments) == pytest.approx(1000 * math.tan(4 * k) / k, rel=1e-6)
+
+    with pytest.raises(analytic.AnalyticError, match="critical load"):
+        analytic.solve(held_in_plane(_column(1.01 * critical, view)), {"default": 1.0})
+
+
+def test_held_in_plane_keeps_the_model_and_its_springs() -> None:
+    model = compile_commands(
+        f"{_MATERIAL}{_SECTION}node A x=0 z=0\nnode B x=3 z=-3 hinge=true\nnode C x=6 z=0\n"
+        "beam AB A B material=S section=Q\nbeam BC B C material=S section=Q\n"
+        "support A DX=true DZ=true RY=false DY=false k_DY=1000\nsupport C DX=true DZ=true RY=false\n"
+        "load node B direction=FZ value=1000 case=default\nanalysis order=2\n"
+    )
+    before = json.dumps(model)
+    held = held_in_plane(model)
+    assert json.dumps(model) == before
+    supports = {support["node"]: support for support in held["supports"]}
+    assert supports["A"]["springs"] == {"DY": 1000}
+    assert not supports["A"]["DY"] and not supports["A"]["RY"]
+    assert supports["B"]["DY"] and supports["B"]["RX"]
+    assert not supports["B"]["RY"] and not supports["B"]["DX"]
+    assert supports["C"]["DY"] and supports["C"]["RX"] and supports["C"]["RZ"]
+    frame = analytic.solve(with_node_hinges(held), {"default": 1.0})
+    assert float(frame.state("AB", 0)[6]) == pytest.approx(
+        -500 * math.sqrt(2), rel=1e-3
+    )
+
+
+def test_held_in_plane_rejects_what_iq100_cannot_calculate() -> None:
+    model = compile_commands(
+        f"{_CANTILEVER}load node B direction=FY value=1000 case=default\n"
+    )
+    with pytest.raises(ValueError, match="out of plane"):
+        held_in_plane(model)
 
 
 @pytest.mark.parametrize("order", [1, 2])

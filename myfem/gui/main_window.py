@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
 # 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 # 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
@@ -237,7 +238,7 @@ from myfem.inca2_export import (
 )
 from myfem.intersect import intersect_beams
 from myfem.iq100_export import file_names as combination_file_names
-from myfem.iq100_export import iq100_file
+from myfem.iq100_export import held_in_plane, iq100_file
 from myfem.iq100_import import iq100_commands
 from myfem.node_hinges import hinge_warnings
 from myfem.pynite_export import (
@@ -1008,6 +1009,7 @@ class MainWindow(QMainWindow):
             lambda: self._start_live_calculation()
         )
         self._live_process: QProcess | None = None
+        self._live_in_plane = False
         self._live_temp_directory: tempfile.TemporaryDirectory[str] | None = None
         self._live_signature_pending: str | None = None
         config_location = QStandardPaths.writableLocation(
@@ -1267,6 +1269,14 @@ class MainWindow(QMainWindow):
             write_model(script_path, model_path)
         except OSError, TypeError, ValueError:
             return
+        self._live_in_plane = False
+        if self._solver_of(model) == "iq100" and not (
+            model.get("analysis", {}).keys() - {"order", "solver"}
+        ):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                text = json.dumps(held_in_plane(model))
+                model_path.write_text(text, encoding="utf-8")
+                self._live_in_plane = True
         replaces_iq100 = solver is None and self._user_config.solver == "iq100"
         if solver is None:
             solver = "analytic" if replaces_iq100 else self._user_config.solver
@@ -1362,6 +1372,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Warning: " + " ".join(warnings))
         else:
             note = self._hidden_forces_note()
+            if self._live_in_plane:
+                note += " Like IQ 100, without buckling out of the plane."
             self.statusBar().showMessage(f"Live calculation complete. {note}", 5000)
 
     def _add_canvas_node(self, x: float, coordinate: float) -> None:
