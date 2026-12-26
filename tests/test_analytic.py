@@ -8,6 +8,7 @@
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Checks the analytical solver with closed solutions and PyNite
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Compares second-order theory of both solvers
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 
 """Analytical solver, compared with closed solutions and with PyNite."""
 
@@ -372,8 +373,18 @@ def test_cable_with_little_bending_stiffness() -> None:
 def test_node_on_a_beam_gives_a_warning(tmp_path: Path, solver: str) -> None:
     text = f"{SIMPLE}{UNIFORM}node C x={L / 2} z=0\nsupport C DX=true DZ=true RY=true\n"
     text += f"node D x={L / 2} z=1\nsupport D DX=true DZ=true RY=true\n"
-    _diagrams(f"{text}analysis order=1 solver={solver}\n", tmp_path / "m")
+    moments = _diagrams(f"{text}analysis order=1 solver={solver}\n", tmp_path / "m")
     printed = (tmp_path / "m" / "m.out").read_text(encoding="utf-8")
     assert "Node C lies on beam AB" in printed
     assert "Node D lies" not in printed
-    assert ("NOT connected" in printed) == (solver == "analytic")
+    assert "NOT connected" in printed
+    # The support below the middle does not hold the beam.
+    assert max(moments["AB"]["My"]) == pytest.approx(Q * L**2 / 8000, abs=0.01)
+
+
+@pytest.mark.parametrize("solver", ["pynite", "analytic"])
+def test_loose_node_on_a_beam_explains_the_failure(tmp_path: Path, solver: str) -> None:
+    text = f"{SIMPLE}node C x={L / 2} z=0\n"
+    text += "load node C direction=FZ value=1000 case=default\n"
+    with pytest.raises(CalculationError, match="(?s)unstable.*Node C lies on beam AB"):
+        _diagrams(f"{text}analysis order=1 solver={solver}\n", tmp_path / "m")

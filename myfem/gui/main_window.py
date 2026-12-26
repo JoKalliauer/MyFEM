@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 
@@ -5894,14 +5895,17 @@ class MainWindow(QMainWindow):
             self,
             "Open MyFEM script",
             str(self._open_start_directory()),
-            "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;All files (*)",
+            "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;"
+            "IQ 100 files (*.esw);;All files (*)",
         )
         if not filename:
             return
         self.open_script_path(Path(filename))
 
     def open_script_path(self, path: Path) -> bool:
-        """Open an existing .mfs script or import a MyFEM JSON model."""
+        """Open a .mfs script, or import a MyFEM JSON model or an IQ 100 file."""
+        if path.suffix.lower() == ".esw":
+            return self._import_iq100_file(path)
         if path.suffix.lower() == ".json":
             script_path = path.with_suffix(".mfs")
             if script_path.is_file():
@@ -6503,9 +6507,9 @@ class MainWindow(QMainWindow):
             str(self._open_start_directory()),
             "IQ 100 files (*.esw);;All files (*)",
         )
-        if not filename:
-            return False
-        path = Path(filename)
+        return bool(filename) and self._import_iq100_file(Path(filename))
+
+    def _import_iq100_file(self, path: Path) -> bool:
         try:
             text, notes = iq100_commands(
                 path.read_bytes(), path.name, self._user_config.second_order_loads

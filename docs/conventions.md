@@ -22,6 +22,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -139,7 +140,7 @@ displayed plane and the 3D diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`. In 2D, a
 message names internal forces that are not shown.
 
 * The result file lists each diagram at the relative `Positions`: 11 equal steps,
-  plus both sides of point loads and connected nodes, where forces can jump.
+  plus both sides of point loads, where forces can jump.
 * Moments are drawn on the tension side.
 * Shear forces follow the forces from the beam start to its end (TU Wien): an
   upward support force at the start is drawn upwards, and every further force

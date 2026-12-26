@@ -8,6 +8,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:26 CET: Claude Opus 5.6: Builds .deb, .rpm, .AppImage, .snap, and .flatpak
 # 2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 
 # Runs inside the container of packaging/Dockerfile; start it with build-binaries.sh.
 # Usage: build-linux.sh <source folder> <output folder>
@@ -44,7 +45,7 @@ Icon=$2
 Terminal=false
 StartupWMClass=myfem
 Categories=Science;Engineering;
-MimeType=application/x-myfem-mfs;
+MimeType=application/x-myfem-mfs;application/x-iq100-esw;
 EOF
 }
 

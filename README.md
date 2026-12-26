@@ -60,6 +60,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 15:48 CET: Claude Opus 5.6: Mentions model IQ100 and the IQ 100 import of temperature
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
+2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 -->
 
 # MyFEM
@@ -399,6 +400,9 @@ This applies to the current user and needs no administrator rights. Run it again
 moving the repository. If Windows still opens another program, choose MyFEM under
 **Open with > Choose another app** once.
 
+For `*.esw` files of IQ 100, MyFEM is added under **Open with** and [imports](#iq-100-import) the
+file. The program that opens them by double-click does not change.
+
 ## File-format manuals
 
 - [`.mfs` command manual](./docs/mfs/README.md)
@@ -616,7 +620,7 @@ about 1 %; `Q` in IQ 100 is normal to the deformed beam and can differ more.
 
 ## IQ 100 import
 
-**File > Import > IQ 100** reads an `.esw` file as a new [`model IQ100`](./docs/mfs/model.md#iq100): in the
+**File > Import > IQ 100**, **File > Open**, or **Open with** in the file manager reads an `.esw` file as a new [`model IQ100`](./docs/mfs/model.md#iq100): in the
 x-y plane with y up and with the signs of IQ 100. MyFEM shows what differs and writes it as
 comments at the top of the script.
 

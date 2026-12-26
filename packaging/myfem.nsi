@@ -6,6 +6,7 @@
 ; Last Changes:
 ; YYYY-MM-DD HH:mm CET: Author: Changes
 ; 2026-12-25 08:26 CET: Claude Opus 5.6: Installs MyFEM on Windows for the current user
+; 2026-12-26 16:31 CET: Claude Opus 5.6: Offers MyFEM for IQ 100 files (.esw)
 
 ; makensis -DVERSION=... -DBUNDLE=<program folder> -DOUTPUT=<setup.exe> myfem.nsi
 
@@ -21,6 +22,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 ; Other names than in install-windows-mfs.ps1, so that both can be installed.
 !define TYPE "MyFEM.Installed.mfs"
+!define IQ100 "MyFEM.Installed.esw"
 !define SHORTCUTS "$SMPROGRAMS\MyFEM program"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MyFEM"
 
@@ -53,6 +55,12 @@ Section
     WriteRegStr HKCU "Software\Classes\.mfs" "" "${TYPE}"
   ${EndIf}
 
+  ; Only an additional choice under "Open with"; the default program stays.
+  WriteRegStr HKCU "Software\Classes\${IQ100}" "" "IQ 100 frame"
+  WriteRegStr HKCU "Software\Classes\${IQ100}\DefaultIcon" "" "$INSTDIR\MyFEM.exe,0"
+  WriteRegStr HKCU "Software\Classes\${IQ100}\shell\open\command" "" '"$INSTDIR\MyFEM.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\.esw\OpenWithProgids" "${IQ100}" ""
+
   WriteRegStr HKCU "${KEY}" "DisplayName" "MyFEM"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${KEY}" "Publisher" "MyFEM"
@@ -77,6 +85,8 @@ Section "Uninstall"
   RMDir "${SHORTCUTS}"
   DeleteRegKey HKCU "Software\Classes\${TYPE}"
   DeleteRegValue HKCU "Software\Classes\.mfs\OpenWithProgids" "${TYPE}"
+  DeleteRegKey HKCU "Software\Classes\${IQ100}"
+  DeleteRegValue HKCU "Software\Classes\.esw\OpenWithProgids" "${IQ100}"
   ReadRegStr $0 HKCU "Software\Classes\.mfs" ""
   ${If} $0 == "${TYPE}"
     DeleteRegValue HKCU "Software\Classes\.mfs" ""

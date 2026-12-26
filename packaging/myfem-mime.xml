@@ -4,4 +4,8 @@
     <comment>MyFEM command script</comment>
     <glob pattern="*.mfs"/>
   </mime-type>
+  <mime-type type="application/x-iq100-esw">
+    <comment>IQ 100 frame</comment>
+    <glob pattern="*.esw"/>
+  </mime-type>
 </mime-info>

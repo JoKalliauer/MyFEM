@@ -18,6 +18,7 @@ Last Changes:
 2026-12-26 14:31 CET: Claude Opus 5.6: Explains the equilibrium of second-order theory
 2026-12-26 15:48 CET: Claude Opus 5.6: Describes repeated axial forces and nodes on beams
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 )
 
 # `analysis`
@@ -64,8 +65,9 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
   **File > Export > Nonlinear MyFEM** writes the relevant combinations instead.
 * Beams are subdivided internally into eight elements. Where beams cross
   without a common node, they stay unconnected.
-* If a node lies on a beam without being one of its ends, PyNite connects them, but the
-  analytical solver does not. The result file then contains a warning.
+* A beam is only connected to the nodes at its ends. If another node lies on it, both solvers leave
+  them unconnected, and the result file contains a warning. To connect them, divide the beam at the
+  node. Before version `0.3.2026-12-26_16-31`, PyNite connected them rigidly.
 * If a load combination exceeds the critical load, the calculation stops and
   names the direction and place of the buckling mode. This check covers
   flexural buckling and St. Venant torsional buckling without warping

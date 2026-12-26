@@ -13,6 +13,7 @@
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
 # 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 
 """Test the import of plane frames from IQ 100.
 
@@ -551,3 +552,22 @@ def test_temperature_with_second_order_theory_uses_the_analytical_solver(
     # Without temperature, the user's solver stays.
     data = _export(f"{script}analysis order=2\n")
     assert "solver" not in iq100_commands(data, "a.esw")[0]
+
+
+def test_gui_opens_iq100_files_directly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    application = QApplication.instance() or QApplication([])
+    assert application is not None
+    window = MainWindow()
+    path = tmp_path / "beam.ESW"
+    data = _export(f"{_BEAM}{_CLAMPED}{_PUSH}")
+    path.write_bytes(data)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: None)
+    assert window.open_script_path(path)
+    assert "model IQ100" in window.script_editor.toPlainText()
+    # Saving asks for a new name, so the file of IQ 100 stays as it is.
+    assert window.current_script is None
+    assert path.read_bytes() == data
+    window.script_editor.document().setModified(False)
+    window.close()

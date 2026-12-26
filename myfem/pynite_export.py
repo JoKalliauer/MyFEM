@@ -47,6 +47,7 @@
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Iterates axial forces in second-order theory and corrects moments behind loads
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -909,10 +910,22 @@ def _divided(beam: dict) -> bool:
 def _divide_beam(member) -> None:
     """Divide a beam at its inner nodes and give every element its share of the loads.
 
+    PyNite would also divide it at every other node on its axis, and connect both.
+    In MyFEM, only the ends of a beam connect it to nodes.
+
     PyNite's own shares are wrong where a load that is not uniform spans more than
     two elements: it changes the start value before it calculates the end value.
     """
-    _divide(member)
+    everything = member.model.nodes
+    member.model.nodes = {
+        name: node
+        for name, node in everything.items()
+        if getattr(node, "inner_of", None) == member.name
+    }
+    try:
+        _divide(member)
+    finally:
+        member.model.nodes = everything
     beam = _record("beams", member.name)
     bedding = _bedding(beam, member.T()[:3, :3])
     start, previous = 0.0, None
@@ -994,13 +1007,18 @@ def _segment_count(beam: dict, length: float) -> int:
     return 2 * min(max(halves, fewest // 2), 100)
 
 
+def _add_inner_node(model: FEModel3D, beam_id: str, label: object, point) -> None:
+    """Add a node that divides one beam."""
+    name = f"{INNER_NODE_PREFIX}{beam_id}_{label}"
+    model.add_node(name, *(float(value) for value in point))
+    model.nodes[name].inner_of = beam_id
+
+
 def _add_inner_nodes(
     model: FEModel3D, beam_ids: set[str], fractions: dict[str, list[float]]
 ) -> None:
     """Subdivide beams, because one element per beam overestimates buckling loads.
 
-    PyNite splits a member at every node on its axis. Points that also lie on
-    another beam are skipped, so that crossing beams do not become connected.
     ``fractions`` lists relative positions to use instead of equal elements.
     """
     position = {
@@ -1016,12 +1034,6 @@ def _add_inner_nodes(
         for beam in MODEL_DATA["beams"]
     }
 
-    def on_axis(point: np.ndarray, start: np.ndarray, end: np.ndarray) -> bool:
-        axis = end - start
-        length = np.linalg.norm(axis)
-        ratio = np.clip(np.dot(point - start, axis) / length**2, 0.0, 1.0)
-        return np.linalg.norm(point - start - ratio * axis) <= 1e-6 * (1.0 + length)
-
     for beam in MODEL_DATA["beams"]:
         if beam["id"] not in beam_ids:
             continue
@@ -1030,18 +1042,7 @@ def _add_inner_nodes(
         equal = [index / segments for index in range(1, segments)]
         for index, fraction in enumerate(fractions.get(beam["id"], equal), 1):
             point = start + (end - start) * fraction
-            if any(np.linalg.norm(point - other) <= 1e-6 for other in position.values()):
-                continue
-            if any(
-                on_axis(point, *axis)
-                for other_id, axis in axes.items()
-                if other_id != beam["id"]
-            ):
-                continue
-            model.add_node(
-                f"{INNER_NODE_PREFIX}{beam['id']}_{index}",
-                *(float(value) for value in point),
-            )
+            _add_inner_node(model, beam["id"], index, point)
 
 
 def _one_sided(beam: dict) -> bool:
@@ -1971,14 +1972,11 @@ def _influence_line(line: dict) -> dict[str, list[tuple[float, float]]]:
         nodes = _nodes_along(model, line["beam"])
         if all(abs(position - relative) > 1e-9 for position, _ in nodes):
             start, end = nodes[0][1], nodes[-1][1]
-            model.add_node(
-                f"{INNER_NODE_PREFIX}{line['beam']}_section",
-                *(
-                    float(getattr(start, axis) * (1 - relative))
-                    + float(getattr(end, axis) * relative)
-                    for axis in "XYZ"
-                ),
-            )
+            point = [
+                getattr(start, axis) * (1 - relative) + getattr(end, axis) * relative
+                for axis in "XYZ"
+            ]
+            _add_inner_node(model, line["beam"], "section", point)
             _number_nodes(model)
     elements, count, free = _elements(model)
     springs = _springs(model, elements)
@@ -4710,7 +4708,7 @@ def generate_python_script(
     data, combination_comment = _strip_combination_metadata(data)
     warnings = section_warnings(data) + hinge_warnings(data) + envelope_warnings(data)
     warnings += stage_warnings(data)
-    warnings += touching_node_warnings(data, analysis_solver(data) == "pynite")
+    warnings += touching_node_warnings(data)
     data = with_stage_models(data)
     data = with_section_tables(with_node_hinges(with_true_lengths(data)))
     data = with_train_positions(data)
@@ -4752,7 +4750,11 @@ def generate_and_run(
         if log_path.is_file():
             for line in log_path.read_text(encoding="utf-8").splitlines():
                 if line.startswith(prefix):
-                    raise CalculationError(line.removeprefix(prefix))
+                    # A node that lies loosely on a beam is often the reason.
+                    data = json.loads(model_path.read_text(encoding="utf-8"))
+                    loose = touching_node_warnings(data)[:3]
+                    message = "\n".join([line.removeprefix(prefix), *loose])
+                    raise CalculationError(message)
         result.check_returncode()
 
 

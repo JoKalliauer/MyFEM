@@ -6,6 +6,7 @@
 # 2026-12-03 22:22 CET: qwen3.5:9b(local): Added Ubuntu MIME association installer
 # 2026-12-22 17:08 CET: Claude Opus 5.6: Uses the MyFEM icon
 # 2026-12-23 21:32 CET: Claude Opus 5.6: Shows the icon in the dock and for .mfs files
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 
 set -eu
 
@@ -31,7 +32,7 @@ Icon=$REPOSITORY_DIR/myfem/gui/icons/myfem.svg
 Terminal=false
 StartupWMClass=myfem
 Categories=Science;Engineering;
-MimeType=application/x-myfem-mfs;
+MimeType=application/x-myfem-mfs;application/x-iq100-esw;
 EOF
 
 # Changes the time stamp, so that running programs notice the new icon.
