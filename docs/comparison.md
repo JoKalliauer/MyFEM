@@ -5,6 +5,7 @@ Last Changes:
 2026-12-26 12:00 CET: Claude Opus 5.6: Compares MyFEM with nine other programs
 2026-12-26 14:08 CET: Claude Opus 5.6: Adds PyNite, code_aster, and CalculiX; ATENA runs on Windows only
 2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
+2026-12-26 14:31 CET: Claude Opus 5.6: Compares numerical and analytical calculation, and checks RuckZuck and IQ 100 in their manuals
 )
 
 # Comparison with other programs
@@ -17,8 +18,7 @@ New models are 2D, so the dialogs show only what matters in the plane.
 
 It can calculate in two ways: with finite elements (PyNite), or analytically. The
 [analytical solver](mfs/analysis.md#analytical-solver) solves the differential equations of the beams
-exactly and writes the formulas of N, V, M, and the deflection, such as `My = 30*s - 5*s^2`. It needs a
-material and a cross section.
+exactly. It needs a material and a cross section.
 
 A table of functions does not show how easy a program is. The large programs below can do far more
 than MyFEM, but for a plane frame most of that is in the way. RuckZuck and IQ 100 are also simple
@@ -27,8 +27,9 @@ programs for plane frames, but they are not open source and run on Windows only.
 State of 2026-12-26, written from the point of view of MyFEM. It helps to choose a program for
 frames; it does not rank them. The programs have very different purposes and sizes.
 
-**How reliable is this?** Only MyFEM, RuckZuck, IQ 100, and STIFF were run for this comparison.
-PyNite is a solver of MyFEM; its column describes PyNite 3.2.1 on its own, by its description and code.
+**How reliable is this?** Only MyFEM, RuckZuck, IQ 100, and STIFF were run for this comparison;
+the functions of the last three were also looked up in their manuals. PyNite is a solver of MyFEM; its
+column describes PyNite 3.2.1 on its own, by its description and code.
 The other columns come from the [public documentation](#sources) and general knowledge of the
 programs and were not tested. The functions depend on the version and the license. Corrections
 are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
@@ -42,46 +43,49 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 | ? | not checked |
 
 | Function | MyFEM | RuckZuck | IQ 100 | STIFF | PyNite | RSTAB 9 | SOFiSTiK 2027 | Abaqus | code_aster | CalculiX | ATENA | LS-DYNA | Ansys |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | GUI made for plane frames | ✓ | ✓ | ✓ | – | – | (✓) | (✓) | – | – | – | – | – | – |
 | Open source | ✓ | – | – | (✓) ¹ | ✓ | – | – | – | ✓ | ✓ | – | – | – |
 | Runs on Linux | ✓ | – | – | – | ✓ | – | ? | ✓ | ✓ | ✓ | – | ✓ | ✓ |
 | Spatial frames | ✓ | – | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Plates and solids | – | – | – | – | (✓) ² | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Input as a text script | ✓ | – | – | – | ✓ | (✓) ³ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Analytical calculation with formulas as output | ✓ | ? | ? | ? | – | ? | ? | ? | ? | ? | ? | ? | ? |
+| Numerical calculation: beams divided into finite elements | ✓ | (✓) ⁴ | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Analytical calculation: exact solution of the beam equations | ✓ | ✓ | ✓ | ✓ | – | ? | – | – | – | – | – | – | – |
 | Second-order theory | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Large deformations | – | ? | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Buckling loads | ✓ | ? | ? | ✓ | – | E | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ✓ |
-| Natural frequencies | ✓ | ? | (✓) ⁴ | ? | ✓ | E | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Plastic hinges or plasticity | ✓ | ? | ? | ✓ | (✓) ⁵ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Large deformations | – | – | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Buckling loads | ✓ | ✓ | ✓ | ✓ | – | E | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ✓ |
+| Natural frequencies | ✓ | ✓ | ✓ | – | ✓ | E | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Plastic hinges or plasticity | ✓ | ✓ | – | ✓ | (✓) ⁵ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Elastic bedding | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | ✓ | ✓ | ✓ |
 | Construction stages | ✓ | – | – | (✓) ⁷ | – | ? | ✓ | (✓) | (✓) | (✓) | ✓ | (✓) | (✓) |
-| Influence lines | ✓ ⁸ | ? | ? | ✓ | – | ? | ✓ | (✓) | ? | ? | ? | ? | (✓) |
-| Moving loads | ✓ | ? | – | – | – | ? | ✓ | (✓) | ? | ? | ? | (✓) | (✓) |
-| Combinations by EN 1990 | ✓ | ? | – | – | – | ✓ | ✓ | ? | ? | ? | ? | ? | ? |
-| Design by Eurocodes | E ⁹ | ? | – | – | – | E | ✓ | ? | (✓) ¹⁰ | ? | ? | ? | ? |
+| Influence lines | ✓ ⁸ | ✓ | – | ✓ | – | ? | ✓ | (✓) | ? | ? | ? | ? | (✓) |
+| Moving loads | ✓ | ✓ | – | – | – | ? | ✓ | (✓) | ? | ? | ? | (✓) | (✓) |
+| Combinations by EN 1990 | ✓ | ✓ | – | – | – | ✓ | ✓ | ? | ? | ? | ? | ? | ? |
+| Design by Eurocodes | E ⁹ | (✓) ¹⁰ | – | – | – | E | ✓ | ? | (✓) ¹¹ | ? | ? | ? | ? |
 | Cables with sag | – | ✓ | – | – | – | ? | (✓) | (✓) | ✓ | (✓) | (✓) | (✓) | (✓) |
 
 1. The code of the Excel workbook can be viewed.
 2. Plates and shear walls, but no solids.
 3. By a programming interface.
-4. Harmonic vibration.
+4. Only to find buckling loads, whose accuracy depends on the division of the beams.
 5. Pushover analysis of steel members.
 6. By springs at the nodes. PyNite also has mat foundations on springs.
 7. The jump of a displacement or rotation between two nodes can be entered.
 8. Of internal forces and reactions, not of deformations.
 9. The extensions are not part of this repository.
-10. Reinforcement of plates and shells by EN 1992-1-1.
+10. Steel by EN 1993 and timber by EN 1995; concrete by the Austrian ÖNORM B 4700.
+11. Reinforcement of plates and shells by EN 1992-1-1.
 
 ## What stands out
 
 * **MyFEM**: a very simple GUI for plane frames, and the only one here that is open source and runs on
-  Linux, too. Spatial frames work in the same GUI. An analytical solver writes the formulas
-  of the internal forces, and its results can be compared with those of PyNite. MyFEM also writes the combinations of
-  EN 1990 and exports to six other programs: RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
-* **RuckZuck**: cables with sag in a small and quick plane frame program.
-* **IQ 100**: harmonic vibration in a plane frame program.
+  Linux, too. Spatial frames work in the same GUI. Every model can be calculated numerically and, within
+  the [limits](mfs/analysis.md#analytical-solver) of the analytical solver, analytically for comparison.
+  MyFEM exports to six other programs: RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
+* **RuckZuck**: cables with sag and the design of steel and timber in a small and quick plane frame
+  program.
+* **IQ 100**: forced harmonic vibration, and exact solutions also for beams with a varying cross section.
 * **STIFF**: teaching in Excel; the calculation can be followed in the cells, with a diagram of the
   rigid-body displacements (Polplan).
 * **PyNite**: a small Python library that other programs can build on, as MyFEM does, with ready-made
@@ -106,6 +110,10 @@ must be checked.
 
 ## Sources
 
+* RuckZuck: [manual 6.0](https://download.mursoft.at/RuckZuck/RZ6Handbuch.pdf)
+* IQ 100: help file of the program
+* STIFF: [manual 2014](https://www.cee.ed.tum.de/fileadmin/w00cbe/st/Teachwareware/Stiff/Stiff2014_Dokumentation_20141110.pdf);
+  the newer one comes with the program
 * RSTAB 9: [add-ons](https://dlubal.com/en/products/rstab-frame-and-truss-structures/add-ons-for-rstab-9),
   [stability](https://www.dlubal.com/en/products/rstab-frame-and-truss-structures/add-ons-for-rstab-9/additional-analyses/structure-stability),
   [steel joints](https://www.dlubal.com/en/products/add-ons-for-rfem-6-and-rstab-9/connections/steel-joints/steel-joints-features),

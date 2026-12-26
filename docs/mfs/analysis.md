@@ -15,6 +15,7 @@ Last Changes:
 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
+2026-12-26 14:31 CET: Claude Opus 5.6: Explains the equilibrium of second-order theory
 )
 
 # `analysis`
@@ -50,6 +51,11 @@ you change it. Write `solver=pynite` or `solver=analytic` if a model shall alway
 analysis: equilibrium is formed on the deformed structure, so compression
 increases and tension reduces deflections and moments. In the GUI, use **Analysis > Second-order analysis (P-Delta)**.
 
+* This is second-order theory with small rotations, not a theory of large deformations: the axial force
+  times the deflection adds to the moments, but rotations are assumed to be small.
+* PyNite takes the axial forces from first-order analysis and does not update them. The
+  [analytical solver](#analytical-solver) repeats the calculation until they no longer change. The
+  difference matters if the deflections redistribute the axial forces.
 * Every beam needs a defined cross section; the assumed default is rejected.
 * Results of load cases cannot be added, so an [`envelope`](envelope.md) is rejected. With first-order theory,
   **File > Export > Nonlinear MyFEM** writes the relevant combinations instead.
