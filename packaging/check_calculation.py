@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 14:44 CET: Claude Opus 5.6: Checks that the packed program can calculate
+# 2026-12-26 21:13 CET: Claude Opus 5.6: Expects results with three decimals
 
 """Let the packed program calculate like the Calculate button: ``myfem check_calculation.py``.
 
@@ -42,6 +43,6 @@ with tempfile.TemporaryDirectory() as folder:
         result = model.with_suffix(".out")
         generate_and_run(model, model.with_suffix(".py"), result)
         # q * L^2 / 8
-        if "My max/min: 45.00 / 0.00 kNm" not in result.read_text(encoding="utf-8"):
+        if "My max/min: 45.000 / 0.000 kNm" not in result.read_text(encoding="utf-8"):
             raise SystemExit(f"Wrong result of solver={solver}")
 print("The packed program calculates correctly.")

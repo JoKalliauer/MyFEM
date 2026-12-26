@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:44 CET: Claude Opus 5.6: Checks the start program of the packed MyFEM
 # 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
+# 2026-12-26 21:13 CET: Claude Opus 5.6: Starts extensions in the packed program
 
 """Start program of the packed MyFEM."""
 
@@ -48,6 +49,19 @@ def test_launcher_runs_calculation_scripts(
     result = subprocess.run([sys.executable, LAUNCHER, script], check=False)
     assert result.returncode == code
     assert (tmp_path / "model.out").exists() == (code == 0)
+
+
+def test_launcher_runs_extensions_with_arguments(tmp_path: Path) -> None:
+    (tmp_path / "helper.py").write_text("NAME = 'result.txt'", encoding="utf-8")
+    script = tmp_path / "extension.py"
+    script.write_text(
+        "import sys\nfrom pathlib import Path\nfrom helper import NAME\n"
+        "Path(__file__).with_name(NAME).write_text(' '.join(sys.argv[1:]))",
+        encoding="utf-8",
+    )
+    command = [sys.executable, LAUNCHER, script, "model.json", "--output", "a"]
+    assert subprocess.run(command, check=False).returncode == 0
+    assert (tmp_path / "result.txt").read_text() == "model.json --output a"
 
 
 def test_packed_program_does_not_update_itself(

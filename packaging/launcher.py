@@ -7,8 +7,9 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:23 CET: Claude Opus 5.6: Starts the packed program
 # 2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
+# 2026-12-26 21:13 CET: Claude Opus 5.6: Starts extensions in the packed program
 
-"""Start the packed MyFEM: the window, or a calculation script.
+"""Start the packed MyFEM: the window, a calculation script, or an extension.
 
 The packed program has no Python interpreter for generated scripts. MyFEM therefore
 calls itself with the script (``sys.executable model.py``), and this file runs it.
@@ -45,6 +46,9 @@ def _prepare_environment() -> None:
 
 
 def _run_script(path: str) -> int:
+    """Run a script like Python does: with its arguments, and its folder for imports."""
+    sys.argv = sys.argv[1:]
+    sys.path.insert(0, os.path.dirname(os.path.abspath(path)))
     try:
         runpy.run_path(path, run_name="__main__")
     except SystemExit as stop:
@@ -62,7 +66,7 @@ def main() -> int:
     multiprocessing.freeze_support()
     _prepare_streams()
     _prepare_environment()
-    if len(sys.argv) == 2 and sys.argv[1].lower().endswith(".py"):
+    if len(sys.argv) > 1 and sys.argv[1].lower().endswith(".py"):
         return _run_script(sys.argv[1])
 
     from myfem.gui.__main__ import main as start_window
