@@ -12,6 +12,7 @@ Last Changes:
 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 2026-12-26 19:40 CET: Claude Opus 5.6: Explains the direction of V in second-order theory
+2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
 )
 
 # `model`
@@ -26,6 +27,8 @@ model 3D xy x=right y=up
 model RuckZuck
 model IQ100
 ```
+
+`xz` and `xy` can be omitted, because the axes already name the plane: `model 3D x=right y=up`.
 
 The declaration is optional; the default is `model 2D xz x=right z=down`. The GUI
 treats a script without it as 3D only if a node, support, or load leaves the x-z

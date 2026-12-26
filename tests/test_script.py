@@ -20,6 +20,7 @@
 # 2026-12-05 19:45 CET: Copilot: Tests 3D view planes and global load axes
 # 2026-12-05 22:04 CET: Copilot: Tests legacy 2D x-z declaration equivalence
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM and its model format have one version
+# 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
 
 import json
 import tomllib
@@ -150,6 +151,24 @@ def test_model_declaration_and_xz_defaults_are_compiled() -> None:
         compile_commands("model 3D xyz x=right y=up z=down\n")
     with pytest.raises(ValueError, match="only appear once"):
         compile_commands("model 3D xz x=right z=down\nmodel 3D xz x=right z=down\n")
+
+
+@pytest.mark.parametrize("dimension", ["2D", "3D"])
+@pytest.mark.parametrize("plane", ["xz", "xy"])
+def test_model_plane_can_be_omitted(dimension: str, plane: str) -> None:
+    axes = "x=right z=down" if plane == "xz" else "x=right y=up"
+    rest = "node A x=0 y=1 z=2\n"
+    short = compile_commands(f"model {dimension} {axes}\n{rest}")
+    assert short["view_plane"] == plane
+    assert short == compile_commands(f"model {dimension} {plane} {axes}\n{rest}")
+
+
+@pytest.mark.parametrize(
+    "line", ["model x=right y=up", "model 3D", "model 3D xz x=right y=up"]
+)
+def test_model_needs_matching_axes(line: str) -> None:
+    with pytest.raises(ValueError, match="model syntax"):
+        compile_commands(f"{line}\n")
 
 
 def test_xy_projection_preserves_full_coordinates_and_all_global_load_axes() -> None:

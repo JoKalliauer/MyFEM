@@ -53,6 +53,7 @@
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+# 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -1121,21 +1122,21 @@ class CommandScript:
             conventions = self._data.setdefault("conventions", {"axial": "tension"})
             conventions["signs"] = "IQ100"
             self._view_plane = "xy"
-        elif args in (
-            ["2D", "xz", "x=right", "z=down"],
-            ["3D", "xz", "x=right", "z=down"],
+        elif args[:1] in (["2D"], ["3D"]) and args[1:] in (
+            ["xz", "x=right", "z=down"],
+            ["x=right", "z=down"],
         ):
             self._view_plane = "xz"
-        elif args in (
-            ["2D", "xy", "x=right", "y=up"],
-            ["3D", "xy", "x=right", "y=up"],
+        elif args[:1] in (["2D"], ["3D"]) and args[1:] in (
+            ["xy", "x=right", "y=up"],
+            ["x=right", "y=up"],
         ):
             self._view_plane = "xy"
         else:
             raise ValueError(
-                "model syntax: model 2D xz x=right z=down, "
-                "model 2D xy x=right y=up, model 3D xz x=right z=down, "
-                "model 3D xy x=right y=up, model RuckZuck, or model IQ100"
+                "model syntax: model 2D x=right z=down, "
+                "model 2D x=right y=up, model 3D x=right z=down, "
+                "model 3D x=right y=up, model RuckZuck, or model IQ100"
             )
         self._data["view_plane"] = self._view_plane
         self._model_declared = True
