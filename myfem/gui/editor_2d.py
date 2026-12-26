@@ -5,46 +5,20 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-23 23:41 CET: Copilot: Separates support markers from node labels
-# 2026-11-24 22:02 CET: Copilot: Renamed model geometry and tool mode to beams
-# 2026-11-24 22:30 CET: Copilot: Emits node edit requests on double-click
-# 2026-11-24 22:50 CET: Copilot: Adds beam and support selection and edit requests
-# 2026-11-24 23:15 CET: Copilot: Emits node context-menu requests on right-click
-# 2026-11-24 23:22 CET: Copilot: Allows node context menus in every tool mode
-# 2026-11-24 23:24 CET: Copilot: Adds mouse-wheel zoom to the 2D canvas
-# 2026-11-25 19:18 CET: Copilot: Displays distributed beam loads in the 2D canvas
-# 2026-11-27 19:49 CET: Copilot: Uses red nodes and outlined distributed load regions
-# 2026-11-27 19:55 CET: Copilot: Displays support reaction forces after calculation
-# 2026-11-27 20:06 CET: Copilot: Adds load editing and result diagrams
-# 2026-11-27 19:52 CET: Copilot: Uses blue distributed load regions
-# 2026-11-27 20:22 CET: Copilot: Handles zero result diagrams and toolbar placement
-# 2026-11-28 06:36 CET: Copilot: Adds automatic beam endpoints and doubled node snap radius
-# 2026-11-28 06:45 CET: Copilot: Creates a beam node when no existing node is within snap radius
-# 2026-11-28 22:03 CET: Copilot: Displays nodal and point loads
-# 2026-12-01 19:42 CET: Copilot: Prioritizes loads for canvas selection and editing
-# 2026-12-01 20:12 CET: Copilot: Exposes the selected canvas object for Delete key handling
+# 2026-11-24 23:24 CET: Copilot: Adds selection, context menus, and mouse-wheel zoom
+# 2026-11-28 22:03 CET: Copilot: Displays loads, support reactions, and result diagrams
 # 2026-12-05 19:45 CET: Copilot: Projects 3D models onto x-z or x-y planes
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Draws beam hinges and support springs
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Draws buckling shapes, except pure twist
-# 2026-12-22 00:38 CET: Claude Opus 5.6: Draws influence lines, mechanism motions, and
-#   labels of temperature and prestress loads
-# 2026-12-22 00:55 CET: Claude Opus 5.6: Draws six internal forces on the side given by the local axes
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Draws collapse mechanisms with their plastic hinges
-# 2026-12-22 01:29 CET: Claude Opus 5.6: Selects several nodes and beams by Ctrl+click or a frame
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Draws inclined supports and a background image
-# 2026-12-22 02:11 CET: Claude Opus 5.6: Draws deflections, values, and envelopes; all beams share one scale
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Draws hinges, springs, buckling shapes, six internal
+#   forces, deflections, and envelopes
 # 2026-12-22 09:52 CET: Claude Opus 5.6: Hides parts of the drawing and zooms to the model
-# 2026-12-23 22:25 CET: Claude Opus 5.6: Draws distributed loads in local axes and per projected length
-# 2026-12-25 02:45 CET: Claude Opus 5.6: Fits the grid to the view and keeps the axis names visible
-# 2026-12-25 02:45 CET: Claude Opus 5.6: Keeps symbols readable when zoomed out, prefers nodes, and pans with the middle button
-# 2026-12-25 02:52 CET: Claude Opus 5.6: Arranges texts without overlaps, keeps symbols at one size, fills diagrams, and corrects wrong envelope values
-# 2026-12-25 03:17 CET: Claude Opus 5.6: Draws hinged nodes as open circles
-# 2026-12-25 07:50 CET: Claude Opus 5.6: Selects crossed beams with a frame from right to left
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
-# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
-# 2026-12-26 22:03 CET: Claude Opus 5.6: Draws sliding supports as a triangle or block with a parallel line
+# 2026-12-23 22:25 CET: Claude Opus 5.6: Draws distributed loads in local axes and per projected
+#   length
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Arranges texts without overlaps, keeps symbols readable at
+#   every zoom, and pans with the middle button
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Draws springs between nodes, offset beam ends, model IQ100,
+#   jumps, and kinks
+# 2026-12-26 22:03 CET: Claude Opus 5.6: Draws sliding supports as a triangle or block with a
+#   parallel line
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 

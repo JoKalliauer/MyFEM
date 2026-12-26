@@ -1,14 +1,14 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON sections collection
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented the optional warping constant
 2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
 2026-12-23 00:50 CET: Claude Opus 5.6: Documented the bars of circles
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-)
+-->
 
 # `sections`
 

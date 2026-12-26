@@ -5,15 +5,10 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-22 19:28 CET: Copilot: Tested PyNite script generation and result logging
-# 2026-11-22 19:40 CET: Copilot: Checked .out result filenames
-# 2026-11-23 21:17 CET: Copilot: Tested fallback result suppression and migration
-# 2026-11-23 21:33 CET: Copilot: Tested migration to format version 0.1
-# 2026-11-23 21:53 CET: Copilot: Tested precision defaults and result normalization
-# 2026-11-23 21:53 CET: Copilot: Tested precision output and legacy migration
-# 2026-11-23 22:15 CET: Copilot: Tested centered statics output cells
-# 2026-11-24 22:02 CET: Copilot: Tested format 0.2 beam export and schema validation
-# 2026-11-24 23:39 CET: Copilot: Tests compatible timestamped format versions
+# 2026-11-22 19:40 CET: Copilot: Tested PyNite script generation and .out result files
+# 2026-11-23 22:15 CET: Copilot: Tested precision, result suppression, and legacy migration
+# 2026-11-24 23:39 CET: Copilot: Tested format 0.2 beam export, schema validation, and timestamped
+#   versions
 # 2026-11-28 22:03 CET: Copilot: Tests nodal and beam point load export
 # 2026-12-05 19:45 CET: Copilot: Tests version 0.3 and 3D load directions
 # 2026-12-06 12:00 CET: Claude Opus 5.5: Checks moment-load reactions by equilibrium

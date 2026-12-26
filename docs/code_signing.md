@@ -1,10 +1,10 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-26
-Last Changes:
+[comment]: # (Created: 2026-12-26)
+<!--Last Changes:
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-26 23:15 CET: Claude Opus 5.6: Describes who signs the Windows program, and how
-)
+-->
 
 # Code signing policy
 

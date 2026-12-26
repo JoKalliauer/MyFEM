@@ -1,13 +1,13 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-26
-Last Changes:
+[comment]: # (Created: 2026-12-26)
+<!--Last Changes:
 2026-12-26 12:00 CET: Claude Opus 5.6: Compares MyFEM with nine other programs
 2026-12-26 14:08 CET: Claude Opus 5.6: Adds PyNite, code_aster, and CalculiX; ATENA runs on Windows only
 2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
 2026-12-26 14:31 CET: Claude Opus 5.6: Compares numerical and analytical calculation, and checks RuckZuck and IQ 100 in their manuals
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-)
+-->
 
 # Comparison with other programs
 

@@ -1,9 +1,9 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-25
-Last Changes:
+[comment]: # (Created: 2026-12-25)
+<!--Last Changes:
 2026-12-25 21:51 CET: Claude Opus 5.6: Documented springs between two nodes
-)
+-->
 
 # `springs`
 

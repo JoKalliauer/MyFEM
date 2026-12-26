@@ -5,89 +5,25 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-28 06:32 CET: Copilot: Adds recent files, user path settings, and .mfs help
-# 2026-11-28 06:36 CET: Copilot: Creates beam endpoint nodes automatically and doubles node snap
-# 2026-11-28 06:45 CET: Copilot: Creates beam nodes outside the existing-node snap radius
-# 2026-11-28 22:03 CET: Copilot: Adds nodal and member point load input
-# 2026-12-01 19:42 CET: Copilot: Makes every load type editable in the canvas
-# 2026-12-01 20:12 CET: Copilot: Deletes the selected canvas object with Delete
-# 2026-12-01 20:24 CET: Copilot: Adds material and section management toolbar dialogs
-# 2026-12-02 14:53 CET: Copilot: Adds New buttons to material and section dialogs
-# 2026-12-02 15:04 CET: Copilot: Shortens the generated model version comment
-# 2026-12-02 15:07 CET: Copilot: Omits default distributed-load options
-# 2026-12-02 23:00 CET: Copilot: Moves selected property definitions before edited beams
-# 2026-12-02 23:40 CET: Copilot: Resolves duplicate support definitions in the GUI
-# 2026-12-02 23:55 CET: Copilot: Resolves duplicate node and beam definitions in the GUI
-# 2026-12-02 23:59 CET: Copilot: Omits default load options and formats material moduli
-# 2026-12-04 23:49 CET: Copilot: Opens JSON models when no matching script exists
-# 2026-12-05 13:50 CET: Copilot: Adds independent geometry-only SOFiSTiK export
-# 2026-12-05 19:45 CET: Copilot: Exposes 3D coordinates, restraints, and load axes
-# 2026-12-07 19:30 CET: Claude: Exports the complete model to SOFiSTiK TEDDY
-# 2026-12-15 12:00 CET: Claude: Adds an "Update now" button to the update
-#   instructions (git pull, Git conversion of copies, or archive download)
-# 2026-12-16 10:30 CET: Claude: Offers to force the update over local changes
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Edits beam releases, axial behavior, support
-#   springs, prescribed displacements, self-weight, and analysis order
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Requests buckling modes and shows their shapes
-# 2026-12-22 00:06 CET: Claude Opus 5.6: Edits imperfections, warping constants, and load heights;
-#   section values keep 12 decimals
-# 2026-12-22 00:38 CET: Claude Opus 5.6: Edits bedding, temperature, prestress, and influence
-#   lines; shows stiffness matrices and mechanism motions
-# 2026-12-22 00:55 CET: Claude Opus 5.6: Shows N, V, M or all six internal forces; sets sign preferences
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Requests the plastic hinge analysis and shows collapse mechanisms
-# 2026-12-22 01:29 CET: Claude Opus 5.6: Copies, moves, rotates, and mirrors the selection;
-#   accepts formulas in number fields; shows the settings file instead of a default directory
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Adds the Analysis menu, inclined supports, scaling, intersecting, and background images
-# 2026-12-22 01:56 CET: Claude Opus 5.6: Shows only in-plane support directions for 2D models
-# 2026-12-22 02:11 CET: Claude Opus 5.6: 2D by default, angle units, and results per load combination
-# 2026-12-22 02:21 CET: Claude Opus 5.6: Writes support angles as multiples of pi
-# 2026-12-22 02:26 CET: Claude Opus 5.6: Keeps unchanged formulas of the script
-# 2026-12-22 09:38 CET: Claude Opus 5.6: Edits section shapes
-# 2026-12-22 09:52 CET: Claude Opus 5.6: Adds the View menu
-# 2026-12-22 17:21 CET: Claude Opus 5.6: Exports the largest moment to ConDim
-# 2026-12-22 17:50 CET: Claude Opus 5.6: Adds the Export menu, exports all concrete sections to ConDim, and shows unchecked menu boxes on Windows
-# 2026-12-22 19:50 CET: Claude Opus 5.6: Shows the model-format version as the MyFEM version
-# 2026-12-22 23:58 CET: Claude Opus 5.6: Exports cross sections to INCA2
-# 2026-12-23 00:50 CET: Claude Opus 5.6: Exports forces to INCA2 and edits the bars of circles
-# 2026-12-23 00:55 CET: Claude Opus 5.6: Exports plane frames to IQ 100
-# 2026-12-23 22:19 CET: Claude Opus 5.6: Adds redo and help for the current command (F1)
-# 2026-12-23 22:25 CET: Claude Opus 5.6: Offers snow and wind loads in the load dialogs
-# 2026-12-23 22:41 CET: Claude Opus 5.6: Offers profiles and materials, generates structures, changes several beams, and prints
-# 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the active tool, ends it by a second click, and sets the grid
-# 2026-12-25 02:45 CET: Claude Opus 5.6: Shows the file name in the title
-# 2026-12-25 02:52 CET: Claude Opus 5.6: Follows the settings of model RuckZuck
-# 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinged nodes, the script font, and Settings > Extensions
-# 2026-12-25 03:36 CET: Claude Opus 5.6: Adds a Select icon and draws the icons of materials and sections
-# 2026-12-25 03:55 CET: Claude Opus 5.6: Exports nodes and beams to RuckZuck
-# 2026-12-25 04:31 CET: Claude Opus 5.6: Imports IQ 100 files
-# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
-# 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
-# 2026-12-25 07:50 CET: Claude Opus 5.6: Exports relevant combinations for second-order theory and limits variable loads
-# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
-# 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
-# 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
-# 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
-# 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
-# 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
-# 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
-# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
-# 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
-# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
-# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
-# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
-# 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
-# 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
-# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
-# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
-# 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
-# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+# 2026-11-28 22:03 CET: Copilot: Adds recent files, user settings, .mfs help, and nodal and point
+#   loads
+# 2026-12-02 23:59 CET: Copilot: Edits loads, materials, and sections, and resolves duplicate
+#   definitions
+# 2026-12-05 19:45 CET: Copilot: Exposes 3D coordinates, restraints, and load axes; opens JSON
+#   models
+# 2026-12-16 10:30 CET: Claude: Exports to SOFiSTiK TEDDY and updates MyFEM from the Help menu
+# 2026-12-22 02:26 CET: Claude Opus 5.6: Adds the Analysis menu, buckling, imperfections, plastic
+#   hinges, and six internal forces; 2D by default
+# 2026-12-23 22:41 CET: Claude Opus 5.6: Exports to ConDim, INCA2, and IQ 100; adds redo, F1 help,
+#   profiles, generated structures, and printing
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds model RuckZuck, the IQ 100 import, envelopes, moving
+#   loads, and the analytical solver
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Adds extensions, EN 1990 combinations, buckling lengths,
+#   springs, and natural frequencies
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds construction stages, STIFF files, model IQ100,
+#   third-order theory, jumps, and kinks
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Calculates live like IQ 100 only in the plane, and holds
+#   model IQ100 out of its plane with every solver
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 

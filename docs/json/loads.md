@@ -1,7 +1,7 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented JSON loads and nodal/point load records
 2026-12-05 19:45 CET: Copilot: Documents 3D force and moment directions
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents the self-weight load
@@ -9,7 +9,7 @@ Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
-)
+-->
 
 # `loads`
 

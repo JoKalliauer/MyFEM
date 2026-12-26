@@ -1,10 +1,10 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the node command and duplicate node handling
 2026-12-25 03:17 CET: Claude Opus 5.6: Documents hinged nodes
-)
+-->
 
 # `node`
 

@@ -6,25 +6,13 @@ Last Changes:
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-11-23 23:35 CET: Copilot: Documented 2D support symbols and reference-fiber markers
 2026-11-24 22:02 CET: Copilot: Renamed model orientation terminology to beams
-2026-12-21 23:27 CET: Claude Opus 5.6: Documented releases, springs, and prescribed displacements
-2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling factors and shapes
-2026-12-22 00:06 CET: Claude Opus 5.6: Documented imperfections and load heights
-2026-12-22 00:38 CET: Claude Opus 5.6: Documented internal forces, strains, bedding, and influence lines
 2026-12-22 00:55 CET: Claude Opus 5.6: Changed N, V, and Mz to right-handed signs; documented diagrams
 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
-2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
-2026-12-22 02:11 CET: Claude Opus 5.6: Documents deflections, envelopes, and the diagram scale
-2026-12-22 09:39 CET: Claude Opus 5.6: Documents the axes of section shapes
+2026-12-22 09:39 CET: Claude Opus 5.6: Documented springs, buckling, imperfections, inclined supports, deflections, and section axes
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
-2026-12-25 02:52 CET: Claude Opus 5.6: Mentions model RuckZuck and the height of diagrams
-2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
 2026-12-25 08:09 CET: Claude Opus 5.6: Corrects local y of beams that run right-to-left in the x-y plane
-2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
-2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
-2026-12-26 19:40 CET: Claude Opus 5.6: Explains the direction of V in second-order theory
-2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+2026-12-26 16:31 CET: Claude Opus 5.6: Adds model IQ100 and third-order theory; connects beams only at their ends
+2026-12-26 20:03 CET: Claude Opus 5.6: Explains the direction of V in second-order theory; adds jumps and kinks in beams
 2026-12-26 22:03 CET: Claude Opus 5.6: Draws sliding supports as a triangle or block with a parallel line
 -->
 

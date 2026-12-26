@@ -1,10 +1,10 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON load_combinations collection
 2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
-)
+-->
 
 # `load_combinations`
 

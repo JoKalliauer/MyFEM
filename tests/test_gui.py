@@ -5,79 +5,22 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-24 22:30 CET: Copilot: Tested double-click node coordinate editing
-# 2026-11-24 22:40 CET: Copilot: Tested undo toolbar and undoable model edits
-# 2026-11-24 22:50 CET: Copilot: Tested beam and support selection and editing
-# 2026-11-24 23:05 CET: Copilot: Tested node-on-beam confirmation and undo
-# 2026-11-24 23:15 CET: Copilot: Tested context menus and new-file metadata
-# 2026-11-24 23:24 CET: Copilot: Tested canvas zoom and concise node deletion
-# 2026-11-24 23:39 CET: Copilot: Tests coordinated application and format versions
-# 2026-11-24 23:47 CET: Copilot: Tests timestamped save filename suggestion
-# 2026-11-24 23:51 CET: Copilot: Tests the Yes-first split confirmation
-# 2026-11-25 00:01 CET: Copilot: Tests the Help menu instructions
-# 2026-11-25 19:18 CET: Copilot: Tests distributed load canvas display
-# 2026-11-27 19:49 CET: Copilot: Tests red nodes and outlined distributed loads
-# 2026-11-27 20:17 CET: Copilot: Tests opening scripts by filesystem path
-# 2026-11-27 20:22 CET: Copilot: Tests zero N diagrams and toolbar button placement
-# 2026-11-27 20:27 CET: Copilot: Tests automatic calculation and diagram toggle
-# 2026-11-28 06:32 CET: Copilot: Tests recent files, preferences, and .mfs help
-# 2026-11-28 06:36 CET: Copilot: Tests automatic beam endpoints and doubled node snapping
-# 2026-11-28 06:45 CET: Copilot: Tests beam node creation outside existing-node snap radius
-# 2026-11-28 22:03 CET: Copilot: Tests nodal and point load input
-# 2026-12-01 20:12 CET: Copilot: Tests Delete-key removal of selected canvas objects
-# 2026-12-01 20:24 CET: Copilot: Tests material and section management actions
-# 2026-12-02 15:04 CET: Copilot: Tests the shortened generated model version comment
-# 2026-12-01 19:42 CET: Copilot: Tests canvas editing of nodal and point loads
-# 2026-12-01 19:57 CET: Copilot: Tests live background calculation
-# 2026-12-02 15:07 CET: Copilot: Tests concise distributed-load commands
-# 2026-12-02 23:40 CET: Copilot: Tests duplicate support resolution in GUI saves
-# 2026-12-02 23:55 CET: Copilot: Tests duplicate node and beam resolution
-# 2026-12-02 23:59 CET: Copilot: Tests default distributed-load direction handling
-# 2026-12-02 23:59 CET: Copilot: Tests point-load case and modulus formatting
-# 2026-12-04 23:49 CET: Copilot: Tests opening JSON models from Open Script
-# 2026-12-05 13:50 CET: Copilot: Tests geometry-only SOFiSTiK export action
-# 2026-12-05 19:45 CET: Copilot: Tests editable 3D coordinates, restraints, and view planes
-# 2026-12-05 22:04 CET: Copilot: Tests saving legacy 2D x-z model declarations
-# 2026-12-07 19:30 CET: Claude: Tests the complete SOFiSTiK model export action;
-#   avoids the blocking unsaved-script dialog in the x-y canvas test
-#   and matches the current x-z/x-y GUI instructions
-# 2026-12-15 12:00 CET: Claude: Tests the "Update now" button and update flow
-# 2026-12-16 10:30 CET: Claude: Tests forcing the update over local changes
-# 2026-12-22 02:11 CET: Claude Opus 5.6: Covers 2D as default and angles in rad
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Tests hinge, spring, self-weight, and P-Delta input
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Tests the buckling menu, shapes, and warnings
-# 2026-12-22 00:06 CET: Claude Opus 5.6: Tests imperfections, I_w, and load heights
-# 2026-12-22 00:38 CET: Claude Opus 5.6: Tests strains, bedding, influence lines, mechanisms,
-#   and stiffness matrices
-# 2026-12-22 00:55 CET: Claude Opus 5.6: Tests 2D/3D result buttons and sign preferences
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Tests the plastic hinge menu, drawing, and property fields
-# 2026-12-22 01:29 CET: Claude Opus 5.6: Tests multiple selection, transform dialogs, and formula fields
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Tests the Analysis menu, inclined supports, scaling, intersecting, and background images
-# 2026-12-22 01:56 CET: Claude Opus 5.6: Tests the support dialog of 2D models
-# 2026-12-22 15:50 CET: Claude Opus 5.6: Compares the help path independent of the OS
-# 2026-12-22 17:08 CET: Claude Opus 5.6: Tests the application icon
-# 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM shows the model-format version
-# 2026-12-23 21:32 CET: Claude Opus 5.6: Tests the desktop entry name
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
-# 2026-12-25 07:50 CET: Claude Opus 5.6: Tests crossing frames and the export of relevant combinations
-# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
-# 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
-# 2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
-# 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
-# 2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
-# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
-# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
-# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
-# 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
-# 2026-12-26 21:44 CET: Claude Opus 5.6: Tests the live calculation with IQ 100
-# 2026-12-26 22:03 CET: Claude Opus 5.6: Expects the new symbol of sliding supports
-# 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
-# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
+# 2026-11-25 00:01 CET: Copilot: Tests editing, undo, context menus, zoom, and node-on-beam
+#   splitting
+# 2026-11-28 22:03 CET: Copilot: Tests diagrams, automatic calculation, recent files, and load input
+# 2026-12-02 23:59 CET: Copilot: Tests load editing, live calculation, and duplicate definitions
+# 2026-12-05 22:04 CET: Copilot: Tests 3D coordinates, restraints, view planes, and JSON models
+# 2026-12-16 10:30 CET: Claude: Tests the SOFiSTiK export and the update from the Help menu
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Tests the Analysis menu, result diagrams, transform
+#   dialogs, and 2D as default
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Tests varying sections, relevant combinations, and the
+#   analytical solver
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Tests extensions, EN 1990 combinations, springs, and
+#   natural frequencies
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Tests construction stages, third-order theory, jumps, and
+#   kinks
+# 2026-12-26 23:56 CET: Claude Opus 5.6: Tests the live calculation like IQ 100 and results with
+#   three decimals
 
 import json
 import math

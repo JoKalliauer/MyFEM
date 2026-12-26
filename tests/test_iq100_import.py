@@ -5,18 +5,18 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-12-25 04:31 CET: Claude Opus 5.6: Tests the IQ 100 import
-# 2026-12-25 04:45 CET: Claude Opus 5.6: Tests load combinations, jumps, and ring sections
-# 2026-12-25 05:16 CET: Claude Opus 5.6: Imports bedding of sloping beams and against rotation
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
-# 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
-# 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
-# 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
-# 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
-# 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
+# 2026-12-25 04:45 CET: Claude Opus 5.6: Tests the IQ 100 import with load combinations, jumps, and
+#   ring sections
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Imports bedding, varying sections, and the true axial force
+#   for initial rotations
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Imports envelopes; uses first-order theory for more
+#   variable loads than the limit
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the
+#   analytical solver
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Imports IQ 100 files (.esw) as model IQ100 in the x-y plane
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
-# 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
-# 2026-12-26 20:37 CET: Claude Opus 5.6: Chooses varying sections that are right on average
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Names the different bedding of IQ 100; chooses varying
+#   sections that are right on average
 
 """Test the import of plane frames from IQ 100.
 

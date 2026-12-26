@@ -7,18 +7,10 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-11-24 23:39 CET: Copilot: Defines shared application and model version rules
 # 2026-12-05 19:45 CET: Copilot: Starts the incompatible 0.3 3D model format
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Dates the optional 0.3 fields as 0.3.2026-12
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Dates the buckling field as 0.3.2026-12-21
-# 2026-12-22 00:06 CET: Claude Opus 5.6: Dates imperfections, I_w, and height as 0.3.2026-12-22
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Dates support rotations and backgrounds as 0.3.2026-12-22_01-49
-# 2026-12-22 09:37 CET: Claude Opus 5.6: Dates section shapes as 0.3.2026-12-22_09-37
+# 2026-12-22 09:37 CET: Claude Opus 5.6: Dates the optional 0.3 fields up to section shapes
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Uses one version for the application and the model format
-# 2026-12-23 00:50 CET: Claude Opus 5.6: Dates the bars of circles as 0.3.2026-12-23_00-50
-# 2026-12-23 22:26 CET: Claude Opus 5.6: Dates snow and wind loads as 0.3.2026-12-23_22-26
-# 2026-12-25 02:52 CET: Claude Opus 5.6: Dates model RuckZuck as 0.3.2026-12-25_02-52
-# 2026-12-25 03:17 CET: Claude Opus 5.6: Dates hinged nodes as 0.3.2026-12-25_03-15
-# 2026-12-25 05:16 CET: Claude Opus 5.6: Dates the bedding along local axes as 0.3.2026-12-25_05-16
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Dates varying cross sections as 0.3.2026-12-25_05-25
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Dates local loads, model RuckZuck, hinged nodes, bedding,
+#   and varying sections
 # 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Shared MyFEM application and model-format version handling."""

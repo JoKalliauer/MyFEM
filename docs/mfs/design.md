@@ -1,11 +1,11 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-25
-Last Changes:
+[comment]: # (Created: 2026-12-25)
+<!--Last Changes:
 2026-12-25 21:36 CET: Claude Opus 5.6: Documents the stresses, deflections, and design members
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
-)
+-->
 
 # `design`
 

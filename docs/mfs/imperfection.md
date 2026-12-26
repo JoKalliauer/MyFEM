@@ -1,10 +1,10 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-22
-Last Changes:
+[comment]: # (Created: 2026-12-22)
+<!--Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Documented sway, bow, and buckling-shape imperfections
 2026-12-22 01:49 CET: Claude Opus 5.6: Names the Analysis menu
-)
+-->
 
 # `imperfection`
 

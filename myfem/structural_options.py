@@ -5,28 +5,18 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Validates optional releases, springs,
-#   prescribed displacements, axial behavior, self-weight, and analysis order
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Validates the number of buckling modes
-# 2026-12-22 00:06 CET: Claude Opus 5.6: Validates warping constants, load heights, and imperfections
-# 2026-12-22 00:35 CET: Claude Opus 5.6: Validates thermal expansion, imposed strains,
-#   bedding, and influence lines
-# 2026-12-22 00:55 CET: Claude Opus 5.6: Validates the sign convention; names shear forces Vy and Vz
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Validates the plastic hinge analysis
-# 2026-12-22 01:09 CET: Claude Opus 5.6: Validates web areas and shear areas
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Validates support rotations and background images
-# 2026-12-22 09:38 CET: Claude Opus 5.6: Validates section shapes
-# 2026-12-23 22:24 CET: Claude Opus 5.6: Validates local and projected distributed loads
-# 2026-12-25 02:52 CET: Claude Opus 5.6: Validates the drawing of shear forces
+# 2026-12-21 23:27 CET: Claude Opus 5.6: Validates releases, springs, axial behavior, self-weight,
+#   and analysis order
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Validates buckling, imperfections, strains, bedding,
+#   plastic hinges, and the sign convention
+# 2026-12-23 22:24 CET: Claude Opus 5.6: Validates section shapes, and local and projected
+#   distributed loads
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Contains is_planar, which script.py had before
-# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
-# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
-# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
-# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds bedding along and about local axes, and the analytical
+#   solver
+# 2026-12-25 22:00 CET: Claude Opus 5.6: Adds springs between nodes, offset beam ends, stress
+#   checks, and natural frequencies
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds model IQ100, third-order theory, jumps, and kinks
 # 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 
 """Shared validation of optional structural model fields.

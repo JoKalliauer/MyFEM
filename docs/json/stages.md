@@ -1,9 +1,9 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-26
-Last Changes:
+[comment]: # (Created: 2026-12-26)
+<!--Last Changes:
 2026-12-26 12:00 CET: Claude Opus 5.6: Documented the stages field
-)
+-->
 
 # `stages`
 

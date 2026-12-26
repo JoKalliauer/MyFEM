@@ -6,14 +6,11 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-11-28 06:32 CET: Copilot: Added TOML user configuration and recent files
-# 2026-12-22 00:55 CET: Claude Opus 5.6: Adds result dimension, sign, and shear drawing preferences
-# 2026-12-22 01:09 CET: Claude Opus 5.6: Draws shear forces along the forces (TU Wien) by default
-# 2026-12-22 01:29 CET: Claude Opus 5.6: Removes the default directory
-# 2026-12-22 02:11 CET: Claude Opus 5.6: Stores the angle unit of the dialogs
-# 2026-12-22 09:52 CET: Claude Opus 5.6: Stores the hidden parts of the view
-# 2026-12-25 02:45 CET: Claude Opus 5.6: Stores the grid spacing
-# 2026-12-25 03:17 CET: Claude Opus 5.6: Stores the font of the script window
-# 2026-12-25 07:50 CET: Claude Opus 5.6: Stores the limit of variable loads for second-order theory
+# 2026-12-22 01:29 CET: Claude Opus 5.6: Adds result and sign preferences; draws shear forces along
+#   the forces (TU Wien) by default; removes the default directory
+# 2026-12-22 09:52 CET: Claude Opus 5.6: Stores the angle unit and the hidden parts of the view
+# 2026-12-25 07:50 CET: Claude Opus 5.6: Stores the grid, the script font, and the limit of variable
+#   loads for second-order theory
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Stores the solver and the programs of extensions
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 

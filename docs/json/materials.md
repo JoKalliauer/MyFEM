@@ -1,13 +1,13 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON materials collection
 2026-12-21 23:27 CET: Claude Opus 5.6: Corrects the unit of rho to N/m³, as used by the solver and exports
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents alpha
 2026-12-22 00:59 CET: Claude Opus 5.6: Documents f_y
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-)
+-->
 
 # `materials`
 

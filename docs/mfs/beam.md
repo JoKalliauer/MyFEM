@@ -1,7 +1,7 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the beam command and duplicate beam handling
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents end releases and one-sided axial behavior
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents elastic bedding
@@ -12,7 +12,7 @@ Last Changes:
 2026-12-26 20:03 CET: Claude Opus 5.6: Explains beam ends that slide across the axis in second-order theory
 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
 2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
-)
+-->
 
 # `beam`
 

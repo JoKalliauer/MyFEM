@@ -5,54 +5,21 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-23 21:33 CET: Copilot: Set model format version to 0.1
-# 2026-11-23 21:53 CET: Copilot: Added precision defaults while retaining format 0.1
-# 2026-11-24 22:02 CET: Copilot: Renamed model members to beams in format 0.2
-# 2026-11-24 23:05 CET: Copilot: Added node-on-beam splitting with load preservation
-# 2026-11-24 23:15 CET: Copilot: Added model declaration and concise GUI defaults
-# 2026-11-24 23:39 CET: Copilot: Writes timestamped 0.2 format versions
-# 2026-11-27 20:01 CET: Copilot: Makes default beams axially and shear rigid
-# 2026-11-28 22:05 CET: Copilot: Adds nodal and point load commands
-# 2026-12-02 15:07 CET: Copilot: Allows default options on distributed loads
-# 2026-12-02 16:37 CET: Copilot: Preloads materials and sections for forward beam references
-# 2026-12-02 23:40 CET: Copilot: Deduplicates identical support definitions
-# 2026-12-02 23:55 CET: Copilot: Deduplicates identical nodes and beams
-# 2026-12-02 23:59 CET: Copilot: Defaults distributed load direction and point-load case
-# 2026-12-04 23:49 CET: Copilot: Imports JSON models as MyFEM command scripts
-# 2026-12-05 19:45 CET: Copilot: Moves scripts to 3D planes and six load directions
-# 2026-12-05 22:04 CET: Copilot: Accepts the legacy 2D x-z projection declaration
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Adds beam releases, tension/compression-only
-#   beams, support springs, prescribed displacements, self-weight, and analysis order
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Adds buckling=<modes> to the analysis command
-# 2026-12-22 00:06 CET: Claude Opus 5.6: Adds imperfections, warping constants, and load heights
-# 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, and influence lines
-# 2026-12-22 00:55 CET: Claude Opus 5.6: Adds the convention command and the 2D x-y model declaration
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Adds f_y, W_pl_y, W_pl_z, A_web, and analysis plastic=true
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Adds inclined supports and background images; splits beams at existing nodes
-# 2026-12-22 02:11 CET: Claude Opus 5.6: Writes planar models as 2D
-# 2026-12-22 02:21 CET: Claude Opus 5.6: Accepts formulas such as pi/2 for support angles
-# 2026-12-22 02:26 CET: Claude Opus 5.6: Accepts formulas for all numbers
-# 2026-12-22 09:37 CET: Claude Opus 5.6: Adds section shapes
-# 2026-12-22 23:58 CET: Claude Opus 5.6: Reduces the area of the default section to 1e4 m²
-# 2026-12-23 00:35 CET: Claude Opus 5.6: Adds bars in circular sections
-# 2026-12-23 22:24 CET: Claude Opus 5.6: Adds distributed loads in local axes and per projected length
-# 2026-12-23 22:41 CET: Claude Opus 5.6: Sets the material and section of several beams
-# 2026-12-25 02:52 CET: Claude Opus 5.6: Adds model RuckZuck
-# 2026-12-25 03:17 CET: Claude Opus 5.6: Adds hinge= of nodes
-# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
-# 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
-# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
-# 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
-# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
-# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
-# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
-# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+# 2026-11-24 23:39 CET: Copilot: Renamed model members to beams in format 0.2; splits beams at nodes
+# 2026-12-02 23:59 CET: Copilot: Adds nodal and point loads, defaults, and duplicate checks
+# 2026-12-05 22:04 CET: Copilot: Moves scripts to 3D planes and six load directions; imports JSON
+#   models
+# 2026-12-22 02:26 CET: Claude Opus 5.6: Adds the analysis, imperfection, influence, and convention
+#   commands, springs, and formulas; writes planar models as 2D
+# 2026-12-23 22:41 CET: Claude Opus 5.6: Adds section shapes, and distributed loads in local axes
+#   and per projected length
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds model RuckZuck, hinged nodes, varying sections,
+#   envelopes, moving loads, and the analytical solver
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Adds springs between nodes, offset beam ends, stress
+#   checks, natural frequencies, and design
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages; moves the design to extensions,
+#   with National Annexes
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds model IQ100, third-order theory, jumps, and kinks
 # 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
 
 """Compile MyFEM command scripts into deterministic JSON model files."""

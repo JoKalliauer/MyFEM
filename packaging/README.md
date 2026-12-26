@@ -1,13 +1,13 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-25
-Last Changes:
+[comment]: # (Created: 2026-12-25)
+<!--Last Changes:
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-25 08:44 CET: Claude Opus 5.6: Describes how the installable programs are built
 2026-12-25 13:43 CET: Claude Opus 5.6: Checks the GitHub releases for a newer packed program
 2026-12-25 14:44 CET: Claude Opus 5.6: Lets the packed program calculate from its window
 2026-12-26 23:10 CET: Claude Opus 5.6: Prepares code signing with SignPath, and keeps files only of runs started by hand
-)
+-->
 
 # Packaging
 

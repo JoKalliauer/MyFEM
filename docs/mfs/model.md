@@ -1,20 +1,16 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the model command
-2026-12-05 19:45 CET: Copilot: Documents 3D x-z and x-y projections
-2026-12-05 22:04 CET: Copilot: Documents legacy 2D x-z declaration support
-2026-12-22 00:55 CET: Claude Opus 5.6: Documents the 2D x-y declaration
-2026-12-22 01:56 CET: Claude Opus 5.6: Documents the support dialog of 2D models
-2026-12-22 02:11 CET: Claude Opus 5.6: 2D is the default
+2026-12-05 22:04 CET: Copilot: Documents 3D x-z and x-y projections and the legacy 2D x-z declaration
+2026-12-22 02:11 CET: Claude Opus 5.6: Documents the 2D x-y declaration; 2D is the default
 2026-12-25 02:52 CET: Claude Opus 5.6: Documents model RuckZuck
-2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
-2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
+2026-12-26 16:22 CET: Claude Opus 5.6: Adds model IQ100, also for imported IQ 100 files
 2026-12-26 19:40 CET: Claude Opus 5.6: Explains the direction of V in second-order theory
 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
-)
+-->
 
 # `model`
 

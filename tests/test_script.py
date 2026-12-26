@@ -5,20 +5,13 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-24 22:02 CET: Copilot: Tested beam commands and format version 0.2
-# 2026-11-24 23:05 CET: Copilot: Tested node-on-beam splitting and load remapping
-# 2026-11-24 23:15 CET: Copilot: Tested concise model defaults and deletion helpers
-# 2026-11-24 23:39 CET: Copilot: Tests timestamped model format versions
-# 2026-11-27 20:01 CET: Copilot: Tests rigid default axial and shear stiffness
-# 2026-11-28 22:03 CET: Copilot: Tests nodal and point load commands
-# 2026-12-02 16:37 CET: Copilot: Tests properties declared after beam lines
-# 2026-12-02 15:07 CET: Copilot: Tests omitted distributed-load defaults
-# 2026-12-02 23:40 CET: Copilot: Tests support duplicate resolution
-# 2026-12-02 23:55 CET: Copilot: Tests node and beam duplicate resolution
-# 2026-12-02 23:59 CET: Copilot: Tests distributed direction and point-load case defaults
+# 2026-11-24 23:39 CET: Copilot: Tested beam commands, node-on-beam splitting, defaults, and format
+#   version 0.2
+# 2026-11-28 22:03 CET: Copilot: Tests rigid default stiffness, and nodal and point loads
+# 2026-12-02 23:59 CET: Copilot: Tests load defaults, late properties, and duplicate resolution
 # 2026-12-04 23:49 CET: Copilot: Tests JSON model to command round trips
-# 2026-12-05 19:45 CET: Copilot: Tests 3D view planes and global load axes
-# 2026-12-05 22:04 CET: Copilot: Tests legacy 2D x-z declaration equivalence
+# 2026-12-05 22:04 CET: Copilot: Tests 3D view planes, global load axes, and the legacy 2D x-z
+#   declaration
 # 2026-12-22 19:50 CET: Claude Opus 5.6: Tests that MyFEM and its model format have one version
 # 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
 

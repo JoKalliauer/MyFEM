@@ -1,31 +1,14 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON format_version field
 2026-12-05 19:45 CET: Copilot: Documents breaking 0.3 model format
-2026-12-21 23:27 CET: Claude Opus 5.6: Dates optional fields as 0.3.2026-12
-2026-12-21 23:59 CET: Claude Opus 5.6: Dates the buckling field as 0.3.2026-12-21
-2026-12-22 00:06 CET: Claude Opus 5.6: Dates imperfections, I_w, and height as 0.3.2026-12-22
-2026-12-22 00:38 CET: Claude Opus 5.6: Dates strains, bedding, and influence lines as 0.3.2026-12-22_00
-2026-12-22 00:55 CET: Claude Opus 5.6: Dates conventions as 0.3.2026-12-22_00-55
-2026-12-22 00:59 CET: Claude Opus 5.6: Dates the plastic fields as 0.3.2026-12-22_00-59
-2026-12-22 01:09 CET: Claude Opus 5.6: Dates the web area as 0.3.2026-12-22_01-09
-2026-12-22 01:17 CET: Claude Opus 5.6: Dates shear areas as 0.3.2026-12-22_01-17
-2026-12-22 01:49 CET: Claude Opus 5.6: Dates support rotations and backgrounds as 0.3.2026-12-22_01-49
-2026-12-22 09:37 CET: Claude Opus 5.6: Dates section shapes as 0.3.2026-12-22_09-37
-2026-12-23 00:50 CET: Claude Opus 5.6: Dates the bars of circles as 0.3.2026-12-23_00-50
-2026-12-23 22:26 CET: Claude Opus 5.6: Dates snow and wind loads as 0.3.2026-12-23_22-26
-2026-12-25 02:52 CET: Claude Opus 5.6: Dates model RuckZuck as 0.3.2026-12-25_02-52
-2026-12-25 03:17 CET: Claude Opus 5.6: Dates hinged nodes as 0.3.2026-12-25_03-15
-2026-12-25 05:16 CET: Claude Opus 5.6: Dates the bedding along local axes as 0.3.2026-12-25_05-16
-2026-12-25 05:25 CET: Claude Opus 5.6: Dates varying cross sections as 0.3.2026-12-25_05-25
-2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
-2026-12-25 08:16 CET: Claude Opus 5.6: Dates the solver field with the version below
-2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
-2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends; opens .esw files
-)
+2026-12-22 09:37 CET: Claude Opus 5.6: Dates the optional analysis, support, and section fields
+2026-12-23 22:26 CET: Claude Opus 5.6: Dates the bars of circles, and snow and wind loads
+2026-12-25 08:16 CET: Claude Opus 5.6: Dates model RuckZuck, hinged nodes, varying sections, envelopes, and the solver field
+2026-12-26 16:31 CET: Claude Opus 5.6: Dates third-order theory and model IQ100; connects beams only at their ends
+-->
 
 # `format_version`
 

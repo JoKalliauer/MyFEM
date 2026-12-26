@@ -1,11 +1,11 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-25
-Last Changes:
+[comment]: # (Created: 2026-12-25)
+<!--Last Changes:
 2026-12-25 05:37 CET: Claude Opus 5.6: Documented envelopes
 2026-12-25 07:50 CET: Claude Opus 5.6: Documented governing loads
 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
-)
+-->
 
 # `envelope`
 

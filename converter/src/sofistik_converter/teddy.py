@@ -5,30 +5,20 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-12-05 13:50 CET: Copilot: Added validated MyFEM geometry export to TEDDY
-# 2026-12-05 19:45 CET: Copilot: Accepts MyFEM 0.3 3D node coordinates
-# 2026-12-07 19:30 CET: Claude: Exports materials, sections, supports, loads,
-#   load cases, and combinations (AQUA, SOFIMSHA, SOFILOAD, ASE)
-# 2026-12-14 12:00 CET: Claude: Writes sections with the German AQUA record
-#   QUER ... MNR instead of the English SVAL ... MNO, which AQUA rejected
-# 2026-12-16 17:00 CET: Claude: Deletes the old .cdb first (+Sys Del) and runs
-#   load cases and combinations in one ASE task (maintainer's TEDDY test)
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Rejects model options it cannot export yet
-#   instead of dropping them silently
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Rejects buckling analysis, load heights, and
-#   imperfections
-# 2026-12-22 00:38 CET: Claude Opus 5.6: Rejects temperature, prestress, bedding, and
-#   influence lines
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Rejects the plastic hinge analysis
-# 2026-12-22 01:17 CET: Claude Opus 5.6: Exports shear areas
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Rejects inclined supports
-# 2026-12-23 00:50 CET: Claude Opus 5.6: Exports the bars of concrete circles with QC
-# 2026-12-23 22:24 CET: Claude Opus 5.6: Converts projected and local distributed loads
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
-# 2026-12-25 05:38 CET: Claude Opus 5.6: Rejects envelopes and trains
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
+# 2026-12-05 19:45 CET: Copilot: Added validated MyFEM geometry export to TEDDY for format 0.3
+# 2026-12-07 19:30 CET: Claude: Exports materials, sections, supports, loads, load cases, and
+#   combinations (AQUA, SOFIMSHA, SOFILOAD, ASE)
+# 2026-12-14 12:00 CET: Claude: Writes sections with the German AQUA record QNR ... MNR instead of
+#   the English SVAL ... MNO, which AQUA rejected
+# 2026-12-16 17:00 CET: Claude: Deletes the old .cdb first (+Sys Del) and runs load cases and
+#   combinations in one ASE task (maintainer's TEDDY test)
+# 2026-12-22 01:49 CET: Claude Opus 5.6: Rejects model options it cannot export yet instead of
+#   dropping them silently; exports shear areas
+# 2026-12-23 22:24 CET: Claude Opus 5.6: Exports the bars of concrete circles with QC; converts
+#   projected and local distributed loads
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Handles varying cross sections; rejects envelopes, trains,
+#   and springs between nodes
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Rejects construction stages, and jumps and kinks in beams
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 

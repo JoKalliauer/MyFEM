@@ -1,10 +1,10 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the precision command
 2026-12-26 20:52 CET: Claude Opus 5.6: Names the number of decimals
-)
+-->
 
 # `precision`
 

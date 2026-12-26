@@ -5,54 +5,22 @@
 
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
-# 2026-11-22 19:28 CET: Copilot: Generated and ran standalone PyNite scripts
-# 2026-11-22 19:40 CET: Copilot: Defaulted result output to a matching .out file
-# 2026-11-23 21:17 CET: Copilot: Migrated model metadata and filtered fallback deflections
-# 2026-11-23 21:33 CET: Copilot: Migrated legacy model versions to format 0.1
-# 2026-11-23 21:53 CET: Copilot: Applied precision output and retained format 0.1
-# 2026-11-23 22:15 CET: Copilot: Preserved centered PyNite statics cells
-# 2026-11-24 22:02 CET: Copilot: Exported beams from format 0.2 and rejected older versions
-# 2026-11-24 23:39 CET: Copilot: Accepts compatible timestamped 0.2 model versions
-# 2026-11-27 20:06 CET: Copilot: Exports sampled N, V, and M diagrams
-# 2026-11-28 22:03 CET: Copilot: Exports nodal loads and member point loads
+# 2026-11-22 19:40 CET: Copilot: Generated and ran standalone PyNite scripts with a matching .out
+#   file
+# 2026-11-28 22:03 CET: Copilot: Exports beams of format 0.2, N, V, and M diagrams, and nodal and
+#   point loads
 # 2026-12-05 19:45 CET: Copilot: Validates format 0.3 and all 3D load directions
-# 2026-12-07 20:00 CET: Claude: Generated scripts locate a sibling result file
-#   relative to themselves, so they stay runnable after moving to another computer
-# 2026-12-21 23:27 CET: Claude Opus 5.6: Exports releases, axial behavior, springs,
-#   prescribed displacements, self-weight, and second-order (P-Delta) analysis
-# 2026-12-21 23:59 CET: Claude Opus 5.6: Exports buckling loads and shapes
-# 2026-12-22 00:06 CET: Claude Opus 5.6: Adds lateral-torsional buckling and initial imperfections
-# 2026-12-22 00:35 CET: Claude Opus 5.6: Adds temperature, prestress, bedding, mechanism detection,
-#   and influence lines
-# 2026-12-22 00:55 CET: Claude Opus 5.6: Prints all six internal forces with right-handed signs
-# 2026-12-22 00:59 CET: Claude Opus 5.6: Adds the plastic hinge analysis
-# 2026-12-22 01:09 CET: Claude Opus 5.6: Reduces plastic moments by the axial force
-# 2026-12-22 01:17 CET: Claude Opus 5.6: Adds the shear deformation of beams
-# 2026-12-22 01:49 CET: Claude Opus 5.6: Solves inclined supports in their own axes
-# 2026-12-22 02:11 CET: Claude Opus 5.6: Prints the deflection line of each beam
-# 2026-12-22 09:37 CET: Claude Opus 5.6: Warns about sections with a product of inertia
-# 2026-12-23 22:24 CET: Claude Opus 5.6: Solves distributed loads in local axes and per projected length
-# 2026-12-25 03:17 CET: Claude Opus 5.6: Solves nodes with hinge=true
-# 2026-12-25 05:05 CET: Claude Opus 5.6: Corrects trapezoidal loads on divided beams
-# 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
-# 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
-# 2026-12-25 07:50 CET: Claude Opus 5.6: Prints which loads give the extreme values of envelopes
-# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
-# 2026-12-25 18:19 CET: Claude Opus 5.6: Takes the solver of models that do not name one
-# 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
-# 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-# 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
-# 2026-12-26 15:48 CET: Claude Opus 5.6: Iterates axial forces in second-order theory and corrects moments behind loads
-# 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
-# 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
-# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
-# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals, and accepts axial forces that only vary by rounding errors
-# 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
+# 2026-12-07 20:00 CET: Claude: Generated scripts stay runnable after moving to another computer
+# 2026-12-22 02:11 CET: Claude Opus 5.6: Adds second-order theory, buckling, imperfections, plastic
+#   hinges, shear deformation, and right-handed signs
+# 2026-12-25 08:16 CET: Claude Opus 5.6: Adds hinged nodes, local loads, varying sections,
+#   envelopes, moving loads, and the analytical solver; corrects trapezoidal loads on divided beams
+# 2026-12-25 22:23 CET: Claude Opus 5.6: Adds buckling lengths, springs between nodes, natural
+#   frequencies, stress checks, and design
+# 2026-12-26 16:31 CET: Claude Opus 5.6: Adds construction stages; iterates axial forces in
+#   second-order theory; connects beams only at their ends
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Selects governing load combinations; adds jumps, kinks, and
+#   the number of elements; shows three decimals
 # 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""

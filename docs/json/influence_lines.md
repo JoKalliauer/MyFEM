@@ -1,9 +1,9 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-22
-Last Changes:
+[comment]: # (Created: 2026-12-22)
+<!--Last Changes:
 2026-12-22 00:38 CET: Claude Opus 5.6: Documented the influence_lines collection
-)
+-->
 
 # `influence_lines`
 

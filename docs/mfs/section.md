@@ -1,20 +1,14 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the section command and first-declared section as the implicit default
-2026-12-22 00:06 CET: Claude Opus 5.6: Documented the optional warping constant
-2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic section moduli
-2026-12-22 01:09 CET: Claude Opus 5.6: Documented the web area
-2026-12-22 01:17 CET: Claude Opus 5.6: Documented shear areas
-2026-12-22 09:39 CET: Claude Opus 5.6: Documented section shapes
-2026-12-22 23:58 CET: Claude Opus 5.6: Documented the smaller area of the fallback section
-2026-12-23 00:50 CET: Claude Opus 5.6: Documented reinforced circles
-2026-12-23 22:43 CET: Claude Opus 5.6: Documented rolled profiles
+2026-12-22 01:17 CET: Claude Opus 5.6: Documented the warping constant, plastic section moduli, web area, and shear areas
+2026-12-22 23:58 CET: Claude Opus 5.6: Documented section shapes and the smaller area of the fallback section
+2026-12-23 22:43 CET: Claude Opus 5.6: Documented reinforced circles and rolled profiles
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
-2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
-)
+-->
 
 # `section`
 

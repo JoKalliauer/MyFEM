@@ -1,7 +1,7 @@
 <!-- AI created the file -->
 [//]: # (Author: claude.ai, Copilot, Johannes Kalliauer)
-[comment]: # (Created: 2026-11-22
-Last Changes:
+[comment]: # (Created: 2026-11-22)
+<!--Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-03 21:50 CET: gemma4:12b (local): Comprehensive documentation updates including initial draft, minor corrections, native Pynite x-z coordinates for 2D models, 2D reference and model plane set to x-z, .mfs workflow documented with concise change logs, format-version approval and patch rules clarified, early-stage breaking changes and beam format clarified, coordinated date-based application and format versions defined, F1 command-help requirement for the GUI added
 2026-12-05 19:45 CET: Copilot: Updates project guidance for the confirmed 0.3.2026 3D model format
@@ -9,7 +9,8 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-23 22:33 CET: Claude Opus 5.6: Adds snow and wind directions of distributed loads
 2026-12-25 04:11 CET: Claude Opus 5.6: Forbids decompiling and disassembling other programs
 2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
-)
+2026-12-27 00:32 CET: Claude Opus 5.6: Describes the header comments of Markdown files
+-->
 
 # AGENTS.md: Instructions for AI coding assistants
 
@@ -163,6 +164,7 @@ Every file declares AI usage at the top:
 Every file also gets an author line, a creation date and a change log in the header (see the README.md: `Author`, `Created`, `Last Changes` with `YYYY-MM-DD HH:mm CET: Author: Changes`).
 
 * When you create a file, add the header with the correct category (normally category 3 unless a human wrote most of it).
+* In Markdown files, a `[comment]: # (...)` line must end on the same line, otherwise GitHub shows it. Put the change list in one `<!--Last Changes: ... -->` block, as in `README.md`.
 * When you edit a file, update its change log for meaningful changes and **upgrade the category** if your share makes the old one untrue.
 * Files that cannot hold comments (e.g. JSON) do not add a declaration.
 * Keep `Last Changes` concise: about 10 entries maximum. Record meaningful changes, not every edit. Group minor edits with the latest or next meaningful entry; remove older, well-established entries when Git history is sufficient.

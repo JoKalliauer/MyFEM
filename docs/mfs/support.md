@@ -1,13 +1,13 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the support command and duplicate support handling
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents springs and prescribed displacements
 2026-12-22 01:49 CET: Claude Opus 5.6: Documents inclined supports
 2026-12-22 02:11 CET: Claude Opus 5.6: Documents angle units in the dialog
 2026-12-22 02:21 CET: Claude Opus 5.6: Documents angles such as pi/2
-)
+-->
 
 # `support`
 

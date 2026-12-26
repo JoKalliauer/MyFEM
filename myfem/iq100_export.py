@@ -6,17 +6,17 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 00:34 CET: Claude Opus 5.6: Writes plane frames for IQ 100
-# 2026-12-23 22:24 CET: Claude Opus 5.6: Exports local and projected distributed loads
-# 2026-12-25 03:17 CET: Claude Opus 5.6: Exports nodes with hinge=true
-# 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
-# 2026-12-25 05:38 CET: Claude Opus 5.6: Rejects envelopes and trains
-# 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-# 2026-12-26 11:33 CET: Claude Opus 5.6: Lets other exports use the file names
-# 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
-# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-# 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
+# 2026-12-25 05:25 CET: Claude Opus 5.6: Exports local and projected loads, hinged nodes, and
+#   varying cross sections
+# 2026-12-25 21:51 CET: Claude Opus 5.6: Handles springs between nodes and offset beam ends; rejects
+#   envelopes and trains
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Lets other exports use the file names; rejects construction
+#   stages
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Handles third-order theory; refuses jumps and kinks in
+#   beams
 # 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
-# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
+# 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is
+#   chosen
 
 """Write plane frames as input files (.esw) of IQ 100.
 

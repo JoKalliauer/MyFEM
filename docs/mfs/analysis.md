@@ -1,29 +1,17 @@
 <!-- AI created the file -->
 [//]: # (Author: Claude Opus 5.6)
-[comment]: # (Created: 2026-12-21
-Last Changes:
-2026-12-21 23:27 CET: Claude Opus 5.6: Documented first- and second-order analysis
-2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
-2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling
-2026-12-22 00:38 CET: Claude Opus 5.6: Documented the check for mechanisms
-2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
-2026-12-22 01:09 CET: Claude Opus 5.6: Documented the reduction of plastic moments by axial forces
-2026-12-22 01:49 CET: Claude Opus 5.6: Names the Analysis menu
-2026-12-25 07:50 CET: Claude Opus 5.6: Refers to the relevant combinations
+[comment]: # (Created: 2026-12-21)
+<!--Last Changes:
+2026-12-21 23:59 CET: Claude Opus 5.6: Documented first- and second-order analysis, buckling loads, and shapes
+2026-12-22 01:49 CET: Claude Opus 5.6: Documented mechanisms, plastic hinges, and the Analysis menu
 2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
-2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
-2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
-2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
-2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-2026-12-26 14:31 CET: Claude Opus 5.6: Explains the equilibrium of second-order theory
-2026-12-26 15:48 CET: Claude Opus 5.6: Describes repeated axial forces and nodes on beams
+2026-12-25 22:00 CET: Claude Opus 5.6: Chooses the solver only in the settings; calculates buckling lengths and natural frequencies
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
-2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
-2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
+2026-12-26 20:37 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the number of elements
 2026-12-26 20:59 CET: Claude Opus 5.6: Explains the equations of second-order axial forces
 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
-)
+-->
 
 # `analysis`
 

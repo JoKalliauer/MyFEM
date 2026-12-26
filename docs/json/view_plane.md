@@ -1,9 +1,9 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12-05
-Last Changes:
+[comment]: # (Created: 2026-12-05)
+<!--Last Changes:
 2026-12-05 19:45 CET: Copilot: Documents x-z and x-y canvas projections
-)
+-->
 
 # `view_plane`
 

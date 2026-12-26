@@ -3,72 +3,16 @@
 [//]: # (Created: 2026-11-20)
 <!--Last Changes:
 YYYY-MM-DD HH:mmCEST: Author:      Changes
-2026-11-25 00:01 CET: Copilot:     Documented GUI help instructions menu
+2026-11-25 00:01 CET: Copilot: Documented GUI help instructions menu
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented default sections and loads, Ubuntu file association and manuals; removed obsolete manual and outdated model-entry details
-2026-12-05 13:50 CET: Copilot: Documented standalone SOFiSTiK converter and separate tests
-2026-12-05 19:45 CET: Copilot: Documents 3D projections, coordinate editing, and version 0.3
-2026-12-06 14:57 CET: Copilot: Documented private maintenance, educational scope, safety limits, and GPLv3 usage terms
-2026-12-07 19:30 CET: Claude: Documented the complete SOFiSTiK model export, git clone, uv/Git setup and moving to other computers
+2026-12-06 14:57 CET: Copilot: Documented version 0.3 with 3D projections, private maintenance, educational scope, safety limits, and GPLv3 usage terms
 2026-12-10 18:05 CET: Johannes Kalliauer: Fixed header comments for GitHub rendering
-2026-12-15 12:00 CET: Claude: Documented Help > Update instructions > Update now, including forced updates
-2026-12-19 12:00 CET: Claude: Marked the IQ100 solver as planned
-2026-12-21 23:27 CET: Claude Opus 5.6: Documented hinges, springs, settlements, self-weight, and P-Delta
-2026-12-21 23:59 CET: Claude Opus 5.6: Documented buckling loads and shapes
-2026-12-22 00:10 CET: Claude Opus 5.6: Moved the project back from Codeberg to GitHub, because Codeberg does not accept mostly AI-written projects
-2026-12-22 00:06 CET: Claude Opus 5.6: Documented lateral-torsional buckling and imperfections
-2026-12-22 00:38 CET: Claude Opus 5.6: Documented influence lines, strains, bedding, mechanisms, and stiffness matrices
-2026-12-22 00:55 CET: Claude Opus 5.6: Documented result signs and 2D/3D diagrams
-2026-12-22 00:59 CET: Claude Opus 5.6: Documented the plastic hinge analysis
-2026-12-22 01:17 CET: Claude Opus 5.6: Mentions shear deformation
-2026-12-22 01:29 CET: Claude Opus 5.6: Documented copying, rotating, mirroring, and formulas
-2026-12-22 01:49 CET: Claude Opus 5.6: Documented the Analysis menu, inclined supports, scaling, intersecting, and background images
-2026-12-22 01:56 CET: Claude Opus 5.6: Documented the support dialog of 2D models
-2026-12-22 02:11 CET: Claude Opus 5.6: Documented angle units, combinations, deflections, and values
-2026-12-22 02:26 CET: Claude Opus 5.6: Mentions formulas in scripts
-2026-12-22 09:39 CET: Claude Opus 5.6: Mentions section shapes
-2026-12-22 09:54 CET: Claude Opus 5.6: Shows screenshots; documented the View menu
-2026-12-22 15:55 CET: Claude Opus 5.6: Documented the Windows Start menu entry and file association
-2026-12-22 17:21 CET: Claude Opus 5.6: Documented the ConDim export
-2026-12-22 17:51 CET: Claude Opus 5.6: Documented the Export menu and all ConDim positions
-2026-12-23 22:43 CET: Claude Opus 5.6: Documented profiles, generated structures, changes of several beams, and printing
-2026-12-22 23:58 CET: Claude Opus 5.6: Documented the INCA2 export
-2026-12-23 00:50 CET: Claude Opus 5.6: Documented forces in INCA2 and reinforced circles
-2026-12-23 00:55 CET: Claude Opus 5.6: Documented the IQ 100 export
-2026-12-25 02:45 CET: Claude Opus 5.6: Documented the grid, moving the drawing with the mouse, and the places of texts
-2026-12-25 03:17 CET: Claude Opus 5.6: Documented hinged nodes, the script font, and Settings > Extensions
-2026-12-25 03:55 CET: Claude Opus 5.6: Documented the RuckZuck export
-2026-12-25 04:31 CET: Claude Opus 5.6: Documented the IQ 100 import
-2026-12-25 04:45 CET: Claude Opus 5.6: Documented imported load combinations, jumps, and sections
-2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
-2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
-2026-12-25 07:50 CET: Claude Opus 5.6: Documented relevant combinations and frames from right to left
-2026-12-25 08:16 CET: Claude Opus 5.6: Adds the analytical solver
-2026-12-25 08:46 CET: Claude Opus 5.6: Mentions installable programs
-2026-12-25 18:19 CET: Claude Opus 5.6: Adds the solver setting and the menu Extensions
-2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
-2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
-2026-12-25 20:51 CET: Claude Opus 5.6: Generates load combinations by EN 1990 and asks for the load case of loads
-2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
-2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
-2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
-2026-12-26 11:33 CET: Claude Opus 5.6: Documented the STIFF export and import
-2026-12-26 12:03 CET: Claude Opus 5.6: Documents construction stages and links a comparison with other programs
-2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
-2026-12-26 15:48 CET: Claude Opus 5.6: Mentions model IQ100 and the IQ 100 import of temperature
-2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
-2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
-2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
-2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
-2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
-2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
-2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
-2026-12-26 23:10 CET: Claude Opus 5.6: Adds the code signing policy
-2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
-2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
+2026-12-15 12:00 CET: Claude: Documented the SOFiSTiK export, git clone, uv/Git setup, moving to other computers, and Update now
+2026-12-22 02:26 CET: Claude Opus 5.6: Moved the project back from Codeberg to GitHub, because Codeberg does not accept mostly AI-written projects; documented the Analysis menu
+2026-12-23 22:43 CET: Claude Opus 5.6: Shows screenshots; documented the exports to ConDim, INCA2, and IQ 100, profiles, and printing
+2026-12-25 22:00 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request; documented envelopes, extensions, springs, and natural frequencies
+2026-12-26 20:37 CET: Claude Opus 5.6: Puts the simple GUI for plane frames first; links a comparison with other programs; documented model IQ100, STIFF files, and third-order theory
+2026-12-26 23:56 CET: Claude Opus 5.6: Adds the code signing policy; calculates live like IQ 100 only in the plane if IQ 100 is chosen
 -->
 
 # MyFEM

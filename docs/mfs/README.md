@@ -1,27 +1,15 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Added the .mfs manual, listed nodal/point loads, and gave a concise full-span distributed-load example
 2026-12-05 19:45 CET: Copilot: Updates manual to 3D model format
-2026-12-21 23:27 CET: Claude Opus 5.6: Lists the analysis command and the new options
-2026-12-22 00:06 CET: Claude Opus 5.6: Lists the imperfection command
-2026-12-22 00:38 CET: Claude Opus 5.6: Lists influence lines, temperature, prestress, and bedding
-2026-12-22 00:55 CET: Claude Opus 5.6: Lists the convention command
-2026-12-22 00:59 CET: Claude Opus 5.6: Lists the plastic hinge analysis
-2026-12-22 01:49 CET: Claude Opus 5.6: Lists background images and inclined supports
-2026-12-22 02:11 CET: Claude Opus 5.6: Declares the example as 2D
-2026-12-22 02:26 CET: Claude Opus 5.6: Documents formulas in scripts
+2026-12-22 02:26 CET: Claude Opus 5.6: Lists the analysis, imperfection, influence, and convention commands; documents formulas
 2026-12-25 05:38 CET: Claude Opus 5.6: Adds envelopes and trains of moving loads
-2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
-2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
-2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
-2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
-2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
-2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
-2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
-)
+2026-12-25 22:00 CET: Claude Opus 5.6: Adds springs, offset beam ends, stress checks, and natural frequencies
+2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages; moves the design to extensions, with National Annexes
+2026-12-26 20:03 CET: Claude Opus 5.6: Adds third-order theory, and jumps and kinks in beams
+-->
 
 # MyFEM `.mfs` Command Manual
 

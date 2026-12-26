@@ -1,14 +1,14 @@
 <!-- AI created the file -->
 [//]: # (Author: Copilot)
-[comment]: # (Created: 2026-12
-Last Changes:
+[comment]: # (Created: 2026-12)
+<!--Last Changes:
 2026-12-03 22:22 CET: qwen3.5:9b(local): Documented the JSON beams collection
 2026-12-21 23:27 CET: Claude Opus 5.6: Documents optional releases and axial behavior
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents bedding
 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
-)
+-->
 
 # `beams`
 
