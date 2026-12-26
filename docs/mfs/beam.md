@@ -9,6 +9,7 @@ Last Changes:
 2026-12-25 05:16 CET: Claude Opus 5.6: Adds bedding along and about local axes
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+2026-12-26 20:03 CET: Claude Opus 5.6: Explains beam ends that slide across the axis in second-order theory
 )
 
 # `beam`
@@ -70,6 +71,13 @@ beam B1 N1 N2 section=HEB300 k_start_Ry=8E6 k_end_Ry=8E6
 A direction can have a spring or a release, not both. The results show the beam itself,
 so its deflection starts where the springs let it go and not at the node.
 
+For a spring inside a beam, divide the beam there and give one of both parts the spring.
+
+**Ends that slide across the axis:** With a release or a spring in `Dy` or `Dz`, the beam end moves away
+from the node, and the axial force causes a moment there. Only the analytical solver includes it.
+So `order=2` needs `solver=analytic` for such beams, and `buckling` is rejected. The spring
+turns with the beam.
+
 ## Offsets (eccentric connections)
 
 `offset_start` and `offset_end` move a beam end away from its node, by `x,y,z` in m along
@@ -91,8 +99,9 @@ beam B1 N1 N2 section=HEB300 offset_start=0,0,0.2 offset_end=0,0,0.2
 In the beam dialogs of the GUI, tick **Springs or offsets at the beam ends**. The canvas
 draws offsets as thick gray lines.
 
-Beams with springs or offsets have no stiffness matrix. The analytical solver, IQ 100,
-STIFF, and SOFiSTiK do not support them. Imperfections do not support beam ends that can
+Beams with springs or offsets have no stiffness matrix. The exports to IQ 100, STIFF, and
+SOFiSTiK do not support them. The analytical solver supports the springs with `order=1` and
+`order=2`, but no offsets. Imperfections do not support beam ends that can
 move sideways (`Dy`, `Dz`), because the axial force would act beside the node.
 
 ## Varying cross sections

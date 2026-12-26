@@ -28,6 +28,7 @@
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Rejects envelopes and trains
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -273,7 +274,7 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
     if any(load.get("type") == "self_weight" for load in _records(data, "loads")):
         found.append("self-weight load")
     for load in _records(data, "loads"):
-        if load.get("type") in ("beam_temperature", "beam_prestress"):
+        if load.get("type") in ("beam_temperature", "beam_prestress", "beam_jump"):
             kind = str(load["type"]).removeprefix("beam_")
             found.append(f"{kind} load on beam {load.get('beam')!r}")
         if load.get("height"):

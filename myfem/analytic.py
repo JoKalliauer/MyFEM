@@ -9,6 +9,7 @@
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Solves large models faster and divides beams by their own axial force
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -23,7 +24,7 @@ contain the formulas of the internal forces.
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from typing import TextIO
@@ -34,6 +35,7 @@ from scipy.optimize import brentq
 from scipy.sparse import csc_matrix, diags
 from scipy.sparse.linalg import SuperLU, splu
 
+from myfem.connections import ENDS
 from myfem.distributed_loads import beam_axes
 from myfem.stages import STAGE_CASE, release_loads
 from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS, analysis_order
@@ -47,6 +49,8 @@ _DENSE = 600  # Unknowns up to which matrices are treated as full ones
 _MAX_ARGUMENT = 3.0
 _STEPS = 16  # Places of a part between which extremes are searched
 _VARYING_PIECES = 8  # Pieces of a part whose axial force varies
+# An axial force with an offset along y or z has a moment about z or y.
+_MOMENTS = {1: (5, -1), 2: (4, 1)}
 # State: displacements 0 to 5, internal forces 6 to 11, loads per length 12, 13
 _SIZE = 14
 
@@ -66,6 +70,8 @@ class _Part:
     strain: np.ndarray
     bedding: np.ndarray
     loads: np.ndarray  # Six loads per length at the start (row 0) and end (row 1)
+    # What the ends move more than their nodes, because of jumps
+    shift: np.ndarray = field(default_factory=lambda: np.zeros(12))
     # Unknowns that move the ends, and the matrix from them to both ends
     used: np.ndarray | None = None
     place: np.ndarray | None = None
@@ -156,7 +162,7 @@ class _Part:
     def set_state(self, unknowns: np.ndarray, ends: tuple[np.ndarray, ...]) -> None:
         """Set the state at the start from the displacements."""
         stiffness, loads = ends
-        moved = self.place @ unknowns[self.used]
+        moved = self.place @ unknowns[self.used] + self.shift
         forces = -(stiffness[:6] @ moved + loads[:6])
         self.state = np.concatenate([moved[:6], forces, [1.0, 0.0]])
         self.curve = None
@@ -235,6 +241,13 @@ class Frame:
         # Rows that select unknowns are completed when their number is known.
         self._rows: list[tuple[_Part, dict, dict]] = []
         self._ends: list[tuple[dict, np.ndarray]] = []
+        # Springs between unknowns: their factors in the elongation, and the stiffness
+        self._ties: list[tuple[dict[int, float], float]] = []
+        # Where the beam can slide or jumps across its axis, the axial force acts with
+        # an offset: factors of the offset in the unknowns, factors of the rotation
+        # that its moment works on, beam, and end of its part
+        self._slides: list[tuple[dict, dict, str, int, int]] = []
+        self._steps: list[tuple[dict, np.ndarray, str, int, int]] = []
         for beam in data["beams"]:
             self._add_beam(beam)
         self._complete()
@@ -287,7 +300,7 @@ class Frame:
 
         cuts = {0.0, length}
         for load, _ in own:
-            if load["type"] == "beam_point":
+            if load["type"] in ("beam_point", "beam_jump"):
                 cuts.add(load["position"])
         for begin, end, _, _ in spread:
             cuts |= {begin, end}
@@ -301,16 +314,27 @@ class Frame:
         )
 
         ends = []
-        for node, key in (
-            ("node_start", "releases_start"),
-            ("node_end", "releases_end"),
-        ):
+        for end in ENDS:
+            springs = beam.get(f"springs_{end}", {})
             rows = {
                 unknown: turn @ column
-                for unknown, column in self._node_maps[beam[node]].items()
+                for unknown, column in self._node_maps[beam[f"node_{end}"]].items()
             }
-            for dof in beam.get(key, []):
+            held = {unknown: column.copy() for unknown, column in rows.items()}
+            for dof in (*beam.get(f"releases_{end}", []), *springs):
                 index = LOCAL_DOFS.index(dof)
+                tie = {unknown: float(c[index]) for unknown, c in held.items()}
+                tie[self.count] = -1.0
+                if dof in springs:
+                    self._ties.append((tie, float(springs[dof])))
+                if index in _MOMENTS:
+                    # The part behind minus the one before
+                    after = 1 if end == "end" else -1
+                    about, sign = _MOMENTS[index]
+                    turns = {u: sign * float(c[about]) for u, c in held.items()}
+                    slide = {unknown: after * value for unknown, value in tie.items()}
+                    place = (-1, 2) if end == "end" else (0, 0)
+                    self._slides.append((slide, turns, name, *place))
                 for column in rows.values():
                     column[index] = 0.0
                 rows[self.count] = np.eye(6)[index]
@@ -338,6 +362,17 @@ class Frame:
             part = _Part(name, begin, end - begin, flexibility, strain, bedding, loads)
             self.parts[name].append(part)
             self._rows.append((part, chain[index], chain[index + 1]))
+        for load, factor in own:
+            if load["type"] == "beam_jump":
+                index = int(np.argmin(np.abs(np.array(places) - load["position"])))
+                jump = np.eye(6)[LOCAL_DOFS.index(load["direction"])]
+                jump = jump * load["value"] * factor
+                if index < len(self.parts[name]):
+                    self.parts[name][index].shift[:6] += jump
+                    self._steps.append((chain[index], jump, name, index, 0))
+                else:
+                    self.parts[name][-1].shift[6:] -= jump
+                    self._steps.append((chain[index], jump, name, -1, 2))
 
     def _spread_loads(
         self,
@@ -435,6 +470,28 @@ class Frame:
             rows, columns = [held], [held]
             values = [np.array(list(self.springs.values()), dtype=float)]
             ends = []
+            for tie, stiffness in self._ties:
+                used, factors = np.array(list(tie)), np.array(list(tie.values()))
+                rows.append(np.repeat(used, len(used)))
+                columns.append(np.tile(used, len(used)))
+                values.append(stiffness * np.outer(factors, factors).ravel())
+            for slide, turns, beam, number, end in self._slides:
+                axial = self.parts[beam][number].axial[end]
+                if self.second_order and axial:
+                    pairs = np.outer(list(turns.values()), list(slide.values()))
+                    for one, two, value in (
+                        (turns, slide, pairs),
+                        (slide, turns, pairs.T),
+                    ):
+                        rows.append(np.repeat(list(one), len(two)))
+                        columns.append(np.tile(list(two), len(one)))
+                        values.append(-axial * value.ravel())
+            for joint, jump, beam, number, end in self._steps:
+                axial = self.parts[beam][number].axial[end]
+                if self.second_order and axial:
+                    for move, (turn, sign) in _MOMENTS.items():
+                        for unknown, column in joint.items():
+                            right[unknown] += sign * axial * jump[move] * column[turn]
             for part in self._all_parts():
                 part.prepare(self.second_order and previous is not None)
                 stiffness, loads = part.stiffness()
@@ -443,7 +500,7 @@ class Frame:
                 rows.append(np.repeat(used, len(used)))
                 columns.append(np.tile(used, len(used)))
                 values.append((small.T @ stiffness @ small).ravel())
-                right[used] -= small.T @ loads
+                right[used] -= small.T @ (loads + stiffness @ part.shift)
             places = np.concatenate(rows), np.concatenate(columns)
             matrix = csc_matrix(
                 (np.concatenate(values), places), shape=(self.count, self.count)

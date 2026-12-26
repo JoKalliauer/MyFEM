@@ -8,6 +8,7 @@ Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Documents the load height
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents snow and wind loads
+2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 )
 
 # `load node`
@@ -150,9 +151,40 @@ remaining force is smaller if the structure gives way; the results show it.
 A negative value describes a beam that is too long. Tendons with an
 eccentricity or friction losses are not covered.
 
-# Limits of temperature and prestress
+# `load jump`
 
-* They require a first-order analysis (`order=1`). Buckling analysis is
+Moves or turns the part of a beam behind a place against the part before it, for example
+a kink that was built in, a step at a joint, or a gap.
+
+```text
+load jump BEAM direction=DIRECTION value=VALUE position=POSITION [case=CASE]
+```
+
+| Option | Meaning |
+|---|---|
+| `direction` | [local axis](../conventions.md#jumps-and-kinks) of the beam: `Dx`, `Dy`, `Dz` for a jump, `Rx`, `Ry`, `Rz` for a kink |
+| `value` | m for a jump, rad for a kink |
+| `position` | distance from the beam start in m |
+| `case` | load case, `default` if missing |
+
+```text
+load jump B1 direction=Ry value=0.01 position=2
+load jump B1 direction=Dz value=0.02 position=3
+```
+
+The usual directions are `Ry`, `Dz`, and `Dx` in the x-z view, and `Rz`, `Dy`, and `Dx` in the
+x-y view. A free beam only moves; internal forces arise where the structure restrains this. The
+beam stays connected at the place. For a spring there, divide the beam and use
+[springs at the beam ends](beam.md#springs-at-the-beam-ends).
+
+* With second-order theory, the axial force acts beside the axis after a jump `Dy` or `Dz`. The
+  bending moment then steps by the axial force times the jump.
+* Beams with a varying cross section, `order=3`, and the plastic hinge analysis do not support
+  jumps. Beams with bedding need the [analytical solver](analysis.md#analytical-solver).
+
+# Limits of temperature, prestress, and jumps
+
+* PyNite needs a first-order analysis (`order=1`) for them; the analytical solver also calculates them with `order=2`. Buckling analysis is
   possible; its load factor then multiplies these loads as well.
 * The beam needs a defined cross section and must not act in tension or
   compression only.

@@ -52,6 +52,7 @@
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -106,6 +107,7 @@ from myfem.structural_options import (
     BEDDING_DOFS,
     ELASTIC_MODULI,
     GLOBAL_DOFS,
+    JUMP_LOAD,
     LOCAL_DOFS,
     SHEAR_AREAS,
     STRAIN_LOADS,
@@ -163,7 +165,7 @@ _OFFSET_OPTIONS = tuple(f"offset_{end}" for end in ENDS)
 _COUPLING_OPTIONS = tuple(f"k_{key}" for key in COUPLING_KEYS)
 _LOAD_SYNTAX = (
     "load syntax: load node NODE, load point BEAM, load distributed BEAM, "
-    "load temperature BEAM, load prestress BEAM, or load self_weight"
+    "load temperature BEAM, load prestress BEAM, load jump BEAM, or load self_weight"
 )
 _SUPPORT_VALUE_OPTIONS = {
     "k_": "springs",
@@ -749,7 +751,7 @@ def split_beams_at_node(
         if (
             len(tokens) >= 4
             and tokens[0] == "load"
-            and tokens[1] in ("point", "distributed")
+            and tokens[1] in ("point", "distributed", "jump")
             and tokens[2] in splits
         ):
             # Write out the defaults, because the parts have other lengths.
@@ -766,7 +768,7 @@ def split_beams_at_node(
         if (
             len(tokens) >= 4
             and tokens[0] == "load"
-            and tokens[1] == "point"
+            and tokens[1] in ("point", "jump")
             and tokens[2] in splits
         ):
             beam_id = tokens[2]
@@ -781,7 +783,7 @@ def split_beams_at_node(
                 beam_length + _BEAM_SPLIT_TOLERANCE
             ):
                 raise ValueError(
-                    f"Point load on beam {beam_id!r} lies outside its length"
+                    f"Load {tokens[1]} on beam {beam_id!r} lies outside its length"
                 )
             position = min(beam_length, max(0.0, position))
             load_tokens = tokens.copy()
@@ -1575,6 +1577,23 @@ class CommandScript:
         if f"beam_{load_type}" in STRAIN_LOADS:
             self._strain_load(load_type, args[1], args[2:])
             return
+        if load_type == "jump":
+            options = _required(
+                _parse_options(args[2:]), ("direction", "value", "position"), ("case",)
+            )
+            beam = self._find(self._beams, args[1], "beam")
+            position = _number(options["position"], "position")
+            self._loads.append(
+                {
+                    "type": JUMP_LOAD,
+                    "beam": args[1],
+                    "direction": _identifier(options["direction"], "direction"),
+                    "value": _number(options["value"], "value"),
+                    "position": _within_beam(position, float(beam["length"])),
+                    "case": _identifier(options.get("case", "default"), "case"),
+                }
+            )
+            return
         if load_type == "node":
             options = _required(
                 _parse_options(args[2:]), ("direction", "value", "case")
@@ -2129,10 +2148,10 @@ def model_to_commands(data: object) -> str:
                 option(load, "value", kind),
                 f"case={identifier(load, 'case', kind)}",
             ]
-        elif load_type == "beam_point":
+        elif load_type in ("beam_point", JUMP_LOAD):
             tokens = [
                 "load",
-                "point",
+                str(load_type).removeprefix("beam_"),
                 identifier(load, "beam", kind),
                 f"direction={identifier(load, 'direction', kind)}",
                 option(load, "value", kind),

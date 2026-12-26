@@ -42,6 +42,7 @@
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Selects crossed beams with a frame from right to left
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -86,7 +87,7 @@ from PySide6.QtWidgets import (
 from myfem.beam_results import Deflections
 from myfem.buckling_results import BucklingShape
 from myfem.distributed_loads import beam_axes
-from myfem.structural_options import STRAIN_LOADS, validate_distributed_load
+from myfem.structural_options import IMPOSED_LOADS, validate_distributed_load
 from myfem.transform import Vector, support_axes
 
 # Parts of the drawing that can be hidden, with their names in the View menu.
@@ -751,7 +752,7 @@ class ModelCanvas2D(QGraphicsView):
                         "values, and positions"
                     )
                 validate_distributed_load(record)
-            elif load_type in STRAIN_LOADS:
+            elif load_type in IMPOSED_LOADS:
                 if record.get("beam") not in beam_ids:
                     raise TypeError("Each beam load must reference a valid beam")
             elif load_type != "self_weight":
@@ -1144,7 +1145,7 @@ class ModelCanvas2D(QGraphicsView):
             self._draw_strain_labels()
         for load in loads:
             load_type = load["type"]
-            if load_type == "self_weight" or load_type in STRAIN_LOADS:
+            if load_type == "self_weight" or load_type in IMPOSED_LOADS:
                 continue  # Self-weight acts everywhere; strains are only labeled.
             if load_type == "node":
                 self._draw_nodal_load(
@@ -1501,7 +1502,7 @@ class ModelCanvas2D(QGraphicsView):
         return f"{beam_id}, {distance} m from {node}\n{text}"
 
     def _draw_strain_labels(self) -> None:
-        """Write temperature and prestress loads next to their beams."""
+        """Write temperature, prestress, and jumps next to their beams."""
         for beam_id in self._beam_ends:
             texts = []
             for load in self._loads:
@@ -1517,6 +1518,12 @@ class ModelCanvas2D(QGraphicsView):
                         texts.append(f"ΔT = {float(load['uniform']):g} K")
                     if load[gradient]:
                         texts.append(f"gradient {float(load[gradient]):g} K/m")
+                elif load["type"] == "beam_jump":
+                    turn = load["direction"][0] == "R"
+                    texts.append(
+                        f"{load['direction']} jump {1000 * float(load['value']):g} "
+                        f"{'mrad' if turn else 'mm'} at {float(load['position']):g} m"
+                    )
             if texts:
                 label = self._scene.addSimpleText(", ".join(texts))
                 label.setData(0, "strain_label")
@@ -2222,7 +2229,7 @@ class ModelCanvas2D(QGraphicsView):
         load: dict[str, object],
     ) -> float | None:
         load_type = load["type"]
-        if load_type == "self_weight" or load_type in STRAIN_LOADS:
+        if load_type == "self_weight" or load_type in IMPOSED_LOADS:
             return None
         if load_type == "node":
             anchor = self._node_positions[str(load["node"])]

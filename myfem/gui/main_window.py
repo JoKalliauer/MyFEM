@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
@@ -5585,6 +5586,7 @@ class MainWindow(QMainWindow):
             load_type.addItem("Self-weight of all beams", "self_weight")
             load_type.addItem("Temperature", "temperature")
             load_type.addItem("Prestress", "prestress")
+            load_type.addItem("Jump or kink in a beam", "jump")
         load_type.setCurrentIndex(
             load_type.findData("distributed" if beam_ids else "node")
         )
@@ -5643,7 +5645,7 @@ class MainWindow(QMainWindow):
 
         def update_target_length() -> None:
             if (
-                load_type.currentData() not in ("point", "distributed")
+                load_type.currentData() not in ("point", "distributed", "jump")
                 or not target.currentText()
             ):
                 position_start.setMaximum(1e12)
@@ -5670,6 +5672,18 @@ class MainWindow(QMainWindow):
             direction.clear()
             if is_distributed:
                 _add_distributed_directions(direction, model, two_dimensional)
+            elif kind == "jump":
+                bending = {"z": ("Dz", "Ry"), "y": ("Dy", "Rz")}[gradient_axis]
+                in_plane = (bending[1], bending[0], "Dx")
+                direction.addItems(
+                    in_plane
+                    if two_dimensional
+                    else (
+                        *in_plane,
+                        *(dof for dof in LOCAL_DOFS if dof not in in_plane),
+                    )
+                )
+                value_start.setValue(0.01)
             else:
                 moments = () if is_self_weight else ("MX", "MY", "MZ")
                 direction.addItems(("FZ", "FX", "FY", *moments))
@@ -5689,7 +5703,7 @@ class MainWindow(QMainWindow):
             position_end.setVisible(is_distributed)
             position_end_label.setVisible(is_distributed)
             update_target_length()
-            if kind == "point" and target.currentText():
+            if kind in ("point", "jump") and target.currentText():
                 position_start.setValue(beam_length(target.currentText()) / 2)
             elif is_distributed:
                 position_start.setValue(0)
@@ -5713,6 +5727,10 @@ class MainWindow(QMainWindow):
                 value_start_label.setText("Temperature change (K)")
                 value_end_label.setText(f"Gradient along local {gradient_axis} (K/m)")
                 return
+            if kind == "jump":
+                turning = direction.currentText().startswith("R")
+                value_start_label.setText("Kink (rad)" if turning else "Jump (m)")
+                return
             unit = "N·m" if moment else ("N/m" if kind == "distributed" else "N")
             value_start_label.setText(
                 f"{'Start value' if kind == 'distributed' else 'Value'} ({unit})"
@@ -5733,9 +5751,9 @@ class MainWindow(QMainWindow):
                 f"load node {command_target} direction={direction.currentText()} "
                 f"value={_format_number(value_start.value())}"
             )
-        elif load_kind == "point":
+        elif load_kind in ("point", "jump"):
             command = (
-                f"load point {command_target} direction={direction.currentText()} "
+                f"load {load_kind} {command_target} direction={direction.currentText()} "
                 f"value={_format_number(value_start.value())} "
                 f"position={_format_number(position_start.value())}"
             )

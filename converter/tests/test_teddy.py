@@ -14,6 +14,7 @@
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Tests shear areas
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Checks that inclined supports are rejected
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Tests the bars of circles
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
 
 import json
 import math
@@ -390,7 +391,7 @@ def test_imperfections_and_load_heights_are_not_exported() -> None:
 
 
 def test_strains_bedding_and_influence_lines_are_not_exported() -> None:
-    for kind in ("temperature", "prestress"):
+    for kind in ("temperature", "prestress", "jump"):
         load = {"type": f"beam_{kind}", "beam": "B1", "case": "default"}
         with pytest.raises(ValueError, match=f"{kind} load on beam 'B1'"):
             convert_model({**_model(), "loads": [load]})

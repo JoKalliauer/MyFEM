@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Checks springs between nodes and at beam ends, and offsets
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Uses no sliding beam ends with second-order theory, because PyNite rejects them
 
 """Springs and offset beam ends against closed forms and equivalent models."""
 
@@ -156,8 +157,12 @@ def test_springs_of_a_beam_end_equal_those_between_two_nodes(
         f"load node N2 direction=FX value=600E3 case=default\nanalysis order={order}\n"
     )
     values = {"X": (5e7, 1e5), "Y": (8e6, 4e6), "Z": (9e6, 2e6)}
+    if order == 2:
+        # PyNite rejects beam ends that slide across the axis, so these are rigid.
+        values |= {"Y": (1e12, 4e6), "Z": (1e12, 2e6)}
     at_end = " ".join(
-        f"k_start_D{axis.lower()}={move} k_start_R{axis.lower()}={turn}"
+        f"k_start_R{axis.lower()}={turn}"
+        + (f" k_start_D{axis.lower()}={move}" if move < 1e12 else "")
         for axis, (move, turn) in values.items()
     )
     between = " ".join(

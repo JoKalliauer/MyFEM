@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 04:42 CET: Claude Opus 5.6: Reads frames and load combinations of IQ 100
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Reads polynomials as derivatives
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 
 """Read the values of input files (.esw) of IQ 100 without converting them.
 
@@ -22,6 +23,9 @@ from dataclasses import dataclass, field
 _SETTINGS = 19
 _SECTION_VALUES = 57  # sizes of the section, not needed because A and I follow
 _POINT_FIELDS = 17
+# The first three values of a point load say which of the others act: those across the
+# beam and moments, those along it, and springs. The last value is a mass.
+_POINT_PARTS = {0: (4, 6, 7, 8), 1: (5, 9), 2: tuple(range(10, 16))}
 _BLOCK_HEADER = 17  # lines of a load combination before its loads
 _RECORD = 12  # lines of a load in a load combination
 _NODE, _POINT, _ACROSS, _ALONG = 1, 7, 8, 11
@@ -181,7 +185,7 @@ def read_iq100(data: bytes) -> Iq100File:
     file.across = _read_lines(reader)
     file.along = _read_lines(reader)
     _read_lines(reader)  # Distributed moments; no example with them is known.
-    file.points = [tuple(reader.numbers(_POINT_FIELDS)) for _ in range(reader.count())]
+    file.points = [_read_point(reader) for _ in range(reader.count())]
     _check_references(file)
     file.combinations = _read_combinations(reader.rest())
     return file
@@ -256,6 +260,15 @@ def _read_lines(reader: _Reader) -> list[tuple[float, ...]]:
         slope = values[1] if len(values) > 1 else 0.0
         loads.append((values[0], values[0] + slope * (end - start), start, end))
     return loads
+
+
+def _read_point(reader: _Reader) -> tuple[float, ...]:
+    """Return a point load: 3 flags, position, forces, moment, jumps, and springs."""
+    values = reader.numbers(_POINT_FIELDS)
+    for flag, places in _POINT_PARTS.items():
+        for place in places:
+            values[place] *= values[flag] != 0
+    return tuple(values)
 
 
 def _check_references(file: Iq100File) -> None:

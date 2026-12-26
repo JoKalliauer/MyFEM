@@ -26,6 +26,7 @@
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 
 """Shared validation of optional structural model fields.
 
@@ -35,7 +36,7 @@ model edited by hand is held to the same rules as an ``.mfs`` script.
 
 import math
 
-from myfem.connections import beam_ends, unsupported_connections
+from myfem.connections import ENDS, beam_ends, has_offset
 from myfem.section_shapes import shape_properties
 
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
@@ -49,6 +50,9 @@ STRAIN_LOADS = {
     "beam_temperature": ("uniform", "gradient_y", "gradient_z"),
     "beam_prestress": ("value",),
 }
+JUMP_LOAD = "beam_jump"
+# Loads that deform a beam without a force; they have no arrows on the canvas.
+IMPOSED_LOADS = (*STRAIN_LOADS, JUMP_LOAD)
 SECTION_COMPONENTS = ("N", "Vy", "Vz", "T", "My", "Mz")
 REACTION_COMPONENTS = ("FX", "FY", "FZ", "MX", "MY", "MZ")
 # Upper case: global axes; lower case: local beam axes.
@@ -225,6 +229,13 @@ def analysis_solver(data: dict[str, object]) -> str:
         raise ValueError("The analysis solver must be pynite or analytic")
     if large and solver == "pynite":
         raise ValueError("PyNite has no third-order theory. Use solver=analytic")
+    if solver == "pynite" and analysis_order(data) == 2 and (loose := _sliding(data)):
+        raise ValueError(
+            f"Beam {loose!r} has a release or a spring in Dy or Dz. PyNite leaves out "
+            "the moment of the axial force where the beam slides across its axis, "
+            "which can be on the unsafe side in second-order theory. Use "
+            "solver=analytic"
+        )
     if solver == "analytic":
         beams = data.get("beams", [])
         require_explicit_sections(
@@ -243,9 +254,17 @@ def analysis_solver(data: dict[str, object]) -> str:
                 "beams that act in tension or compression only",
             ),
             (any("section_end" in beam for beam in beams), "varying cross sections"),
+            (data.get("springs"), "springs between nodes"),
+            (any(map(has_offset, beams)), "offsets of beam ends"),
             (
-                unsupported_connections(data),
-                "springs between nodes or at beam ends, and offsets",
+                large
+                and any(beam.get(f"springs_{end}") for beam in beams for end in ENDS),
+                "springs at beam ends",
+            ),
+            (
+                large
+                and any(load["type"] == JUMP_LOAD for load in data.get("loads", [])),
+                "jumps in beams",
             ),
         ):
             if used and large:
@@ -255,6 +274,16 @@ def analysis_solver(data: dict[str, object]) -> str:
                     f"The analytical solver does not support {text}. Use solver=pynite"
                 )
     return solver
+
+
+def _sliding(data: dict[str, object]) -> str | None:
+    """Return the first beam that can slide across its axis at an end."""
+    for beam in data.get("beams", []):
+        for end in ENDS:
+            loose = {*beam.get(f"releases_{end}", []), *beam.get(f"springs_{end}", {})}
+            if loose & {"Dy", "Dz"}:
+                return beam["id"]
+    return None
 
 
 def buckling_mode_count(data: dict[str, object]) -> int:
@@ -272,6 +301,12 @@ def buckling_mode_count(data: dict[str, object]) -> int:
         require_explicit_sections(
             data.get("beams", []), data.get("sections", []), "Buckling analysis"
         )
+        if loose := _sliding(data):
+            raise ValueError(
+                f"Beam {loose!r} has a release or a spring in Dy or Dz. The buckling "
+                "analysis would leave out the moment of the axial force where the beam "
+                "slides across its axis, and critical loads could be too large"
+            )
     return count
 
 
@@ -455,21 +490,22 @@ def validate_beddings(data: dict[str, object]) -> None:
 
 
 def validate_strain_loads(data: dict[str, object]) -> None:
-    """Check temperature and prestress loads together with their beams."""
+    """Check temperature, prestress, and jump loads together with their beams."""
     beams = {beam.get("id"): beam for beam in data.get("beams", [])}
     materials = {item.get("id"): item for item in data.get("materials", [])}
     for load in data.get("loads", []):
         kind = load.get("type")
-        if kind not in STRAIN_LOADS:
+        if kind not in IMPOSED_LOADS:
             continue
-        name = "Temperature" if kind == "beam_temperature" else "Prestress"
+        name = {"beam_temperature": "Temperature", "beam_prestress": "Prestress"}.get(
+            kind, "Jump"
+        )
+        keys = STRAIN_LOADS.get(kind, ("value", "position"))
         beam = beams.get(load.get("beam"))
         if beam is None:
             raise ValueError(f"{name} load on unknown beam {load.get('beam')!r}")
-        if any(not _is_finite_number(load.get(key)) for key in STRAIN_LOADS[kind]):
-            raise TypeError(
-                f"{name} load needs finite numbers for {', '.join(STRAIN_LOADS[kind])}"
-            )
+        if any(not _is_finite_number(load.get(key)) for key in keys):
+            raise TypeError(f"{name} load needs finite numbers for {', '.join(keys)}")
         if not isinstance(load.get("case"), str):
             raise TypeError(f"{name} load must specify a string load case")
         if any(beam.get(flag, False) for flag in AXIAL_FLAGS):
@@ -484,6 +520,8 @@ def validate_strain_loads(data: dict[str, object]) -> None:
                 f"The temperature load on beam {load['beam']!r} needs alpha= in "
                 f"material {beam['material']!r}"
             )
+        if kind == JUMP_LOAD:
+            _check_jump(load, beam, data)
         require_explicit_sections([beam], data.get("sections", []), f"{name} load")
         if analysis_order(data) == 2 and analysis_solver(data) == "pynite":
             raise ValueError(
@@ -491,6 +529,27 @@ def validate_strain_loads(data: dict[str, object]) -> None:
                 "P-Delta analysis would use a wrong axial force. solver=analytic "
                 "supports them"
             )
+
+
+def _check_jump(
+    load: dict[str, object], beam: dict[str, object], data: dict[str, object]
+) -> None:
+    name = f"The jump in beam {load['beam']!r}"
+    if load.get("direction") not in LOCAL_DOFS:
+        raise ValueError(f"{name} needs a direction from {', '.join(LOCAL_DOFS)}")
+    if not 0 <= load["position"] <= beam["length"]:
+        raise ValueError(
+            f"{name} needs a position between 0 and {beam['length']:.6g} m"
+        )
+    if _analysis_options(data).get("plastic"):
+        raise ValueError("The plastic hinge analysis does not support jumps in beams")
+    if "section_end" in beam:
+        raise ValueError(f"{name} is not possible with a varying cross section")
+    if beam.get("bedding") and analysis_solver(data) == "pynite":
+        raise ValueError(
+            f"{name} is not possible with bedding in PyNite. solver=analytic "
+            "supports it"
+        )
 
 
 def validate_influence_lines(data: dict[str, object]) -> list[dict[str, object]]:

@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 01:25 CET: Claude Opus 5.6: Checks copying, moving, rotating, mirroring, and formulas
 # 2026-12-22 01:49 CET: Claude Opus 5.6: Expects inclined supports after a rotation
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 
 """Copying, moving, rotating, and mirroring in scripts, and formulas."""
 
@@ -38,6 +39,8 @@ FRAME = (
     "load distributed B1 value_start=1E4 value_end=2E4 position_start=1\n"
     "load temperature C2 uniform=20 gradient_z=30\n"
     "load prestress C1 value=1E4\n"
+    "load jump B1 direction=Ry value=0.01 position=3\n"
+    "load jump C2 direction=Dz value=0.02 position=1\n"
 )
 NODES, BEAMS = ("N1", "N2", "N3", "N4"), ("C1", "B1", "C2")
 ORIGIN = (0.0, 0.0, 0.0)

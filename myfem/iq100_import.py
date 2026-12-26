@@ -14,6 +14,7 @@
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
 # 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -22,6 +23,7 @@ Everything that MyFEM cannot take over is named in the notes of the import.
 
 import math
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from itertools import pairwise, product
 
 from myfem.iq100_reader import (
@@ -49,7 +51,7 @@ from myfem.relevant import (
     FIRST_ORDER_ONLY,
     MAX_VARIABLE_LOADS,
 )
-from myfem.script import compile_commands
+from myfem.script import compile_commands, split_beams_at_node
 from myfem.transform import local_axes
 from myfem.varying_sections import interpolate
 
@@ -68,6 +70,9 @@ Factor = float | tuple[float, float]
 _LOADS, _IMPERFECTIONS = "IQ100", "imperfections"
 # Values 5 to 10 of a point load: forces, moment, kink, and jumps across and along
 _PARTS = ("Py", "Px", "Me", "phi", "W", "U")
+# Values 11 to 16: springs to the ground along, across, and against rotation, then
+# springs in the beam across, along, and against rotation
+_GROUND, _INSIDE = slice(10, 13), slice(13, 16)
 
 
 def iq100_commands(
@@ -86,7 +91,7 @@ def iq100_commands(
         raise ValueError("The file contains no beams")
     _set_names(file)
     writer = _Writer(file, variable_loads)
-    commands = writer.commands()
+    commands = writer.with_springs(writer.commands())
     notes = list(dict.fromkeys(writer.notes))
     header = [f"# Imported from {_one_line(source)} (IQ 100)"]
     header += [f"# {note}" for note in notes]
@@ -323,6 +328,9 @@ class _Cases:
             self._names[group] = name
         return name
 
+    def has_envelopes(self) -> bool:
+        return bool(self._envelopes)
+
     def commands(self) -> list[str]:
         """Return the combinations with all cases that were used."""
         if not self._names:
@@ -335,6 +343,26 @@ class _Cases:
             command = "envelope" if name in self._envelopes else "combination"
             lines.append(f"{command} {name} {factors}")
         return lines
+
+
+@dataclass
+class _Springs:
+    """Springs at a place of a beam in N/m and N·m/rad."""
+
+    place: float
+    ground: list[float]  # Along the beam, across it, and against rotation
+    inside: list[float]  # Across the beam, along it, and against rotation
+
+
+def _add_end_springs(
+    lines: list[str], beam: str, end: str, springs: list[float]
+) -> None:
+    """Put springs between the end of a beam and its node."""
+    place = next(i for i, line in enumerate(lines) if line.startswith(f"beam {beam} "))
+    for dof, value in zip(("Dy", "Dx", "Rz"), springs, strict=True):
+        # A hinge in the same direction leaves no force for the spring.
+        if value and f"release_{end}={dof}" not in lines[place]:
+            lines[place] += f" k_{end}_{dof}={_value(value)}"
 
 
 class _Writer:
@@ -360,15 +388,18 @@ class _Writer:
         self.loads: list[str] = []
         self.areas: dict[int, float] = {}
         # Only the analytical solver knows temperature and prestress in second-order
-        # theory, but no varying cross sections.
-        self.analytic = self.second_order and not any(
+        # theory, but no varying cross sections. Jumps in bedded beams need it as well.
+        self.constant = not any(
             len(_section_places(beam, self._length(beam))) > 1
             for beam in file.beams.values()
         )
+        self.analytic = self.second_order and self.constant
         self.needs_analytic = False
+        self.bedded_jumps = False  # They need the analytical solver in any theory.
 
     def commands(self) -> list[str]:
         nodes = {i: node for i, node in enumerate(self.file.nodes, 1) if node.name}
+        self._prepare_springs()
         properties, beams = self._beams()
         lines = ["model IQ100", *properties]
         lines += [
@@ -393,11 +424,18 @@ class _Writer:
             if self.needs_analytic:
                 self.notes.append(
                     "The model uses the analytical solver, because PyNite cannot "
-                    "calculate temperature or jumps along beams with second-order theory."
+                    "calculate temperature, jumps in beams, or springs across beams "
+                    "with second-order theory."
                 )
             self.notes.append(
                 "Second-order theory: MyFEM uses it for all beams, with its own axial "
                 "forces instead of N Ⅱ of the file."
+            )
+        elif self.bedded_jumps:
+            lines.append("analysis solver=analytic")
+            self.notes.append(
+                "The model uses the analytical solver, because PyNite cannot calculate "
+                "jumps in beams with bedding."
             )
         if any(beam.vibrates for beam in self.file.beams.values()):
             self.notes.append("Not imported: harmonic vibration.")
@@ -670,11 +708,6 @@ class _Writer:
         record = self.file.points[load - 1]
         position = _value(self._place(beam, record[3]))
         parts = dict(zip(_PARTS, record[4:10], strict=True))
-        if parts["phi"] or parts["W"] or any(record[10:]):
-            self.notes.append(
-                "Not imported: jump across the beam, kink, or spring inside beam "
-                f"{beam.name}."
-            )
         forces: dict[str, list[float]] = {}
         for index, part in enumerate(("Py", "Px")):
             if parts[part]:
@@ -696,18 +729,171 @@ class _Writer:
                     f"load point {beam.name} direction={direction} "
                     f"value={_value(value * 1e3)} position={position} case={case}"
                 )
+        side = self._side(beam)
+        for part, direction, sign in (("phi", "Rz", -side), ("W", "Dy", side)):
+            if parts[part]:
+                key = point_key(number, load, part)
+                self._jump(beam, direction, sign * parts[part], position, key)
         if parts["U"]:
-            self._jump(number, beam, parts["U"], point_key(number, load, "U"))
+            key = point_key(number, load, "U")
+            if self.constant or self.second_order:
+                self._jump(beam, "Dx", parts["U"], position, key)
+            else:
+                self._prestress(number, beam, parts["U"], key)
 
-    def _jump(self, number: int, beam: Beam, jump: float, key: LoadKey) -> None:
-        """Replace a jump along the beam by a beam that is too long or too short."""
-        if self.second_order and not self.analytic:
+    def _jump(
+        self, beam: Beam, direction: str, value: float, position: str, key: LoadKey
+    ) -> None:
+        """Add a jump of a displacement or a kink."""
+        bedded = any(beam.bedding) or any(beam.rotational_bedding)
+        if self.second_order or bedded or not self.constant:
+            varying = len(_section_places(beam, self._length(beam))) > 1
+            if varying or ((self.second_order or bedded) and not self._use_analytic()):
+                self.notes.append(
+                    f"NOT IMPORTED: JUMP OR KINK IN BEAM {beam.name}. With varying "
+                    "cross sections, MyFEM cannot calculate it. With envelopes, it "
+                    "cannot calculate it in bedded beams."
+                )
+                return
+        self.loads.append(
+            f"load jump {beam.name} direction={direction} value={_value(value)} "
+            f"position={position} case={self.cases.case(key)}"
+        )
+
+    def _use_analytic(self) -> bool:
+        """Choose the analytical solver if it can calculate the model."""
+        possible = self.constant and not self.cases.has_envelopes()
+        self.needs_analytic |= possible
+        self.bedded_jumps |= possible and not self.second_order
+        return possible
+
+    def _springs(self, beam: Beam) -> list[_Springs]:
+        """Return the springs of a beam, ordered by their places."""
+        found: dict[float, _Springs] = {}
+        for load in beam.points:
+            record = self.file.points[load - 1]
+            if not any(record[10:16]):
+                continue
+            place = self._place(beam, record[3])
+            place = 0.0 if place < 1e-5 * self._length(beam) else place
+            springs = found.setdefault(place, _Springs(place, [0.0] * 3, [0.0] * 3))
+            for total, values in (
+                (springs.ground, record[_GROUND]),
+                (springs.inside, record[_INSIDE]),
+            ):
+                for index, value in enumerate(values):
+                    total[index] += value * 1e3
+        return [found[place] for place in sorted(found)]
+
+    def _prepare_springs(self) -> None:
+        """Choose the solver for springs across beams in second-order theory."""
+        for beam in self.file.beams.values():
+            if not self.second_order or not any(
+                s.inside[0] for s in self._springs(beam)
+            ):
+                continue
+            if self._use_analytic():
+                self.notes.append(
+                    f"A spring in beam {beam.name} acts across the beam. In MyFEM, it "
+                    "turns with the beam; in IQ 100, it keeps its direction. With "
+                    "second-order theory, the results differ."
+                )
+            else:
+                raise ValueError(
+                    f"Beam {beam.name} has a spring across the beam. With varying cross "
+                    "sections, MyFEM cannot calculate it with second-order theory"
+                )
+
+    def with_springs(self, lines: list[str]) -> list[str]:
+        """Divide the beams at the springs inside them, and add the springs."""
+        for beam in self.file.beams.values():
+            length, part = self._length(beam), beam.name
+            first, last = self._nodes(beam)
+            (dx, dy), parts = self._axis(beam), []
+            for springs in self._springs(beam):
+                place = springs.place
+                if place in (0.0, length):
+                    end, node = ("end", last) if place else ("start", first)
+                    _add_end_springs(lines, part, end, springs.inside)
+                    self._add_ground(lines, beam, node.name, springs.ground)
+                    continue
+                used = {line.split()[1] for line in lines if line.startswith("node ")}
+                node = f"{beam.name}_{len(parts) + 1}"
+                while node in used:
+                    node += "_"
+                share = place / length
+                x, y = first.x + share * dx, first.y + share * dy
+                before = {line.split()[1] for line in lines if line.startswith("beam ")}
+                command = f"node {node} x={_value(x)} y={_value(y)}"
+                text = split_beams_at_node("\n".join(lines), command, [part])
+                lines = text.split("\n")
+                names = [line.split()[1] for line in lines if line.startswith("beam ")]
+                left, part = (name for name in names if name not in before)
+                parts.append(left)
+                _add_end_springs(lines, left, "end", springs.inside)
+                self._add_ground(lines, beam, node, springs.ground)
+            if parts:
+                self.notes.append(
+                    f"Beam {beam.name} has springs, so it became the beams "
+                    f"{', '.join([*parts, part])}."
+                )
+        return lines
+
+    def _add_ground(
+        self, lines: list[str], beam: Beam, node: str, springs: list[float]
+    ) -> None:
+        """Support a node by springs along and across a beam, and against rotation."""
+        if not any(springs):
+            return
+        along, across, turning = springs
+        dx, dy = self._axis(beam)
+        angle = math.atan2(dy, dx)
+        turns = angle / (math.pi / 2)
+        square = abs(turns - round(turns)) < 1e-9
+        if square and round(turns) % 2:
+            along, across = across, along
+        place = next(
+            (i for i, line in enumerate(lines) if line.startswith(f"support {node} ")),
+            None,
+        )
+        hinged = any(
+            line.startswith("beam ")
+            and any(
+                line.split()[place] == node and f"release_{end}=Rz" in line
+                for place, end in ((2, "start"), (3, "end"))
+            )
+            for line in lines
+        )
+        hinged |= any(
+            line.startswith(f"node {node} ") and "hinge=true" in line for line in lines
+        )
+        crossed = place is not None and not square and (along or across)
+        if crossed or (turning and hinged):
             self.notes.append(
-                f"NOT IMPORTED: JUMP ALONG BEAM {beam.name}. With varying cross "
-                "sections, MyFEM only calculates it with first-order theory."
+                f"NOT IMPORTED: THE SPRING TO THE GROUND at the end of beam {beam.name}, "
+                "because the node has a hinge or another support."
             )
             return
-        self.needs_analytic = True
+        support = {"DX": "false", "DY": "false", "RZ": "false"}
+        if place is not None:
+            support |= dict(item.split("=") for item in lines[place].split()[2:])
+        elif not square and (along or across):
+            support["rotate_RZ"] = _value(angle)
+        for dof, value in (("DX", along), ("DY", across), ("RZ", turning)):
+            if value and support[dof] == "false":
+                key = f"k_{dof}"
+                support[key] = _value(float(support.get(key, 0.0)) + value)
+        line = " ".join(["support", node, *(f"{k}={v}" for k, v in support.items())])
+        if place is not None:
+            lines[place] = line
+            return
+        last = max(
+            i for i, text in enumerate(lines) if text.startswith(("beam ", "support "))
+        )
+        lines.insert(last + 1, line)
+
+    def _prestress(self, number: int, beam: Beam, jump: float, key: LoadKey) -> None:
+        """Replace a jump along the beam by a beam that is too long or too short."""
         force = -beam.modulus * 1e3 * self.areas[number] * jump / self._length(beam)
         self.loads.append(
             f"load prestress {beam.name} value={_value(force)} "

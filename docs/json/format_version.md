@@ -32,7 +32,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-26_19-40"
+"format_version": "0.3.2026-12-26_20-03"
 ```
 
 | Type | Required | Default |
@@ -82,5 +82,6 @@ value `axes` draws positive shear forces along the local axis. Version
 `0.3.2026-12-26_16-06` adds the value 3 (third-order theory) to `order` of `analysis`. Version
 `0.3.2026-12-26_16-22` changes only the program, not the format. Version
 `0.3.2026-12-26_16-31` changes the results of PyNite where a node lies on a beam without being one of its ends: they are no longer connected. The format did not change. Version
-`0.3.2026-12-26_19-40` lists the governing loads of each beam in the results of envelopes. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+`0.3.2026-12-26_19-40` lists the governing loads of each beam in the results of envelopes. Version
+`0.3.2026-12-26_20-03` adds the load type `beam_jump` for jumps and kinks in beams. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

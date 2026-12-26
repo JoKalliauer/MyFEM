@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12-25
 Last Changes:
 2026-12-25 21:51 CET: Claude Opus 5.6: Documented springs between two nodes
+2026-12-26 20:03 CET: Claude Opus 5.6: Explains beam ends that slide across the axis in second-order theory
 )
 
 # `spring`
@@ -37,7 +38,10 @@ spring S1 N2 N3 k_DX=1E8 k_DZ=5E6 k_RY=2E6
 * At a [hinged node](node.md#hinged-nodes), only springs without a moment are possible.
 * The results list the forces that the second node exerts on the first one, along the
   global axes.
-* Second-order and buckling analysis include the forces of the springs.
+* Second-order and buckling analysis include the forces of the springs. **They leave out the moment
+  of the axial force if a spring lets two nodes at the same place move sideways** (`N` times the
+  distance that arises). This can be on the unsafe side. For a joint in a beam, use a
+  [spring at the beam end](beam.md#springs-at-the-beam-ends) with `solver=analytic` instead.
 * Springs act in tension and compression. For springs to the ground, use
   [`support`](support.md); for springs in the hinge of a beam, use
   [`beam`](beam.md#springs-at-the-beam-ends).

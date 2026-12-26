@@ -24,6 +24,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 2026-12-26 19:40 CET: Claude Opus 5.6: Explains the direction of V in second-order theory
+2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -173,3 +174,16 @@ the side in the direction of the local axis is warmer, so the beam bulges toward
 it. Prestress is a positive tension. Bedding pressure
 is positive where the beam moves along the positive axis named with it, and the
 moment of a bedding against rotation where the beam turns in the positive sense.
+
+## Jumps and kinks
+
+A [jump](mfs/load.md#load-jump) is the displacement or rotation of the part of the beam behind
+the place minus that of the part before it. "Behind" means towards the end node. Its axes are the
+local axes of the beam:
+
+* `Dx` positive: a gap opens, so a clamped beam gets compression.
+* `Dy`, `Dz` positive: the rear part moves along the positive local axis.
+* `Rx`, `Ry`, `Rz` positive: the rear part turns about the positive local axis by the right-hand rule.
+
+With second-order theory, a jump `Dz` changes the moment `My` by `-N * Dz`, and a jump `Dy`
+changes `Mz` by `N * Dy`, where `N` is positive in tension.

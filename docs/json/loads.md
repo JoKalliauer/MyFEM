@@ -8,6 +8,7 @@ Last Changes:
 2026-12-22 00:06 CET: Claude Opus 5.6: Documents the load height
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
+2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 )
 
 # `loads`
@@ -50,3 +51,12 @@ Temperature and prestress loads act on a whole beam; all fields are required:
 ```
 
 See [`load temperature`](../mfs/load.md#load-temperature).
+
+A jump moves or turns the part of a beam behind `position` (m). `direction` is a local axis;
+`value` uses m for `Dx`, `Dy`, `Dz` and rad for `Rx`, `Ry`, `Rz`:
+
+```json
+{"type":"beam_jump","beam":"B1","direction":"Ry","value":0.01,"position":2.0,"case":"default"}
+```
+
+See [`load jump`](../mfs/load.md#load-jump).

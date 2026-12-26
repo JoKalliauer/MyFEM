@@ -49,6 +49,7 @@
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Iterates axial forces in second-order theory and corrects moments behind loads
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 # 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -79,7 +80,7 @@ from myfem.section_shapes import section_warnings
 from myfem.stages import stage_warnings, validate_stages, with_stage_models
 from myfem.structural_options import (
     ELASTIC_MODULI,
-    STRAIN_LOADS,
+    IMPOSED_LOADS,
     analysis_order,
     analysis_solver,
     buckling_mode_count,
@@ -1080,6 +1081,115 @@ def _imposed(beam_id: str, combination_id: str, section) -> np.ndarray:
     return total
 
 
+def _saint_venant(part) -> np.ndarray:
+    """Return the elastic stiffness of an element whose twist changes linearly."""
+    section, modulus, length = part.section, part.material.E, part.L()
+    bending = modulus * section.Iy, modulus * section.Iz
+    matrix = _elastic_matrix(
+        length, modulus * section.A, bending, (0.0, 0.0), _shear_ratios(part)
+    )
+    torsion = part.material.G * section.J / length
+    matrix[np.ix_([3, 9], [3, 9])] += torsion * np.array([[1, -1], [-1, 1]])
+    return matrix
+
+
+def _jump_motion(load: dict, distance: float) -> np.ndarray:
+    """Return the local motion that a jump causes at a distance behind it.
+
+    The part behind the jump moves like a rigid body.
+    """
+    motion = np.zeros(6)
+    index = LOCAL_DOFS.index(load["direction"])
+    motion[index] = load["value"]
+    if index == 4:
+        motion[2] = -load["value"] * distance
+    elif index == 5:
+        motion[1] = load["value"] * distance
+    return motion
+
+
+def _jump_forces(part, load: dict, position: float) -> np.ndarray:
+    """Return the end forces that would cause a jump at a position of an element."""
+    ends = np.zeros(14)
+    ends[6:12] = _jump_motion(load, part.L() - position)
+    return _saint_venant(part) @ ends
+
+
+def _jumps(beam_id: str, combination_id: str) -> list[tuple[dict, float]]:
+    """Return the jumps in a beam with their factors in a load combination."""
+    found = [
+        load
+        for load in MODEL_DATA["loads"]
+        if load["type"] == "beam_jump" and load["beam"] == beam_id
+    ]
+    if not found:
+        return []
+    cases = _record("load_combinations", combination_id)["cases"]
+    return [(load, cases.get(load["case"], 0.0)) for load in found]
+
+
+def _jump_change(
+    member, beam_id: str, position: float, combination_id: str
+) -> np.ndarray:
+    """Return what PyNite's N, Vy, Vz, T, My, and Mz lack because of jumps.
+
+    PyNite only knows the equivalent end loads of the whole beam, so its forces
+    belong to the total deformation. Signs are those of the results, with tension
+    positive.
+    """
+    change = np.zeros(6)
+    jumps = _jumps(beam_id, combination_id)
+    if not jumps:
+        return change
+    whole = member.model.members[beam_id]
+    if member is not whole:
+        nodes = whole.i_node, member.i_node
+        first, second = (np.array([node.X, node.Y, node.Z]) for node in nodes)
+        position += float(np.linalg.norm(second - first))
+    for load, factor in jumps:
+        change += factor * _jump_forces(whole, load, load["position"])[:6]
+    change[4] += position * change[2]
+    change[5] -= position * change[1]
+    return change
+
+
+def _deflection(
+    member, beam_id: str, direction: str, position: float, combination_id: str
+) -> float:
+    """Return the displacement of a beam along a local axis, with its jumps."""
+    value = float(member.deflection(direction, position, combination_id))
+    row = ("dx", "dy", "dz").index(direction)
+    for load, factor in _jumps(beam_id, combination_id):
+        ends = np.zeros(14)
+        ends[6:12] = _jump_motion(load, member.L() - load["position"])
+        value -= factor * float((_Superposition._motion(member, position) @ ends)[row])
+        if position > load["position"]:
+            behind = _jump_motion(load, position - load["position"])
+            value += factor * float(behind[row])
+    return value
+
+
+def _deflection_extremes(
+    member, beam_id: str, direction: str, combination_id: str
+) -> tuple[float, float]:
+    """Return the largest and smallest displacement of a beam along a local axis."""
+    jumps = _jumps(beam_id, combination_id)
+    if not jumps:
+        return (
+            float(member.max_deflection(direction, combination_id)),
+            float(member.min_deflection(direction, combination_id)),
+        )
+    length = member.L()
+    places = {float(place) for place in np.linspace(0, length, 201)}
+    for load, _ in jumps:
+        places |= {load["position"], min(load["position"] + 1e-9 * length, length)}
+    values = [
+        _deflection(member, beam_id, direction, place, combination_id)
+        for place in places
+    ]
+    return max(values), min(values)
+
+
 def _section_of(member, position: float):
     """Return the section of the element at a position of a beam or element."""
     if getattr(member, "sub_members", None):
@@ -1090,7 +1200,8 @@ def _section_of(member, position: float):
 def _axial(member, beam_id: str, position: float, combination_id: str) -> float:
     """Return the axial force in PyNite's convention (compression is positive)."""
     imposed = _imposed(beam_id, combination_id, _section_of(member, position))
-    return float(member.axial(position, combination_id) + imposed[0])
+    jump = _jump_change(member, beam_id, position, combination_id)[0]
+    return float(member.axial(position, combination_id) + imposed[0] - jump)
 
 
 def _moment(
@@ -1099,6 +1210,8 @@ def _moment(
     """Return the bending moment in PyNite's convention."""
     imposed = _imposed(beam_id, combination_id, _section_of(member, position))
     shift = -imposed[1] if direction == "My" else imposed[2]
+    jump = _jump_change(member, beam_id, position, combination_id)
+    shift += jump[4] if direction == "My" else -jump[5]
     return float(member.moment(direction, position, combination_id) + shift)
 
 
@@ -1119,6 +1232,9 @@ def _internal_force(
     if name == "N":
         axial = _axial(member, beam_id, position, combination_id)
         return -_axial_sign() * (axial - spread)
+    if name in ("Vy", "Vz", "T"):
+        jump = _jump_change(member, beam_id, position, combination_id)
+        spread += float(jump[("N", "Vy", "Vz", "T").index(name)])
     if name in ("Vy", "Vz"):
         return spread - float(member.shear(f"F{name[1]}", position, combination_id))
     if name == "T":
@@ -1156,7 +1272,7 @@ def _internal_extremes(
     # largest moments of second-order theory too small.
     deformed = member.model.solution == "P-Delta" and name in ("My", "Mz")
     varying = beam.get("section_table") and imposed.any()
-    if beam.get("bedding") or varying or deformed:
+    if beam.get("bedding") or varying or deformed or _jumps(beam_id, combination_id):
         nodes = [position for position, _ in _nodes_along(member.model, beam_id)]
         # Steps between the elements hide the exact extremes, so look at 200 places.
         steps = int(np.ceil(200 / (len(nodes) - 1)))
@@ -1327,6 +1443,23 @@ def build_model(
             steps.append((member.L(), before))
             for position, values in steps:
                 for direction, value in zip(("Fx", "My", "Mz"), values):
+                    if value:
+                        model.add_member_pt_load(
+                            load["beam"],
+                            direction,
+                            float(value),
+                            position,
+                            case=load["case"],
+                        )
+        elif load["type"] == "beam_jump":
+            # End loads that deform the beam like the jump; _jump_change and
+            # _deflection correct the results.
+            member = model.members[load["beam"]]
+            forces = _jump_forces(member, load, load["position"])
+            for position, first in ((0.0, 0), (member.L(), 6)):
+                for direction, value in zip(
+                    ("Fx", "Fy", "Fz", "Mx", "My", "Mz"), forces[first : first + 6]
+                ):
                     if value:
                         model.add_member_pt_load(
                             load["beam"],
@@ -2096,16 +2229,7 @@ class _Superposition:
         # Without warping, the twist changes linearly along an element.
         warping = [unknown for *_, unknowns in self.elements for unknown in unknowns[12:14]]
         free = free[~np.isin(free, warping)]
-        self.stiffness = []
-        for _, part, *_ in self.elements:
-            section, modulus, length = part.section, part.material.E, part.L()
-            bending = modulus * section.Iy, modulus * section.Iz
-            matrix = _elastic_matrix(
-                length, modulus * section.A, bending, (0.0, 0.0), _shear_ratios(part)
-            )
-            torsion = part.material.G * section.J / length
-            matrix[np.ix_([3, 9], [3, 9])] += torsion * np.array([[1, -1], [-1, 1]])
-            self.stiffness.append(matrix)
+        self.stiffness = [_saint_venant(part) for _, part, *_ in self.elements]
 
         self.columns: dict[str, list[int]] = {}
         wanted = {
@@ -2131,6 +2255,8 @@ class _Superposition:
         # start, end, local forces per length at both) by element.
         self.points: list[list[tuple]] = [[] for _ in self.elements]
         self.spreads: list[list[tuple]] = [[] for _ in self.elements]
+        # Jumps (column, load, place) by element
+        self.jumps: list[list[tuple]] = [[] for _ in self.elements]
         forces = np.zeros((self.count, self.size))
         self._add_loads(forces)
         self.nodal = forces.copy()
@@ -2195,6 +2321,11 @@ class _Superposition:
                     weight = load["factor"] * part.material.rho * part.section.A
                     vector = self._local(part, load["direction"])[:3] * weight
                     self.spreads[index].append((column, 0.0, part.L(), vector, vector))
+            elif load["type"] == "beam_jump":
+                index, place = self._located(load["beam"], load["position"])
+                forces_here = _jump_forces(self.elements[index][1], load, place)
+                self.fixed[index][:, column] += forces_here
+                self.jumps[index].append((column, load, place))
             else:
                 for index in self.of_beam[load["beam"]]:
                     part = self.elements[index][1]
@@ -2215,14 +2346,19 @@ class _Superposition:
         vector = self._direction(name)
         return vector if name[1].islower() else part.T()[:6, :6] @ vector
 
-    def _add_point(
-        self, column: int, beam_id: str, position: float, direction: str, value: float
-    ) -> None:
+    def _located(self, beam_id: str, position: float) -> tuple[int, float]:
+        """Return the element at a position of a beam, and the place in it."""
         for index in self.of_beam[beam_id]:
             _, part, offset, *_ = self.elements[index]
             if position <= offset + part.L() * (1 + 1e-9):
                 break
-        place = min(max(position - offset, 0.0), part.L())
+        return index, min(max(position - offset, 0.0), part.L())
+
+    def _add_point(
+        self, column: int, beam_id: str, position: float, direction: str, value: float
+    ) -> None:
+        index, place = self._located(beam_id, position)
+        part = self.elements[index][1]
         self.points[index].append((column, place, self._local(part, direction) * value))
 
     def _add_spread(self, column: int, load: dict) -> None:
@@ -2323,12 +2459,17 @@ class _Superposition:
 
     def deflections(self, beam: dict, position: float) -> np.ndarray:
         """Return the displacements along the local axes (rows)."""
-        for index in self.of_beam[beam["id"]]:
-            _, part, offset, transformation, unknowns = self.elements[index]
-            if position <= offset + part.L() * (1 + 1e-9):
-                break
-        place = min(max(position - offset, 0.0), part.L())
-        return self._motion(part, place)[:3] @ (transformation @ self.moved[unknowns])
+        index, place = self._located(beam["id"], position)
+        _, part, _, transformation, unknowns = self.elements[index]
+        motion = self._motion(part, place)[:3]
+        result = motion @ (transformation @ self.moved[unknowns])
+        for column, load, start in self.jumps[index]:
+            ends = np.zeros(14)
+            ends[6:12] = _jump_motion(load, part.L() - start)
+            result[:, column] -= motion @ ends
+            if place > start:
+                result[:, column] += _jump_motion(load, place - start)[:3]
+        return result
 
     def reactions(self, support: dict) -> np.ndarray:
         """Return the forces and moments (rows) along the axes of a support."""
@@ -4068,9 +4209,8 @@ def _result_scales(model: FEModel3D) -> dict[str, float]:
                 )
             for direction in ("dx", "dy", "dz"):
                 length_values.extend(
-                    (
-                        pynite_beam.max_deflection(direction, combination_id),
-                        pynite_beam.min_deflection(direction, combination_id),
+                    _deflection_extremes(
+                        pynite_beam, beam_data["id"], direction, combination_id
                     )
                 )
 
@@ -4264,17 +4404,23 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                     "material or section properties were assumed."
                 )
             else:
-                print(
-                    f"  dz max: {_format_result(pynite_beam.max_deflection('dz', combination_id), scales['length'], 0.001)} mm"
-                )
-                print(
-                    f"  dy max/min: {_format_result(pynite_beam.max_deflection('dy', combination_id), scales['length'], 0.001)} / "
-                    f"{_format_result(pynite_beam.min_deflection('dy', combination_id), scales['length'], 0.001)} mm"
-                )
+                texts = [
+                    [
+                        _format_result(value, scales["length"], 0.001)
+                        for value in _deflection_extremes(
+                            pynite_beam, beam_id, name, combination_id
+                        )
+                    ]
+                    for name in ("dz", "dy")
+                ]
+                print(f"  dz max: {texts[0][0]} mm")
+                print(f"  dy max/min: {texts[1][0]} / {texts[1][1]} mm")
                 shape = []
                 for position in (index / 20 for index in range(21)):
                     local = [
-                        pynite_beam.deflection(name, length * position, combination_id)
+                        _deflection(
+                            pynite_beam, beam_id, name, length * position, combination_id
+                        )
                         for name in ("dx", "dy", "dz")
                     ]
                     moved = [
@@ -4535,7 +4681,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
             validate_distributed_load(load)
         elif load_type == "self_weight":
             validate_self_weight(load, beams, data.get("sections", []))
-        elif load_type in STRAIN_LOADS:
+        elif load_type in IMPOSED_LOADS:
             pass  # validate_strain_loads checks these with their materials.
         else:
             raise ValueError(f"Unsupported load type: {load_type!r}")

@@ -19,6 +19,7 @@ Last Changes:
 2026-12-26 15:48 CET: Claude Opus 5.6: Describes repeated axial forces and nodes on beams
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
+2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
 )
 
 # `analysis`
@@ -100,7 +101,7 @@ MyFEM always uses its own solver.
 * Results of load cases cannot be added, as with `order=2`.
 * There are no formulas in the result file.
 * Not supported, in addition to the [limits of the analytical solver](#analytical-solver): bedding
-  against rotation, and point loads at a released end of a beam. Exports to IQ 100 and STIFF need
+  against rotation, springs at beam ends, jumps and kinks, and point loads at a released end of a beam. Exports to IQ 100 and STIFF need
   `order=1` or `order=2`.
 
 ## Analytical solver
@@ -128,13 +129,14 @@ A new part starts at every point load and at the ends of distributed loads.
   one. If the axial force has little influence, the formula is a polynomial that agrees
   within the printed accuracy. If it varies, there is no elementary formula
   for the bending moments; the values are still calculated.
-* With `order=2`, temperature and prestress are possible, unlike with PyNite.
-* Shear deformation, bedding, springs, releases, inclined supports, and prescribed
-  displacements are supported.
+* With `order=2`, temperature, prestress, [jumps and kinks](load.md#load-jump), and beam ends that
+  [slide across the axis](beam.md#springs-at-the-beam-ends) are possible, unlike with PyNite.
+* Shear deformation, bedding, supports with springs, springs at beam ends, releases, inclined supports,
+  and prescribed displacements are supported.
 * Beams beyond the critical load are rejected.
 * Not supported: envelopes, imperfections, influence lines, buckling modes, natural frequencies, plastic
-  hinges, beams that act in tension or compression only, varying cross sections, and
-  the assumed default section. MyFEM then names the reason and does not calculate.
+  hinges, beams that act in tension or compression only, varying cross sections, springs between
+  nodes, offsets of beam ends, and the assumed default section. MyFEM then names the reason and does not calculate.
 
 "Exact" refers to the beam theory with its assumptions, not to the real structure.
 

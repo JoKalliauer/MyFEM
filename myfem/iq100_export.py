@@ -14,6 +14,7 @@
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Lets other exports use the file names
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -36,7 +37,7 @@ from myfem.beam_results import CombinationResult
 from myfem.connections import unsupported_connections
 from myfem.distributed_loads import with_global_loads
 from myfem.node_hinges import with_node_hinges
-from myfem.structural_options import analysis_order
+from myfem.structural_options import IMPOSED_LOADS, analysis_order
 
 _TOLERANCE = 1e-9
 _NAME_LENGTH = 8
@@ -221,7 +222,7 @@ def _reject_unsupported(
     in_plane = ("FX", f"F{plane.up.upper()}", f"M{plane.rotation}")
     for load in model["loads"]:
         kind = load["type"]
-        if kind in ("beam_temperature", "beam_prestress"):
+        if kind in IMPOSED_LOADS:
             found.append(f"{kind.removeprefix('beam_')} of beam {load['beam']!r}")
         elif load["direction"] not in in_plane:
             target = load.get("beam", load.get("node", "all beams"))

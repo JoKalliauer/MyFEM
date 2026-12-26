@@ -71,6 +71,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 
 import json
 import math
@@ -2850,20 +2851,27 @@ def test_strain_load_dialog_and_labels(
     material = compile_commands(window.script_editor.toPlainText())["materials"][0]
     assert material["alpha"] == pytest.approx(1.2e-5)
 
-    for kind in ("temperature", "prestress"):
+    for kind in ("temperature", "prestress", "jump"):
 
         def add(dialog: QDialog, kind: str = kind) -> QDialog.DialogCode:
             load_type = dialog.findChild(QComboBox, "load_type")
             load_type.setCurrentIndex(load_type.findData(kind))
             if kind == "temperature":
                 dialog.findChild(QDoubleSpinBox, "load_value_end").setValue(50)
+            if kind == "jump":
+                direction = dialog.findChild(QComboBox, "load_direction")
+                # A plane model offers only the directions in its plane.
+                choices = [direction.itemText(i) for i in range(direction.count())]
+                assert choices == ["Ry", "Dz", "Dx"]
+                dialog.findChild(QDoubleSpinBox, "load_position_start").setValue(1)
             return QDialog.DialogCode.Accepted
 
         monkeypatch.setattr(QDialog, "exec", add)
         window.add_load()
-    assert window.script_editor.toPlainText().splitlines()[-2:] == [
+    assert window.script_editor.toPlainText().splitlines()[-3:] == [
         "load temperature B1 uniform=30 gradient_z=50",
         "load prestress B1 value=10000",
+        "load jump B1 direction=Ry value=0.01 position=1",
     ]
     assert _shape_items(window) == ["strain_label"]
     _close(window)

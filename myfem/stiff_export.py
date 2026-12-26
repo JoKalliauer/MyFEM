@@ -8,6 +8,7 @@
 # 2026-12-26 11:45 CET: Claude Opus 5.6: Writes input files for STIFF
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
 
 """Write plane models as input files (.xlsx) for STIFF 2D of TU Munich.
 
@@ -37,7 +38,7 @@ from myfem.stiff_format import (
     THEORY,
     titles,
 )
-from myfem.structural_options import analysis_order
+from myfem.structural_options import JUMP_LOAD, analysis_order
 from myfem.xlsx import Sheet, write_xlsx
 
 _KILO = 1000.0
@@ -161,6 +162,10 @@ class _Writer:
         _refuse(model.get("imperfections"), "Imperfections are not exported.")
         _refuse(model.get("stages"), "Construction stages are not exported.")
         _refuse(model.get("springs"), "Springs between nodes are not exported.")
+        _refuse(
+            any(load["type"] == JUMP_LOAD for load in model["loads"]),
+            "Jumps and kinks in beams are not exported.",
+        )
         _refuse(
             model.get("analysis", {}).get("plastic"), "Plastic hinges are not exported."
         )

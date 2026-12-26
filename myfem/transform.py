@@ -14,6 +14,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 
 """Copy, move, rotate, and mirror nodes and beams of an ``.mfs`` script.
 
@@ -592,8 +593,18 @@ class _Transformer:
                     ),
                 ]
             ]
-        axes = self.axes(tokens[2]) if kind in ("point", "distributed") else None
         options = dict(token.split("=", 1) for token in tokens[3:])
+        if kind == "jump":
+            name = options["direction"]
+            old, new = self.axes(tokens[2]), self.axes(tokens[2], motion)
+            turned = motion.turned if name[0] == "D" else motion.turned_axial
+            moved = turned(old["xyz".index(name[1])])
+            parts = [
+                (f"{name[0]}{letter}", _dot(moved, axis))
+                for letter, axis in zip("xyz", new, strict=True)
+            ]
+            return _load_parts(tokens, [part for part in parts if abs(part[1]) > 1e-12])
+        axes = self.axes(tokens[2]) if kind in ("point", "distributed") else None
         if options.get("direction") in ("Fy", "Fz"):
             # Like gradients, local loads belong to the beam.
             return _turned_local_load(
@@ -754,7 +765,7 @@ def scale_objects(
         if len(tokens) >= 2 and tokens[0] == "node" and tokens[1] in moving:
             changed = work.node_command(tokens, tokens[1], places[tokens[1]])
         elif len(tokens) >= 3 and (
-            (tokens[0] == "load" and tokens[1] in ("point", "distributed"))
+            (tokens[0] == "load" and tokens[1] in ("point", "distributed", "jump"))
             or tokens[:2] == ["influence", "section"]
         ):
             old, new = lengths.get(tokens[2], (1.0, 1.0))

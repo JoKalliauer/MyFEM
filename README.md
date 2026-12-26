@@ -62,6 +62,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
+2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 -->
 
 # MyFEM
@@ -591,7 +592,7 @@ file with `analysis order=2`:
 
 Comments in the new file say why each combination of an envelope was selected and what was left
 out. Second-order theory can make other combinations govern, so leave a margin or compare with
-more of them. Temperature and prestress need first-order theory and prevent the export.
+more of them. Temperature, prestress, and jumps in beams prevent the export.
 
 In an IQ 100 example with eight such loads, 10 selected combinations gave the same largest and
 smallest `N`, `V`, and `M` of every beam as all 256. Between the places of these extremes, the
@@ -615,7 +616,7 @@ in the x-z or x-y plane.
 
 MyFEM refuses to export what would be lost: loads out of the plane, inclined supports, other
 releases than hinges, beams that act in tension or compression only, bedding, temperature,
-prestress, springs between nodes or at beam ends, offsets, imperfections, and construction stages.
+prestress, jumps and kinks in beams, springs between nodes or at beam ends, offsets, imperfections, and construction stages.
 
 The layout of the files is not documented by IQ 100. In a test frame, both programs gave the
 same first-order results. With second-order theory, moments and displacements differed by
@@ -629,9 +630,14 @@ comments at the top of the script.
 
 * Imported are nodes, beams with `E`, `A`, `I`, and shear stiffness, hinges, supports with
   springs and prescribed displacements, all loads on nodes and beams, constant bedding across
-  beams and against rotation, temperature, and jumps along a beam. With second-order theory,
-  temperature and jumps make the model use the [analytical solver](./docs/mfs/analysis.md#analytical-solver);
-  they are left out, with a note, if a cross section also varies.
+  beams and against rotation, temperature, and [jumps and kinks](./docs/mfs/load.md#load-jump) in
+  beams. With second-order theory, temperature and jumps make the model use the
+  [analytical solver](./docs/mfs/analysis.md#analytical-solver); they are left out, with a note, if a
+  cross section also varies.
+* Springs inside a beam divide it into several beams, named in a note. Springs in the beam become
+  [springs at a beam end](./docs/mfs/beam.md#springs-at-the-beam-ends), springs to the ground become supports.
+  A spring across the beam turns with the beam in MyFEM and keeps its direction in IQ 100, so
+  the results differ with second-order theory.
 * Every load combination keeps its factors. Loads of the type **eventuell** act or are absent, and
   loads of the type **Wechsellast** act in both directions. MyFEM finds the extreme values of any
   number of such loads with an [`envelope`](./docs/mfs/envelope.md). With second-order theory, it
@@ -647,9 +653,9 @@ comments at the top of the script.
 * Very large areas, often used for rigid beams, are reduced to a value that is still rigid.
 
 Not imported are factors of prescribed
-displacements, jumps across a beam, kinks, springs inside beams, bedding that varies along a
-beam, strain differences of beams with varying height, harmonic vibration, and, with second-order theory, temperature and jumps along
-beams with a varying section.
+displacements, bedding that varies along a beam, strain differences of beams with varying height,
+harmonic vibration, jumps across and kinks in beams with a varying section, and, with second-order
+theory, temperature and all jumps in models with a varying section.
 
 In the examples of IQ 100, both programs gave the same first-order results, unless the import
 had reported something as not imported. With second-order theory, IQ 100 uses
@@ -678,7 +684,7 @@ then 0. Opening the file directly in Excel shows only its tables.
 
 MyFEM refuses to export what would be lost: loads out of the plane, other releases than hinges,
 beams that act in tension or compression only, springs between nodes or at beam ends, offsets,
-varying sections, imperfections, plastic hinges, construction stages, and envelopes. STIFF ignores loads that vary
+jumps and kinks in beams, varying sections, imperfections, plastic hinges, construction stages, and envelopes. STIFF ignores loads that vary
 along a beam and temperature in second-order theory, and has no shear strains or bedding there, so
 these are refused, too.
 

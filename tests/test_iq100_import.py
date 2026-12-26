@@ -14,6 +14,7 @@
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
 # 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
+# 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 
 """Test the import of plane frames from IQ 100.
 
@@ -392,10 +393,71 @@ def test_jump_along_a_beam_agrees_with_iq100(tmp_path: Path) -> None:
     point = lines.index("1.25") - 3
     assert lines[point + 5] == "-1"
     lines[point + 5], lines[point + 9] = "0", "0.001"
-    text, notes = iq100_commands("\r\n".join(lines).encode("cp1252"), "a.esw")
-    assert any("load prestress" in note for note in notes)
+    text, _ = iq100_commands("\r\n".join(lines).encode("cp1252"), "a.esw")
+    assert "load jump AB direction=Dx value=0.001 position=1.25" in text
     diagrams = _calculate(text, tmp_path / "a").diagrams["AB"]
     assert diagrams["N"][0][1] == pytest.approx(-210, abs=0.01)
+
+
+def _with_entries(script: str, entries: dict[float, tuple[int, float]]) -> bytes:
+    """Write entries inside beam AB: place, number of the value (from 0), and value."""
+    for place in entries:
+        script += f"load point AB direction=FX value=1 position={place} case=default\n"
+    axial = -2000.0 if "order=2" in script else 0.0
+    lines = _export(script, axial).decode("cp1252").split("\r\n")
+    for place, (index, value) in entries.items():
+        first = lines.index(str(place)) - 3
+        lines[first : first + 17] = ["1", "1", "1", str(place), *["0"] * 13]
+        lines[first + index] = str(value)
+    return "\r\n".join(lines).encode("cp1252")
+
+
+def test_kink_jump_and_springs_in_a_beam_agree_with_iq100(tmp_path: Path) -> None:
+    script = f"{_BEAM}{_CLAMPED}{_CLAMPED.replace(' A ', ' B ')}"
+    # A kink, a jump across the beam, a spring to the ground, and one against rotation
+    entries = {1.25: (7, 0.01), 2.25: (8, 0.02), 3.25: (11, 3000), 4.25: (15, 20000)}
+    text, notes = iq100_commands(_with_entries(script, entries), "a.esw")
+    assert not any("not imported" in note.lower() for note in notes)
+    first, middle, last = _calculate(text, tmp_path / "a").diagrams.values()
+    assert first["Mz"][0][1] == pytest.approx(-31.9473, abs=0.011)
+    assert last["Mz"][-1][1] == pytest.approx(-61.7688, abs=0.011)
+    assert abs(first["Vy"][0][1]) == pytest.approx(11.8819, abs=0.011)
+    assert abs(middle["Vy"][0][1]) == pytest.approx(5.02543, abs=0.011)
+
+
+def test_kink_and_jump_with_second_order_theory_agree_with_iq100(
+    tmp_path: Path,
+) -> None:
+    script = (
+        f"{_BEAM}{_CLAMPED}support B DX=false DZ=true RY=true\n"
+        "load node B direction=FX value=-2000000 case=default\n"
+        "load distributed AB direction=FZ value_start=20000 value_end=20000 "
+        "case=default\nanalysis order=2\n"
+    )
+    entries = {1.25: (7, 0.01), 2.25: (8, 0.02), 3.25: (11, 3000)}
+    text, notes = iq100_commands(_with_entries(script, entries), "a.esw")
+    assert "analysis order=2 solver=analytic" in text
+    assert not any("not imported" in note.lower() for note in notes)
+    first, last = _calculate(text, tmp_path / "a").diagrams.values()
+    assert first["Mz"][0][1] == pytest.approx(-43.3951, abs=0.011)
+    assert last["Mz"][-1][1] == pytest.approx(-195.779, abs=0.011)
+    assert abs(first["Vy"][0][1]) == pytest.approx(13.4592, abs=0.011)
+    assert abs(last["Vy"][-1][1]) == pytest.approx(69.2149, abs=0.011)
+
+
+def test_springs_at_the_end_of_a_sloping_beam_are_imported(tmp_path: Path) -> None:
+    """A spring to the ground along and across a beam needs an inclined support."""
+    script = _BEAM.replace("node B x=5 z=0", "node B x=4 z=-3") + _CLAMPED
+    script += "load node B direction=FZ value=10000 case=default\n"
+    data = _with_entries(script, {1.25: (10, 4000), 2.5: (13, 1000)})
+    text, _ = iq100_commands(data, "a.esw")
+    support = next(line for line in text.split("\n") if line.startswith("support AB_1"))
+    assert "k_DX=4000000" in support and "rotate_RZ=0.6435" in support
+    assert "k_end_Dy=1000000" in text
+    result = _calculate(text, tmp_path / "a")
+    # The cantilever carries the load across its axis alone.
+    first = next(iter(result.diagrams.values()))
+    assert first["Mz"][0][1] == pytest.approx(-40, abs=0.011)
 
 
 def test_ring_section_agrees_with_iq100(tmp_path: Path) -> None:

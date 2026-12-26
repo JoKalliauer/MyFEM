@@ -20,6 +20,7 @@ Last Changes:
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 )
 
 # MyFEM `.mfs` Command Manual
@@ -47,7 +48,7 @@ Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
 | [`beam`](beam.md) | Adds a beam between two nodes, optionally with hinges, springs, offsets, or elastic bedding |
 | [`spring`](spring.md) | Connects two nodes by springs |
 | [`support`](support.md) | Restrains, springs, or displaces a node, optionally in inclined directions |
-| [`load`](load.md) | Adds a nodal, point, distributed, self-weight, temperature, or prestress load |
+| [`load`](load.md) | Adds a nodal, point, distributed, self-weight, temperature, or prestress load, or a jump or kink in a beam |
 | [`combination`](combination.md) | Defines a load combination |
 | [`envelope`](envelope.md) | Finds the extreme results of loads that can act, be absent, or exclude each other |
 | [`stage`](stage.md) | Builds, removes, and loads parts of the structure step by step |
