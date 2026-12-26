@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-26 11:49 CET: Claude Opus 5.6: Checks construction stages and divides a model into them
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Construction stages: a structure that is built, propped, and loaded step by step.
 
@@ -99,7 +100,7 @@ def _check_fields(stage: object) -> None:
 
 def _check_linear(data: dict[str, object]) -> None:
     beams = data.get("beams", [])
-    if analysis_order(data) == 2 or data.get("imperfections"):
+    if analysis_order(data) != 1 or data.get("imperfections"):
         raise ValueError(
             "Construction stages add the results of all steps, which is only correct "
             "with first-order analysis and without imperfections"

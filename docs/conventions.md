@@ -21,6 +21,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-25 08:09 CET: Claude Opus 5.6: Corrects local y of beams that run right-to-left in the x-y plane
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -126,6 +127,10 @@ beam.
 
 Influence lines use the same signs. A reaction acts on the structure, so a
 downward load gives a negative `FZ` reaction in the x-z view.
+
+With third-order theory (`order=3`), the internal forces refer to the local axes of the turned
+cross section, and displacements to the original axes. Rotations are the components of the
+rotation vector.
 
 ## Diagrams
 

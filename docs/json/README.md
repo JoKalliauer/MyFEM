@@ -20,6 +20,7 @@ Last Changes:
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 )
 
 # MyFEM JSON Manual
@@ -42,7 +43,7 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `loads` | array | yes | [loads](loads.md) |
 | `load_combinations` | array | yes | [load_combinations](load_combinations.md) |
 | `precision` | object | no | [precision](precision.md) |
-| `analysis` | object `{"order": 1, "buckling_modes": 3, "vibration_modes": 5, "mass": "QP", "plastic": true, "solver": "analytic"}` | no, default first order without buckling, natural frequencies, and plastic hinges, solved by PyNite unless the preferences of the GUI name another solver | [analysis](../mfs/analysis.md) |
+| `analysis` | object `{"order": 1, "buckling_modes": 3, "vibration_modes": 5, "mass": "QP", "plastic": true, "solver": "analytic"}` | no, default first order without buckling, natural frequencies, and plastic hinges, solved by PyNite unless the preferences of the GUI name another solver. `order` is 1, 2, or 3; 3 needs the solver `analytic`, which is then the default | [analysis](../mfs/analysis.md) |
 | `springs` | array | no | [springs](springs.md) |
 | `imperfections` | array | no | [imperfections](imperfections.md) |
 | `influence_lines` | array | no | [influence_lines](influence_lines.md) |

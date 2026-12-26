@@ -13,6 +13,7 @@
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Lets other exports use the file names
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -95,7 +96,10 @@ def iq100_file(
     """
     plane = _PLANES[model["view_plane"]]
     model = with_node_hinges(with_global_loads(model), hold_nodes=False)
-    second_order = analysis_order(model) == 2
+    order = analysis_order(model)
+    if order == 3:
+        raise ValueError("IQ 100 has no third-order theory. Use order=2")
+    second_order = order == 2
     if second_order and result is None:
         raise ValueError("Second-order theory in IQ 100 needs the axial forces")
     beams = model["beams"]

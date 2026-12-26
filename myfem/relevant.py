@@ -9,6 +9,7 @@
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Leaves out natural frequencies
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Reduce a model to the load combinations that matter for second-order theory.
 
@@ -48,12 +49,12 @@ def relevant_script(text: str, results: Results) -> tuple[str, list[str]]:
 
     ``results`` are the results of the script. With first-order theory, at most
     ``MAX_RELEVANT`` combinations are selected from each envelope, or from the
-    combinations if there is no envelope. With second-order theory, combinations that
+    combinations if there is no envelope. With second- or third-order theory, those that
     are nowhere extreme are removed.
     """
     model = compile_commands(text)
     combinations = [item["id"] for item in model["load_combinations"]]
-    if analysis_order(model) == 2:
+    if analysis_order(model) != 1:
         kept = _extreme_combinations({name: results[name] for name in combinations})
         removed = [name for name in combinations if name not in kept]
         summary = (

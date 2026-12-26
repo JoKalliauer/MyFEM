@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-26 11:45 CET: Claude Opus 5.6: Writes input files for STIFF
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Write plane models as input files (.xlsx) for STIFF 2D of TU Munich.
 
@@ -102,7 +103,12 @@ class _Writer:
         self.model = model
         self.plane = _Plane(model.get("view_plane", "xz"))
         self.factors = combination["cases"]
-        self.second_order = analysis_order(model) == 2
+        order = analysis_order(model)
+        if order == 3:
+            raise ValueError(
+                "The STIFF export does not support third-order theory. Use order=2"
+            )
+        self.second_order = order == 2
         self.nodes: list[dict[str, float]] = []
         self.elements: list[dict[str, float | str]] = []
         self.numbers: dict[str, int] = {}

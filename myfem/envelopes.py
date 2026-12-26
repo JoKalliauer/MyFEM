@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 05:32 CET: Claude Opus 5.6: Checks envelopes of load cases and trains of moving loads
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Extreme superposition of load cases, and trains of moving loads.
 
@@ -184,7 +185,7 @@ def _check_terms(envelope: dict[str, object], name: str) -> None:
 
 def _check_linear(data: dict[str, object]) -> None:
     beams = data.get("beams", [])
-    if analysis_order(data) == 2 or data.get("imperfections"):
+    if analysis_order(data) != 1 or data.get("imperfections"):
         raise ValueError(
             "An envelope adds the results of load cases, which is only correct with "
             "first-order analysis and without imperfections. Use combinations instead"

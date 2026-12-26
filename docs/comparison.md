@@ -6,6 +6,7 @@ Last Changes:
 2026-12-26 14:08 CET: Claude Opus 5.6: Adds PyNite, code_aster, and CalculiX; ATENA runs on Windows only
 2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
 2026-12-26 14:31 CET: Claude Opus 5.6: Compares numerical and analytical calculation, and checks RuckZuck and IQ 100 in their manuals
+2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 )
 
 # Comparison with other programs
@@ -53,7 +54,7 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 | Numerical calculation: beams divided into finite elements | ✓ | (✓) ⁴ | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Analytical calculation: exact solution of the beam equations | ✓ | ✓ | ✓ | ✓ | – | ? | – | – | – | – | – | – | – |
 | Second-order theory | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Large deformations | – | – | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Large deformations | ✓ | – | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Buckling loads | ✓ | ✓ | ✓ | ✓ | – | E | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ✓ |
 | Natural frequencies | ✓ | ✓ | ✓ | – | ✓ | E | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Plastic hinges or plasticity | ✓ | ✓ | – | ✓ | (✓) ⁵ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -103,8 +104,8 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 
 ## What MyFEM cannot do
 
-Plates, solids, cables with sag, large deformations, creep and shrinkage, dynamics beyond natural
-frequencies, and second-order theory in construction stages. For these, use one of the other
+Plates, solids, cables with sag, creep and shrinkage, dynamics beyond natural
+frequencies, and second- or third-order theory in construction stages. For these, use one of the other
 programs. The results of MyFEM come [without warranty](../README.md#safety-and-liability) and
 must be checked.
 

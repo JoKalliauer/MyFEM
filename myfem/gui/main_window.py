@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
@@ -358,7 +359,7 @@ _GUI_INSTRUCTIONS = (
     "spring stiffness for free and a prescribed displacement for restrained "
     "directions, and can be inclined. A node can be a hinge for all its beams (right-click it; also for several selected nodes). Beams accept end releases (hinges) in local directions and can "
     "act in tension or compression only. Analysis > Second-order analysis switches "
-    "to P-Delta theory. Analysis > Buckling analysis calculates critical load factors; "
+    "to P-Delta theory, Analysis > Third-order analysis to large deformations. Analysis > Buckling analysis calculates critical load factors; "
     "choose the displayed buckling shape in the toolbar. Analysis > Imperfections adds "
     "sway, bow, or buckling-shape imperfections. Analysis > Plastic hinge analysis "
     "calculates the collapse load. Analysis > Natural frequencies calculates free "
@@ -1199,7 +1200,7 @@ class MainWindow(QMainWindow):
             self._shown_like = shown_like
             self._apply_result_preferences()
         self._show_background(model)
-        self.second_order_action.setChecked(analysis_order(model) == 2)
+        self._show_order(analysis_order(model))
         self.buckling_action.setChecked(buckling_mode_count(model) > 0)
         self.plastic_action.setChecked(plastic_analysis(model))
         self._has_influence_lines = bool(model.get("influence_lines"))
@@ -2062,6 +2063,11 @@ class MainWindow(QMainWindow):
         )
         self.second_order_action.setCheckable(True)
         self.second_order_action.triggered.connect(self._set_second_order)
+        self.third_order_action = self.analysis_menu.addAction(
+            "Third-order analysis (large deformations)"
+        )
+        self.third_order_action.setCheckable(True)
+        self.third_order_action.triggered.connect(self._set_third_order)
         self.buckling_action = self.analysis_menu.addAction("Buckling analysis")
         self.buckling_action.setCheckable(True)
         self.buckling_action.triggered.connect(self._set_buckling)
@@ -2168,7 +2174,7 @@ class MainWindow(QMainWindow):
     def _solver_of(self, model: dict[str, object]) -> str:
         """Return the solver that Calculate uses: that of the script comes first."""
         chosen = analysis_solver(model)
-        if "solver" in model.get("analysis", {}):
+        if "solver" in model.get("analysis", {}) or analysis_order(model) == 3:
             return chosen
         return self._user_config.solver
 
@@ -3113,6 +3119,15 @@ class MainWindow(QMainWindow):
         """Record or remove ``order=2`` in the ``analysis`` command."""
         self._set_analysis(2 if enabled else 1, None)
 
+    def _set_third_order(self, enabled: bool) -> None:
+        """Record or remove ``order=3`` in the ``analysis`` command."""
+        self._set_analysis(3 if enabled else 1, None)
+
+    def _show_order(self, order: int) -> None:
+        """Check the menu entry of the analysis order."""
+        self.second_order_action.setChecked(order == 2)
+        self.third_order_action.setChecked(order == 3)
+
     def _set_buckling(self, enabled: bool) -> None:
         """Record or remove ``buckling=N`` in the ``analysis`` command."""
         first_combination = None
@@ -3155,12 +3170,14 @@ class MainWindow(QMainWindow):
                 mass = model.get("analysis", {}).get("mass")
                 vibration = vibration_mode_count(model), mass
         except (TypeError, ValueError) as error:
-            self.second_order_action.setChecked(False)
+            self._show_order(1)
             self.buckling_action.setChecked(False)
             self.plastic_action.setChecked(False)
             QMessageBox.warning(self, "Could not change the analysis", str(error))
             return False
-        options = ["order=2"] if order == 2 else []
+        if order == 3 and solver == "pynite":
+            solver = None  # PyNite has no third-order theory.
+        options = [f"order={order}"] if order != 1 else []
         options += [f"buckling={modes}"] if modes else []
         frequencies, mass = vibration
         options += [f"vibration={frequencies}"] if frequencies else []
@@ -3179,7 +3196,7 @@ class MainWindow(QMainWindow):
         try:
             compile_commands(candidate)
         except (TypeError, ValueError) as error:
-            self.second_order_action.setChecked(analysis_order(model) == 2)
+            self._show_order(analysis_order(model))
             self.buckling_action.setChecked(buckling_mode_count(model) > 0)
             self.plastic_action.setChecked(plastic_analysis(model))
             QMessageBox.warning(self, "Could not change the analysis", str(error))

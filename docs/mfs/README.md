@@ -19,6 +19,7 @@ Last Changes:
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 )
 
 # MyFEM `.mfs` Command Manual
@@ -54,7 +55,7 @@ Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
 | [`imperfection`](imperfection.md) | Adds sway, bow, or buckling-shape imperfections |
 | [`influence`](influence.md) | Requests an influence line for a moving load |
 | [`convention`](convention.md) | Selects the sign of the axial force |
-| [`analysis`](analysis.md) | Selects first- or second-order analysis and requests buckling modes, natural frequencies, or plastic hinges |
+| [`analysis`](analysis.md) | Selects first-, second-, or third-order analysis and requests buckling modes, natural frequencies, or plastic hinges |
 | [`design`](design.md) | Sets the limits of stresses and deflections, their members, and the settings of design extensions |
 | [`background`](background.md) | Shows an image behind the model |
 | [`precision`](precision.md) | Configures output precision suppression |

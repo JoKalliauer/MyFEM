@@ -8,6 +8,7 @@
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Solves frames with the exact solution of the beam equations
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Solves large models faster and divides beams by their own axial force
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -644,8 +645,13 @@ def solve(data: dict[str, object], factors: dict[str, float]) -> Frame:
     """Return the exact solution for the factors of the load cases.
 
     Second-order theory divides long slender beams. The axial forces of first-order
-    theory show how; if they grow a lot, the beams are divided again.
+    theory show how; if they grow a lot, the beams are divided again. Third-order
+    theory returns a ``LargeFrame``, which offers the same results.
     """
+    if analysis_order(data) == 3:
+        from myfem.large_deformation import LargeFrame  # It uses this module.
+
+        return LargeFrame(data, factors)
     frame = Frame(data, factors)
     if analysis_order(data) != 2:
         return frame
@@ -830,13 +836,26 @@ def _format(value: float, scale: float, divisor: float = 1000.0) -> str:
 def write_results(data: dict[str, object], log: TextIO) -> None:
     """Solve all load combinations and write the results like PyNite's results."""
     log.write("Analytical solution of the beam equations\n")
-    if analysis_order(data) == 2:
+    order = analysis_order(data)
+    if order == 2:
         log.write("Second-order theory\n")
+    elif order == 3:
+        log.write("Third-order theory: large displacements and rotations\n")
     compression = data.get("conventions", {}).get("axial", "tension") == "compression"
     for combination in data["load_combinations"]:
         name = combination["id"]
-        frame = solve(data, combination["cases"])
+        try:
+            frame = solve(data, combination["cases"])
+        except AnalyticError as error:
+            raise AnalyticError(f"Load combination {name}: {error}") from error
+        if order == 3 and frame.gives_way:
+            log.write(
+                f"WARNING: {name}: The results are only valid if the structure is held "
+                f"in its plane. Without that, {frame.gives_way}\n"
+            )
         _write_combination(frame, name, -1 if compression else 1, log)
+        if order == 3:
+            continue  # There are no formulas for large deformations.
         _write_formulas(frame, name, -1 if compression else 1, log)
     history = _History(data)
     for stage in data.get("stage_models", []):

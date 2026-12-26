@@ -17,6 +17,7 @@ Last Changes:
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 2026-12-26 14:31 CET: Claude Opus 5.6: Explains the equilibrium of second-order theory
 2026-12-26 15:48 CET: Claude Opus 5.6: Describes repeated axial forces and nodes on beams
+2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 )
 
 # `analysis`
@@ -26,6 +27,7 @@ Selects the theory for all load combinations and requests buckling modes and nat
 ```text
 analysis order=1
 analysis order=2
+analysis order=3
 analysis buckling=3
 analysis order=2 buckling=3
 analysis vibration=5 mass=QP
@@ -34,12 +36,12 @@ analysis order=2 solver=analytic
 
 | Option | Values | Default |
 |---|---|---|
-| `order` | `1` or `2` | `1` |
+| `order` | `1`, `2`, or [`3`](#third-order) | `1` |
 | `buckling` | number of buckling modes, `0` to `20` | `0` |
 | `vibration` | number of [natural frequencies](#natural-frequencies), `0` to `50` | `0` |
 | `mass` | load combination whose downward loads count as mass | only the beams |
 | `plastic` | `true` to calculate plastic hinges and the collapse load | `false` |
-| `solver` | `pynite` or [`analytic`](#analytical-solver) | `pynite` |
+| `solver` | `pynite` or [`analytic`](#analytical-solver) | `pynite`, with `order=3` `analytic` |
 
 At least one option is required and the command may appear once.
 
@@ -53,7 +55,7 @@ analysis: equilibrium is formed on the deformed structure, so compression
 increases and tension reduces deflections and moments. In the GUI, use **Analysis > Second-order analysis (P-Delta)**.
 
 * This is second-order theory with small rotations, not a theory of large deformations: the axial force
-  times the deflection adds to the moments, but rotations are assumed to be small.
+  times the deflection adds to the moments, but rotations are assumed to be small. For large rotations, use [`order=3`](#third-order).
 * Both solvers repeat the calculation until the axial forces no longer change, because the
   deflections can redistribute them. If they do not settle, the calculation stops with an error.
   PyNite alone would use the axial forces of first-order analysis.
@@ -72,6 +74,32 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 * Initial imperfections are not added automatically. Use the
   [`imperfection`](imperfection.md) command.
 * PyNite's statics table is only written for first-order analysis.
+
+## Third order
+
+`order=3` calculates with large displacements and rotations: equilibrium is formed on the real
+deformed shape. Use it for flexible structures, or to check whether `order=2` is enough. In the
+GUI, use **Analysis > Third-order analysis (large deformations)**. PyNite cannot do this, so
+MyFEM always uses its own solver.
+
+* The beam is geometrically exact (Reissner, Simo), with strains from N, V, T, and M. The material stays
+  linear elastic, however large the stresses are. Results agree with exact solutions, such as a cantilever
+  that an end moment rolls up into a circle, in at least five digits.
+* All loads keep their direction, also those along the local axes of a beam, such as wind. Loads per
+  length belong to the original length.
+* N, V, T, and M refer to the axes of the turned cross section. Displacements refer to the original
+  axes of the beam, and rotations are the components of the rotation vector in rad.
+* The loads grow in steps. If a combination exceeds the critical load, the calculation stops and names
+  the direction and place where the structure gives way. MyFEM does not follow a structure
+  that snaps through or buckles suddenly. With a sufficiently large side load or an initially inclined
+  geometry, it also calculates the states beyond the critical load of the perfect structure.
+* A plane model is calculated in its plane. If it would give way sideways, for example by
+  lateral-torsional buckling, the result file contains a warning. Warping stiffness is not considered.
+* Results of load cases cannot be added, as with `order=2`.
+* There are no formulas in the result file.
+* Not supported, in addition to the [limits of the analytical solver](#analytical-solver): bedding
+  against rotation, and point loads at a released end of a beam. Exports to IQ 100 and STIFF need
+  `order=1` or `order=2`.
 
 ## Analytical solver
 

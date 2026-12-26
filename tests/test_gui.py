@@ -70,6 +70,7 @@
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 import json
 import math
@@ -2596,6 +2597,13 @@ def test_self_weight_dialog_and_second_order_menu(
     window.second_order_action.trigger()
     assert "analysis" not in window.script_editor.toPlainText()
     assert not window.second_order_action.isChecked()
+    window.second_order_action.trigger()
+    window.third_order_action.trigger()
+    assert window.script_editor.toPlainText().splitlines()[-1] == "analysis order=3"
+    assert window.third_order_action.isChecked()
+    assert not window.second_order_action.isChecked()
+    window.third_order_action.trigger()
+    assert "analysis" not in window.script_editor.toPlainText()
     _close(window)
 
 
@@ -3295,6 +3303,7 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
     assert [entry for entry in entries if entry] == [
         "Calculate",
         "Second-order analysis (P-Delta)",
+        "Third-order analysis (large deformations)",
         "Buckling analysis",
         "Plastic hinge analysis",
         "Natural frequencies...",

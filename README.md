@@ -58,6 +58,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 12:03 CET: Claude Opus 5.6: Documents construction stages and links a comparison with other programs
 2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
 2026-12-26 15:48 CET: Claude Opus 5.6: Mentions model IQ100 and the IQ 100 import of temperature
+2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 -->
 
 # MyFEM
@@ -237,7 +238,8 @@ nodes by [springs](./docs/mfs/spring.md). Beams can have [springs](./docs/mfs/be
 [offset](./docs/mfs/beam.md#offsets-eccentric-connections) at their ends. Supports can also be
 [inclined](./docs/mfs/support.md#inclined-supports). **Load** can add the
 self-weight of all beams. **Analysis > Second-order analysis (P-Delta)** switches
-between first- and second-order theory. **Analysis > Buckling analysis** calculates
+between first- and second-order theory, and **Analysis > Third-order analysis** to
+[large deformations](./docs/mfs/analysis.md#third-order). **Analysis > Buckling analysis** calculates
 critical load factors, buckling shapes, and buckling lengths, including lateral-torsional
 buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections**
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
@@ -637,11 +639,14 @@ differs and writes it as comments at the top of the script.
 
 Not imported are factors of prescribed
 displacements, jumps across a beam, kinks, springs inside beams, bedding that varies along a
-beam, strain differences of beams with varying height, harmonic vibration, and, with second-order theory, temperature and jumps along a
-beam.
+beam, strain differences of beams with varying height, harmonic vibration, and, with second-order theory, temperature and jumps along
+beams with a varying section.
 
-Examples of IQ 100 gave the same first-order results in both programs. With second-order theory,
-the moments differed by up to 1.5 %.
+In the examples of IQ 100, both programs gave the same first-order results, unless the import
+had reported something as not imported. With second-order theory, IQ 100 uses
+the axial forces N Ⅱ of the file, while MyFEM calculates them. If N Ⅱ does not fit the loads, the
+moments differ, in some examples by more than 10 %. After the axial forces of MyFEM were entered in
+IQ 100, the results agreed within the printed accuracy, except 1 % in a beam with bedding.
 
 ## STIFF export
 

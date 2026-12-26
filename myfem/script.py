@@ -51,6 +51,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -1785,13 +1786,13 @@ class CommandScript:
         )
         if not options:
             raise ValueError(
-                "The analysis command needs order=1|2, buckling=<modes>, "
+                "The analysis command needs order=1|2|3, buckling=<modes>, "
                 "vibration=<modes>, plastic=true, or solver=pynite|analytic"
             )
         order = _number(options.get("order", 1.0), "order")
         modes = _number(options.get("buckling", 0.0), "buckling")
-        if order not in (1, 2):
-            raise ValueError("Analysis order must be 1 or 2")
+        if order not in (1, 2, 3):
+            raise ValueError("Analysis order must be 1, 2, or 3")
         if not modes.is_integer():
             raise ValueError("The number of buckling modes must be an integer")
         self._analysis = {"order": int(order)}
@@ -2247,7 +2248,7 @@ def model_to_commands(data: object) -> str:
     analysis_solver(data)
     solver = data.get("analysis", {}).get("solver")
     vibration, mass = vibration_mode_count(data), data.get("analysis", {}).get("mass")
-    if order == 2 or modes or vibration or plastic or solver:
+    if order != 1 or modes or vibration or plastic or solver:
         tokens = ["analysis", f"order={order}"]
         tokens += [f"buckling={modes}"] if modes else []
         tokens += [f"vibration={vibration}"] if vibration else []

@@ -25,6 +25,7 @@
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+# 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 
 """Shared validation of optional structural model fields.
 
@@ -200,23 +201,30 @@ def validate_self_weight(
 def analysis_order(
     data: dict[str, object],
 ) -> int:
-    """Return the validated analysis order (1 linear, 2 P-Delta) of a model."""
+    """Return the order of a model: 1 linear, 2 P-Delta, 3 large deformations."""
     analysis = _analysis_options(data)
     order = analysis["order"]
-    if isinstance(order, bool) or order not in (1, 2):
-        raise ValueError("Analysis order must be 1 (first order) or 2 (second order)")
-    if order == 2:
+    if isinstance(order, bool) or order not in (1, 2, 3):
+        raise ValueError(
+            "Analysis order must be 1 (first order), 2 (second order), or 3 (third "
+            "order)"
+        )
+    if order != 1:
+        name = "Second-order" if order == 2 else "Third-order"
         require_explicit_sections(
-            data.get("beams", []), data.get("sections", []), "Second-order analysis"
+            data.get("beams", []), data.get("sections", []), f"{name} analysis"
         )
     return int(order)
 
 
 def analysis_solver(data: dict[str, object]) -> str:
     """Return the validated solver of a model: ``pynite`` or ``analytic``."""
-    solver = _analysis_options(data).get("solver", "pynite")
+    large = analysis_order(data) == 3
+    solver = _analysis_options(data).get("solver", "analytic" if large else "pynite")
     if solver not in ("pynite", "analytic"):
         raise ValueError("The analysis solver must be pynite or analytic")
+    if large and solver == "pynite":
+        raise ValueError("PyNite has no third-order theory. Use solver=analytic")
     if solver == "analytic":
         beams = data.get("beams", [])
         require_explicit_sections(
@@ -240,6 +248,8 @@ def analysis_solver(data: dict[str, object]) -> str:
                 "springs between nodes or at beam ends, and offsets",
             ),
         ):
+            if used and large:
+                raise ValueError(f"Third-order theory does not support {text}")
             if used:
                 raise ValueError(
                     f"The analytical solver does not support {text}. Use solver=pynite"
@@ -299,7 +309,7 @@ def plastic_analysis(data: dict[str, object]) -> bool:
         raise TypeError("The analysis option plastic must be true or false")
     if not requested:
         return False
-    if analysis_order(data) == 2 or data.get("imperfections"):
+    if analysis_order(data) != 1 or data.get("imperfections"):
         raise ValueError(
             "The plastic hinge analysis needs a first-order analysis (order=1) "
             "without imperfections"
@@ -527,7 +537,7 @@ def validate_influence_lines(data: dict[str, object]) -> list[dict[str, object]]
             "Influence lines need a linear structure, without beams that act in "
             "tension or compression only"
         )
-    if analysis_order(data) == 2:
+    if analysis_order(data) != 1:
         raise ValueError("Influence lines need a first-order analysis (order=1)")
     require_explicit_sections(
         list(beams.values()), data.get("sections", []), "An influence line"
