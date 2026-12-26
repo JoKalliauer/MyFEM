@@ -7,6 +7,7 @@
 ; YYYY-MM-DD HH:mm CET: Author: Changes
 ; 2026-12-25 08:26 CET: Claude Opus 5.6: Installs MyFEM on Windows for the current user
 ; 2026-12-26 16:31 CET: Claude Opus 5.6: Offers MyFEM for IQ 100 files (.esw)
+; 2026-12-26 23:10 CET: Claude Opus 5.6: Adds the version and the product name for signing
 
 ; makensis -DVERSION=... -DBUNDLE=<program folder> -DOUTPUT=<setup.exe> myfem.nsi
 
@@ -37,11 +38,24 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; The program holds the version as four numbers, and SignPath compares the texts.
+!getdllversion "${BUNDLE}/MyFEM.exe" NUMBER
+VIProductVersion "${NUMBER1}.${NUMBER2}.${NUMBER3}.${NUMBER4}"
+VIAddVersionKey ProductName "MyFEM"
+VIAddVersionKey ProductVersion "${VERSION}"
+VIAddVersionKey FileVersion "${VERSION}"
+VIAddVersionKey FileDescription "MyFEM Setup"
+VIAddVersionKey CompanyName "MyFEM"
+VIAddVersionKey LegalCopyright "Johannes Kalliauer, GPLv3"
+
+; File finds files on Windows only without a slash in their path.
+!cd "${BUNDLE}"
+
 Section
   ; Remove only the program files of an older version, never other files.
   RMDir /r "$INSTDIR\_internal"
   SetOutPath "$INSTDIR"
-  File /r "${BUNDLE}/*"
+  File /r "*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "${SHORTCUTS}"
   CreateShortcut "${SHORTCUTS}\MyFEM.lnk" "$INSTDIR\MyFEM.exe"

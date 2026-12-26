@@ -66,6 +66,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
 2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
+2026-12-26 23:10 CET: Claude Opus 5.6: Adds the code signing policy
 -->
 
 # MyFEM
@@ -135,6 +136,7 @@ There are three separate solvers, chosen in **Settings > Preferences > Solver**:
 
 This installs MyFEM from its source code. Installable programs for Windows, Linux, and macOS that
 need neither Python nor Git can be built as described in [packaging](./packaging/README.md).
+Uninstall the Windows program in **Settings > Apps > Installed apps**.
 
 MyFEM needs [Git](https://git-scm.com/) and
 [uv](https://docs.astral.sh/uv/getting-started/installation/). Python does not
@@ -190,6 +192,11 @@ they may still use the code of the original folder. If anything misbehaves,
 delete `.venv` and run `uv sync` again. Model files (`.mfs`, `.json`, `.dat`)
 can be copied freely.
 
+
+## Code signing policy
+
+The Windows program is not signed yet. The [code signing policy](docs/code_signing.md) names who
+may sign it and says which data MyFEM transfers.
 
 ## Start the GUI
 

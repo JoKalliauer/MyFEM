@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AI created the file
+Author: Claude Opus 5.6
+Copyright, License: GPLv3
+Created: 2026-12-26
+
+Last Changes:
+YYYY-MM-DD HH:mm CET: Author: Changes
+2026-12-26 23:10 CET: Claude Opus 5.6: Lets SignPath sign the Windows installer
+
+Artifact configuration "installer" of the SignPath project; see docs/code_signing.md. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="MyFEM-*-setup.exe" product-name="MyFEM" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

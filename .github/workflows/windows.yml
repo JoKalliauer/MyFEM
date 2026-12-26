@@ -1,0 +1,133 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-26
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-26 23:10 CET: Claude Opus 5.6: Builds the Windows installer, and signs it with SignPath on request
+
+# SignPath signs only files that GitHub has built from this repository.
+# Start: Actions > Windows > Run workflow; the installer is at the bottom of the finished run,
+# where everybody with a GitHub account can download it. A push only tests the build.
+# "Sign" needs the setup in docs/code_signing.md. A person approves both files in SignPath:
+# first MyFEM.exe, then the installer that contains it.
+name: Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with SignPath
+        type: boolean
+        default: false
+  push:
+    paths:
+      - .github/workflows/windows.yml
+      - packaging/launcher.py
+      - packaging/myfem.nsi
+      - packaging/myfem.spec
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Read the version
+        id: version
+        run: sed -n 's/^version = "\(.*\)"/version=\1/p' pyproject.toml >> "$GITHUB_OUTPUT"
+      - name: Pack the program
+        run: >
+          uv run --no-dev --python 3.14 --with pyinstaller
+          pyinstaller --noconfirm --log-level WARN packaging/myfem.spec
+      - name: Calculate with the packed program
+        run: dist/myfem/MyFEM.exe packaging/check_calculation.py
+      - name: Upload the program for signing
+        if: inputs.sign
+        id: program
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-program
+          path: dist/myfem/MyFEM.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the program
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: MyFEM
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: program
+          github-artifact-id: ${{ steps.program.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/myfem
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
+      - name: Create the installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          choco install nsis --yes --no-progress
+          root=$(cygpath -w "$PWD")
+          mkdir installer
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/NSIS/makensis.exe" -V2 "-DVERSION=$VERSION" \
+            "-DBUNDLE=$root\\dist\\myfem" "-DICON=$root\\myfem\\gui\\icons\\myfem.ico" \
+            "-DOUTPUT=$root\\installer\\MyFEM-$VERSION-windows-x86_64-setup.exe" packaging/myfem.nsi
+      - name: Install, calculate, and uninstall
+        shell: pwsh
+        run: |
+          $folder = "$env:RUNNER_TEMP\MyFEM"
+          Start-Process (Get-Item installer\*-setup.exe) -ArgumentList "/S", "/D=$folder" -Wait
+          $check = Start-Process "$folder\MyFEM.exe" "packaging\check_calculation.py" -Wait -PassThru
+          if ($check.ExitCode) { throw "The installed program does not calculate" }
+          Start-Process "$folder\uninstall.exe" "/S", "_?=$folder" -Wait
+          if (Test-Path "$folder\MyFEM.exe") { throw "The program was not uninstalled" }
+      - name: Upload the installer
+        if: github.event_name == 'workflow_dispatch'
+        id: installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.sign && 'unsigned-installer' || 'MyFEM-windows-unsigned' }}
+          path: installer/*-setup.exe
+          if-no-files-found: error
+      - name: Sign the installer
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: MyFEM
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
+      - name: Check the signatures
+        if: inputs.sign
+        shell: pwsh
+        run: |
+          foreach ($file in "dist\myfem\MyFEM.exe", (Get-Item signed\*-setup.exe).FullName) {
+            $signature = Get-AuthenticodeSignature $file
+            $signature | Format-List
+            if ($signature.Status -ne "Valid") { throw "$file is not signed correctly" }
+          }
+      - name: Upload the signed installer
+        if: inputs.sign
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyFEM-windows-signed
+          path: signed/*-setup.exe
+          if-no-files-found: error

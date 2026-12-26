@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:23 CET: Claude Opus 5.6: Packs MyFEM with PyInstaller
+# 2026-12-26 23:08 CET: Claude Opus 5.6: Adds the version and the product name for signing
 
 """PyInstaller description of the program folder; see packaging/README.md."""
 
@@ -99,6 +100,32 @@ def needed(entries):
     ]
 
 
+def version_info():
+    """Return what Windows shows under Properties > Details; SignPath checks it."""
+    from PyInstaller.utils.win32 import versioninfo as info
+
+    # Windows allows four numbers: 0.3.2026.12.26.20.3 becomes 0.3.2026.1226.
+    major, minor, year, month, day = [*map(int, VERSION.split(".")), 0, 0, 0][:5]
+    numbers = (major, minor, year, 100 * month + day)
+    texts = {
+        "CompanyName": "MyFEM",
+        "FileDescription": "MyFEM",
+        "FileVersion": VERSION,
+        "LegalCopyright": "Johannes Kalliauer, GPLv3",
+        "OriginalFilename": "MyFEM.exe",
+        "ProductName": "MyFEM",
+        "ProductVersion": VERSION,
+    }
+    strings = [info.StringStruct(name, text) for name, text in texts.items()]
+    return info.VSVersionInfo(
+        ffi=info.FixedFileInfo(filevers=numbers, prodvers=numbers),
+        kids=[
+            info.StringFileInfo([info.StringTable("040904B0", strings)]),
+            info.VarFileInfo([info.VarStruct("Translation", [0x0409, 1200])]),
+        ],
+    )
+
+
 program = EXE(
     PYZ(analysis.pure),
     analysis.scripts,
@@ -106,6 +133,7 @@ program = EXE(
     name="MyFEM" if sys.platform in ("win32", "darwin") else "myfem",
     icon=str(ICONS / "myfem.ico") if sys.platform != "linux" else None,
     console=False,
+    version=version_info() if sys.platform == "win32" else None,
 )
 folder = COLLECT(
     program,
