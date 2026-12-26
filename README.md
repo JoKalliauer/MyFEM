@@ -56,11 +56,18 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 2026-12-26 11:33 CET: Claude Opus 5.6: Documented the STIFF export and import
 2026-12-26 12:03 CET: Claude Opus 5.6: Documents construction stages and links a comparison with other programs
+2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames first
 -->
 
 # MyFEM
-Open-source 3D beam mechanics with a simple GUI for Linux, Windows, and WSL,
-making structural analysis freely accessible, transparent, and reproducible.
+**A very simple GUI for plane frames, beams, and trusses**: draw nodes and beams with the mouse, add
+supports and loads, press **Calculate**, and see N, V, M, the deflection, and the reactions in the
+drawing. There is no mesh to make, and only the deflection needs a material and a cross section; without
+them, MyFEM assumes the same one for all beams.
+
+MyFEM is open source and runs on Linux, Windows, and WSL. It makes structural analysis freely
+accessible, transparent, and reproducible. 2D is the default; the same GUI and scripts also handle
+spatial frames.
 
 ## Screenshots
 
