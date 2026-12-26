@@ -3,6 +3,7 @@
 [comment]: # (Created: 2026-12-26
 Last Changes:
 2026-12-26 12:00 CET: Claude Opus 5.6: Compares MyFEM with nine other programs
+2026-12-26 14:08 CET: Claude Opus 5.6: Adds PyNite, code_aster, and CalculiX; ATENA runs on Windows only
 )
 
 # Comparison with other programs
@@ -11,6 +12,7 @@ State of 2026-12-26, written from the point of view of MyFEM. It helps to choose
 frames; it does not rank them. The programs have very different purposes and sizes.
 
 **How reliable is this?** Only MyFEM, RuckZuck, IQ 100, and STIFF were run for this comparison.
+PyNite is a solver of MyFEM; its column describes PyNite 3.2.1 on its own, by its description and code.
 The other columns come from the [public documentation](#sources) and general knowledge of the
 programs and were not tested. The functions depend on the version and the license. Corrections
 are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
@@ -23,45 +25,55 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 | – | no, or not found in the program |
 | ? | not checked |
 
-| Function | MyFEM | RuckZuck | IQ 100 | STIFF | RSTAB 9 | SOFiSTiK 2027 | Abaqus | ATENA | LS-DYNA | Ansys |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| Open source | ✓ | – | – | (✓) ¹ | – | – | – | – | – | – |
-| Runs on Linux | ✓ | – | – | – | – | ? | ✓ | ? | ✓ | ✓ |
-| Spatial frames | ✓ | – | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Plates and solids | – | – | – | – | – | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Input as a text script | ✓ | – | – | – | (✓) ² | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Second-order theory | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Large deformations | – | ? | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Buckling loads | ✓ | ? | ? | ✓ | E | ✓ | ✓ | ? | ✓ | ✓ |
-| Natural frequencies | ✓ | ? | (✓) ³ | ? | E | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Plastic hinges or plasticity | ✓ | ? | ? | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Elastic bedding | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Construction stages | ✓ | – | – | (✓) ⁴ | ? | ✓ | (✓) | ✓ | (✓) | (✓) |
-| Influence lines | ✓ ⁵ | ? | ? | ✓ | ? | ✓ | (✓) | ? | ? | (✓) |
-| Moving loads | ✓ | ? | – | – | ? | ✓ | (✓) | ? | (✓) | (✓) |
-| Combinations by EN 1990 | ✓ | ? | – | – | ✓ | ✓ | ? | ? | ? | ? |
-| Design by Eurocodes | E ⁶ | ? | – | – | E | ✓ | ? | ? | ? | ? |
-| Cables with sag | – | ✓ | – | – | ? | (✓) | (✓) | (✓) | (✓) | (✓) |
+| Function | MyFEM | RuckZuck | IQ 100 | STIFF | PyNite | RSTAB 9 | SOFiSTiK 2027 | Abaqus | code_aster | CalculiX | ATENA | LS-DYNA | Ansys |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Open source | ✓ | – | – | (✓) ¹ | ✓ | – | – | – | ✓ | ✓ | – | – | – |
+| Runs on Linux | ✓ | – | – | – | ✓ | – | ? | ✓ | ✓ | ✓ | – | ✓ | ✓ |
+| Spatial frames | ✓ | – | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Plates and solids | – | – | – | – | (✓) ² | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Input as a text script | ✓ | – | – | – | ✓ | (✓) ³ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Second-order theory | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Large deformations | – | ? | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Buckling loads | ✓ | ? | ? | ✓ | – | E | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ✓ |
+| Natural frequencies | ✓ | ? | (✓) ⁴ | ? | ✓ | E | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Plastic hinges or plasticity | ✓ | ? | ? | ✓ | (✓) ⁵ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Elastic bedding | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | ✓ | ✓ | ✓ |
+| Construction stages | ✓ | – | – | (✓) ⁷ | – | ? | ✓ | (✓) | (✓) | (✓) | ✓ | (✓) | (✓) |
+| Influence lines | ✓ ⁸ | ? | ? | ✓ | – | ? | ✓ | (✓) | ? | ? | ? | ? | (✓) |
+| Moving loads | ✓ | ? | – | – | – | ? | ✓ | (✓) | ? | ? | ? | (✓) | (✓) |
+| Combinations by EN 1990 | ✓ | ? | – | – | – | ✓ | ✓ | ? | ? | ? | ? | ? | ? |
+| Design by Eurocodes | E ⁹ | ? | – | – | – | E | ✓ | ? | (✓) ¹⁰ | ? | ? | ? | ? |
+| Cables with sag | – | ✓ | – | – | – | ? | (✓) | (✓) | ✓ | (✓) | (✓) | (✓) | (✓) |
 
 1. The code of the Excel workbook can be viewed.
-2. By a programming interface.
-3. Harmonic vibration.
-4. The jump of a displacement or rotation between two nodes can be entered.
-5. Of internal forces and reactions, not of deformations.
-6. The extensions are not part of this repository.
+2. Plates and shear walls, but no solids.
+3. By a programming interface.
+4. Harmonic vibration.
+5. Pushover analysis of steel members.
+6. By springs at the nodes. PyNite also has mat foundations on springs.
+7. The jump of a displacement or rotation between two nodes can be entered.
+8. Of internal forces and reactions, not of deformations.
+9. The extensions are not part of this repository.
+10. Reinforcement of plates and shells by EN 1992-1-1.
 
 ## What stands out
 
-* **MyFEM**: open source on Linux and Windows, with two separate solvers (PyNite and an analytical
-  one) that check each other, scripts that diff well in Git, and exports to six other programs:
-  RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
+* **MyFEM**: the only open-source program here with a graphical interface made for frames. It has
+  two separate solvers (PyNite and an analytical one) that check each other, writes the combinations
+  of EN 1990, and exports to six other programs: RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
 * **RuckZuck**: cables with sag in a small and quick plane frame program.
 * **IQ 100**: harmonic vibration in a plane frame program.
 * **STIFF**: teaching in Excel; the calculation can be followed in the cells, with a diagram of the
   rigid-body displacements (Polplan).
+* **PyNite**: a small Python library that other programs can build on, as MyFEM does, with ready-made
+  shear walls and mat foundations.
 * **RSTAB 9**: design of members and steel joints by add-ons in one program for spatial frames.
 * **SOFiSTiK 2027**: bridge design, from traffic loads and construction stages to the checks.
 * **Abaqus**: user-defined materials and elements for nonlinear research.
+* **code_aster**: open-source research code of EDF with many material laws, such as drying and creep of
+  concrete, and coupled thermal and mechanical analyses.
+* **CalculiX**: open-source solver for solids whose input files resemble those of Abaqus, also with heat
+  and flow networks.
 * **ATENA**: cracks in concrete and reinforced concrete.
 * **LS-DYNA**: crash, impact, and blast with explicit time integration.
 * **Ansys**: coupled physics, such as structures, heat, fluids, and electromagnetics.
@@ -85,7 +97,16 @@ must be checked.
 * Abaqus: [buckling](https://abaqus-docs.mit.edu/2017/English/SIMACAEANLRefMap/simaanl-c-eigenbuckling.htm),
   [user subroutines](https://docs.software.vt.edu/abaqusv2025/English/SIMACAESUBRefMap/simasub-c-gen-idxusubroutinelist.htm),
   [use on Linux](https://doku.lrz.de/dassault-systems-software-on-hpc-systems-10746501.html)
-* ATENA: [crack models](https://typeset.io/pdf/atena-a-tool-for-engineering-analysis-of-fracture-in-1ap6j6fnqe.pdf),
+* PyNite: [description](https://github.com/JWock82/Pynite), [manual](https://pynite.readthedocs.io/en/latest/index.html)
+* code_aster: [source and license](https://gitlab.com/codeaster/src),
+  [buckling](https://code-aster.org/doc/v15/fr/man_u/u2/u2.08.04.pdf),
+  [excavation in steps](https://code-aster.org/doc/v15/fr/man_u/u2/u2.04.06.pdf),
+  [cables](https://code-aster.org/doc/v15/fr/man_u/u3/u3.11.03.pdf),
+  [reinforcement](https://code-aster.org/doc/v15/fr/man_u/u4/u4.81.42.pdf),
+  [concrete](https://www.sandia.gov/app/uploads/sites/172/2022/04/EDF_2010-07-01_A.pdf)
+* CalculiX: [overview and license](https://www.calculix.de/), [manual 2.22](https://www.dhondt.de/ccx_2.22.pdf)
+* ATENA: [operating system](https://www.cervenka.cz/support/faq/),
+  [crack models](https://typeset.io/pdf/atena-a-tool-for-engineering-analysis-of-fracture-in-1ap6j6fnqe.pdf),
   [input file format](https://www.scribd.com/document/453911802/ATENA-Input-File-Format)
 * LS-DYNA: [features](https://lsdyna.ansys.com/products/features-lsdyna/),
   [implicit guideline](https://lsdyna.ansys.com/wp-content/uploads/2026/01/Ansys_LS-DYNA_implicit_guideline_2026R1.pdf)
