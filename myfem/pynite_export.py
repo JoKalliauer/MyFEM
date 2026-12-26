@@ -51,6 +51,7 @@
 # 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals, and accepts axial forces that only vary by rounding errors
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -749,6 +750,18 @@ def _axial_rounding(model: FEModel3D, combination_id: str) -> float:
     return 1e-13 * stiffest * moved
 
 
+def _has_settled(change: float, before: float, size: float, rounding: float) -> bool:
+    """Return whether axial forces of this size no longer change from step to step.
+
+    Many short elements make the solution of the equations less exact. The change then
+    stays small, but does not get smaller than ``before``. Close to the critical load,
+    it would still get smaller in each step.
+    """
+    if change <= 1e-8 * size + 1e-6 + rounding:
+        return True
+    return change <= 1e-6 * size and change >= before
+
+
 def _settle_axial_forces(model: FEModel3D) -> None:
     """Repeat second-order analysis until the axial forces no longer change.
 
@@ -760,6 +773,7 @@ def _settle_axial_forces(model: FEModel3D) -> None:
         name = combination.name
         forces = _partition(model, model.P(name) - model.FER(name), free, held)[0]
         before = _axial_forces(model, name)
+        last_change = np.inf
         for _ in range(MAX_AXIAL_STEPS):
             stiffness = model.Ke(name, check_stability=False) + model.Kg(
                 name, first_step=False
@@ -775,10 +789,10 @@ def _settle_axial_forces(model: FEModel3D) -> None:
             settled = _check_TC_convergence(model, name, log=False)
             after = _axial_forces(model, name)
             change, size = np.abs(after - before).max(), np.abs(after).max()
-            limit = 1e-8 * size + 1e-6 + _axial_rounding(model, name)
-            if settled and change <= limit:
+            rounding = _axial_rounding(model, name)
+            if settled and _has_settled(change, last_change, size, rounding):
                 break
-            before = after
+            before, last_change = after, change
         else:
             model.analyze_PDelta()
             _check_buckling(model)
@@ -3400,8 +3414,8 @@ def print_plastic_analysis() -> None:
                     ):
                         points.append(
                             f"{position / beam['length']:.6g} "
-                            f"{round(_axial_sign() * n / 1000, 2) + 0.0:.2f} "
-                            f"{round(y / 1000, 2) + 0.0:.2f} {round(z / 1000, 2) + 0.0:.2f}"
+                            f"{round(_axial_sign() * n / 1000, 3) + 0.0:.3f} "
+                            f"{round(y / 1000, 3) + 0.0:.3f} {round(z / 1000, 3) + 0.0:.3f}"
                         )
                 print(f"  N My Mz in kN, kNm {beam['id']}: " + "; ".join(points))
         for text in _plastic_warnings(structure, forces):
@@ -4238,9 +4252,9 @@ def _below_precision(value: float, scale: float) -> bool:
 def _format_result(value: float, scale: float, divisor: float = 1000.0) -> str:
     value = 0.0 if _below_precision(value, scale) else value
     displayed = value / divisor
-    if abs(displayed) < 0.005:
+    if abs(displayed) < 0.0005:
         displayed = 0.0
-    return f"{displayed:.2f}"
+    return f"{displayed:.3f}"
 
 
 def _normalize_statics_output(
@@ -4455,7 +4469,7 @@ def print_results(model: FEModel3D, scales: dict[str, float]) -> None:
                     pressures.append(stiffness * float(axis @ motion))
                 print(
                     f"  Bedding {'moment' if kind == 'R' else 'pressure'} {direction} "
-                    f"max/min: {max(pressures) / 1000:.2f} / {min(pressures) / 1000:.2f} "
+                    f"max/min: {max(pressures) / 1000:.3f} / {min(pressures) / 1000:.3f} "
                     f"{'kNm/m' if kind == 'R' else 'kN/m'}"
                 )
         print()

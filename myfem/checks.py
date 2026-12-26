@@ -8,6 +8,7 @@
 # 2026-12-25 21:34 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 
 """Checks of the results: normal stresses of beams and deflections of members.
 
@@ -283,8 +284,8 @@ def deflection_checks(
                 member.name,
                 name,
                 place,
-                f"{size:.2f} mm",
-                f"{text}/{ratio:g} = {allowed:.2f} mm",
+                f"{size:.3f} mm",
+                f"{text}/{ratio:g} = {allowed:.3f} mm",
                 size / allowed,
                 f"L = {member.length:.4g} m"
                 + (", free end" if any(member.free) else ""),

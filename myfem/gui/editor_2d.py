@@ -43,6 +43,7 @@
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -1338,7 +1339,7 @@ class ModelCanvas2D(QGraphicsView):
             return
         values = [value for _, value in samples]
         limit = max(map(abs, values))
-        if limit < 0.005:
+        if limit < 0.0005:
             return
         exact = self._extremes.get(beam_id, {}).get(str(self._result_diagram))
         shown = list(samples)
@@ -1372,7 +1373,7 @@ class ModelCanvas2D(QGraphicsView):
         written: list[tuple[float, float]] = []
         for index in chosen:
             position, value = shown[index]
-            if abs(value) < 0.005 or any(
+            if abs(value) < 0.0005 or any(
                 abs(position - other) < 1.5 and abs(value - number) < 0.1 * limit
                 for other, number in written
             ):
@@ -1385,7 +1386,7 @@ class ModelCanvas2D(QGraphicsView):
             self._draw_value(
                 tip,
                 outside - tip,
-                f"{value * sign:.2f}",
+                f"{value * sign:.3f}",
                 _DIAGRAM_COLOR,
                 2 - abs(value) / largest,
             )
@@ -1449,13 +1450,13 @@ class ModelCanvas2D(QGraphicsView):
             # Beams that share the node with the largest displacement share the label.
             if (
                 "result_values" not in self._hidden
-                and size >= max(0.005, 0.01 * largest)
+                and size >= max(0.0005, 0.01 * largest)
                 and all((places[index] - p).manhattanLength() > 15 for p in written)
             ):
                 written.append(places[index])
                 direction = projected(self._deflections[beam_id][index]) / size
                 self._draw_value(
-                    places[index], direction, f"{size:.2f} mm", _DEFLECTION_COLOR
+                    places[index], direction, f"{size:.3f} mm", _DEFLECTION_COLOR
                 )
 
     def _values_at(self, position: QPointF) -> str:
@@ -1476,7 +1477,7 @@ class ModelCanvas2D(QGraphicsView):
             nearest = min(points, key=lambda point: abs(point[0] - share))
             place = nearest[0]
             text = "\n".join(
-                f"{axis} = {value:.2f} mm"
+                f"{axis} = {value:.3f} mm"
                 for axis, value in zip(("u_x", "u_y", "u_z"), nearest[1:], strict=True)
                 if axis != ("u_y" if self._view_plane == "xz" else "u_z") or value
             )
@@ -1495,7 +1496,7 @@ class ModelCanvas2D(QGraphicsView):
                 return ""
             place /= 10
             unit = "kN" if str(name)[0] in "NV" else "kNm"
-            shown = dict.fromkeys(f"{value:.2f}" for value in values)
+            shown = dict.fromkeys(f"{value:.3f}" for value in values)
             text = f"{name} = {' / '.join(shown)} {unit}"
         node = next(node for name, node, _ in self._beam_endpoints if name == beam_id)
         distance = f"{place * self._beam_lengths.get(beam_id, 1.0):.4g}"
@@ -1891,7 +1892,7 @@ class ModelCanvas2D(QGraphicsView):
                 reaction_brush,
             )
             self._add_label(
-                f"Rx = {fx:.2f} kN",
+                f"Rx = {fx:.3f} kN",
                 "reaction_values",
                 _REACTION_COLOR,
                 tail,
@@ -1914,7 +1915,7 @@ class ModelCanvas2D(QGraphicsView):
             )
             vertical_axis = "Rz" if self._view_plane == "xz" else "Ry"
             self._add_label(
-                f"{vertical_axis} = {fz:.2f} kN",
+                f"{vertical_axis} = {fz:.3f} kN",
                 "reaction_values",
                 _REACTION_COLOR,
                 tail,

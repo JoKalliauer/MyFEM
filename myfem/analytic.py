@@ -10,6 +10,7 @@
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Solves large models faster and divides beams by their own axial force
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -885,9 +886,9 @@ def _exponential_derivative(root: complex, factor: complex):
 
 def _format(value: float, scale: float, divisor: float = 1000.0) -> str:
     shown = value / divisor
-    if abs(value) <= 1e-9 * scale or abs(shown) < 0.005:
+    if abs(value) <= 1e-9 * scale or abs(shown) < 0.0005:
         shown = 0.0
-    return f"{shown:.2f}"
+    return f"{shown:.3f}"
 
 
 def write_results(data: dict[str, object], log: TextIO) -> None:
@@ -1125,7 +1126,7 @@ def _write_bedding(frame: Frame, beam: dict, axes: np.ndarray, log: TextIO) -> N
         values = [stiffness * float(axis @ s[first : first + 3]) / 1000 for s in states]
         log.write(
             f"  Bedding {'moment' if turn else 'pressure'} {direction} max/min: "
-            f"{max(values):.2f} / {min(values):.2f} {'kNm/m' if turn else 'kN/m'}\n"
+            f"{max(values):.3f} / {min(values):.3f} {'kNm/m' if turn else 'kN/m'}\n"
         )
 
 

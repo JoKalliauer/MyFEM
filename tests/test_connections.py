@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Checks springs between nodes and at beam ends, and offsets
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Uses no sliding beam ends with second-order theory, because PyNite rejects them
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Compares the sway of offset beams with a leaning frame
 
 """Springs and offset beam ends against closed forms and equivalent models."""
 
@@ -65,8 +66,13 @@ def _spring_forces(output: Path, name: str) -> list[float]:
     return [1000 * float(value) for value in re.findall(r"=(-?[\d.]+)", line[1])]
 
 
-def _compare(first: Path, second: Path, beams: tuple[str, ...]) -> None:
-    """Compare reactions, internal forces, and deflections of the common beams."""
+def _compare(
+    first: Path, second: Path, beams: tuple[str, ...], moved: Path | None = None
+) -> None:
+    """Compare reactions, internal forces, and deflections of the common beams.
+
+    The deflections can come from another file, ``moved``.
+    """
     ours, theirs = (parse_result_log(path)["SLS"] for path in (first, second))
     for node, values in ours["reactions"].items():
         largest = max(map(abs, theirs["reactions"][node].values()))
@@ -76,9 +82,11 @@ def _compare(first: Path, second: Path, beams: tuple[str, ...]) -> None:
                 node,
                 key,
             )
+    shapes = parse_result_log(moved or second)["SLS"]
     for beam in beams:
         for key, value in ours["beams"][beam].items():
-            expected = theirs["beams"][beam][key]
+            source = shapes if key == "dz_max" else theirs
+            expected = source["beams"][beam][key]
             tolerance = 1.5e-5 if key == "dz_max" else 20
             assert value == pytest.approx(expected, rel=2e-3, abs=tolerance), (
                 beam,
@@ -249,6 +257,22 @@ LINKS = (
 )
 
 
+SWAY = "imperfection sway direction=DX value=0.005"
+
+
+def _leaning(commands: str) -> str:
+    """Move the nodes as SWAY does.
+
+    The equivalent loads of a sway use only the axial forces, which is not exact for the
+    short links that carry the shear forces: it would change N of B2 by 21 N.
+    """
+    return re.sub(
+        r"(?m)^(node \S+ )x=(\S+)(.* z=)(\S+)$",
+        lambda m: f"{m[1]}x={float(m[2]) - 0.005 * float(m[4])}{m[3]}{m[4]}",
+        commands.replace(SWAY, ""),
+    )
+
+
 @pytest.mark.parametrize(
     ("spatial", "more", "analysis"),
     (
@@ -258,10 +282,7 @@ LINKS = (
         (
             False,
             "",
-            (
-                "analysis order=2\nimperfection bow B2 direction=DZ value=0.01\n"
-                "imperfection sway direction=DX value=0.005"
-            ),
+            ("analysis order=2\nimperfection bow B2 direction=DZ value=0.01\n" + SWAY),
         ),
         (
             True,
@@ -280,8 +301,16 @@ def test_offsets_equal_rigid_links(
     outputs = []
     for name, beams in (("offsets", OFFSETS), ("links", LINKS)):
         commands = (FRAME + beams + FRAME_LOADS).format(y=y, a=a, b=b, more=more)
-        outputs.append(_run(tmp_path, f"{commands}{analysis}\n", name))
-    _compare(*outputs, ("B1", "B2", "B3"))
+        commands += f"{analysis}\n"
+        outputs.append(_run(tmp_path, commands, name))
+    if SWAY in analysis:
+        # The axes of the columns lean, too, so only the forces of B2 are comparable.
+        # The sideways movement of the leaning frame also lifts B2 by 0.02 mm.
+        leaning = _run(tmp_path, _leaning(commands), "leaning")
+        _compare(outputs[0], leaning, ("B2",), moved=outputs[1])
+        _compare(*outputs, ("B1", "B3"))
+    else:
+        _compare(*outputs, ("B1", "B2", "B3"))
     if "buckling" in analysis:
         ours, theirs = (
             [mode.factor for mode in read_buckling_results(path)[0].modes]

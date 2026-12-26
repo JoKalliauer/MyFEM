@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 02:11 CET: Claude Opus 5.6: Tests angle units, combinations, envelopes, and deflections
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Checks the envelope command
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
 
 """Test the angle field and the results shown on the canvas."""
 
@@ -167,15 +168,15 @@ def test_combinations_deflections_and_envelope(
     # Reactions and diagrams belong to the same combination.
     assert box.count() == 3
     window.result_buttons["M"].click()
-    assert values() == {"20.00"}
+    assert values() == {"20.000"}
     assert canvas._support_reactions["N1"][1] == pytest.approx(-20, abs=0.01)
-    assert canvas._values_at(QPointF(61, 0)) == "B1, 2 m from N1\nMy = 20.00 kNm"
+    assert canvas._values_at(QPointF(61, 0)) == "B1, 2 m from N1\nMy = 20.000 kNm"
     choose(1)
-    assert values() == {"-10.00"}
+    assert values() == {"-10.000"}
     assert canvas._support_reactions["N1"][1] == pytest.approx(10, abs=0.01)
     choose(2)
-    assert values() == {"20.00", "-10.00"}
-    assert "My = 20.00 / -10.00 kNm" in canvas._values_at(QPointF(61, 0))
+    assert values() == {"20.000", "-10.000"}
+    assert "My = 20.000 / -10.000 kNm" in canvas._values_at(QPointF(61, 0))
     window.values_button.click()
     assert values() == set()
     window.values_button.click()
@@ -183,8 +184,8 @@ def test_combinations_deflections_and_envelope(
     window.result_buttons["u"].click()
     assert "Choose a load combination" in window.statusBar().currentMessage()
     choose(0)
-    assert values() == {"1.59 mm"}
-    assert "u_z = 1.59 mm" in canvas._values_at(QPointF(60, 0))
+    assert values() == {"1.587 mm"}
+    assert "u_z = 1.587 mm" in canvas._values_at(QPointF(60, 0))
     lines = [i for i in canvas.scene().items() if i.data(0) == "deflection"]
     assert lines[0].path().boundingRect().bottom() == pytest.approx(45, abs=0.5)
 

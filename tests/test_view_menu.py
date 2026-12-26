@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 09:54 CET: Claude Opus 5.6: Tests the View menu and the example models
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Measures the view in m
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
 
 """The View menu hides parts of the drawing but never changes the model."""
 
@@ -53,9 +54,9 @@ def _texts(window: MainWindow) -> list[str]:
         ("node_names", "A"),
         ("load_values", "FZ +20 kN"),
         ("loads", "FZ +20 kN"),
-        ("reaction_values", "Rz = -14.79 kN"),
-        ("reactions", "Rz = -14.79 kN"),
-        ("result_values", "56.50"),
+        ("reaction_values", "Rz = -14.792 kN"),
+        ("reactions", "Rz = -14.792 kN"),
+        ("result_values", "56.500"),
     ],
 )
 def test_texts_can_be_hidden(window: MainWindow, part: str, text: str) -> None:
@@ -78,7 +79,7 @@ def test_lines_can_be_hidden(window: MainWindow, part: str) -> None:
 
 
 def test_beams_that_meet_share_an_equal_value(window: MainWindow) -> None:
-    assert _texts(window).count("-45.00") == 1
+    assert _texts(window).count("-45.000") == 1
 
 
 def test_hidden_loads_are_named_and_cannot_be_clicked(window: MainWindow) -> None:

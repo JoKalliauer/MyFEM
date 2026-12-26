@@ -352,7 +352,7 @@ def test_envelope_labels_show_maximum_and_minimum(
             window._results[name].diagrams[beam]["N"][5][1] for name in ("G", "GW")
         ]
         assert canvas._extremes[beam]["N"] == pytest.approx((max(single), min(single)))
-        expected |= {f"{value:.2f}" for value in single if abs(value) >= 0.005}
+        expected |= {f"{value:.3f}" for value in single if abs(value) >= 0.0005}
     assert shown == expected
 
 

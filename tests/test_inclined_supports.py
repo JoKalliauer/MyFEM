@@ -84,7 +84,7 @@ def test_roller_on_a_slope_causes_the_axial_force_of_statics(tmp_path: Path) -> 
     assert float(values["fz"].split()[0]) == pytest.approx(
         -vertical / math.cos(ANGLE) / 1000, abs=0.006
     )
-    assert values["fx"] == "0.00 kN"
+    assert values["fx"] == "0.000 kN"
 
 
 @pytest.mark.parametrize("degrees", (10, 30, 45, 77))

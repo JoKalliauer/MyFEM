@@ -43,7 +43,7 @@ The result file lists which loads give the extreme values of the structure, of e
 section, and of each beam. `T@56` is the train `T` at position number 56:
 
 ```text
-largest My: 3850.83 kNm in beam B2 at 12.5 m; loads: {"G": 1.35, "Q2": 1.35, "T@56": 1.35}
+largest My: 3850.833 kNm in beam B2 at 12.5 m; loads: {"G": 1.35, "Q2": 1.35, "T@56": 1.35}
 ```
 
 Loads without influence on a value are listed with their larger factor, trains with their

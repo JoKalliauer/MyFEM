@@ -18,6 +18,7 @@
 # 2026-12-05 19:45 CET: Copilot: Tests version 0.3 and 3D load directions
 # 2026-12-06 12:00 CET: Claude Opus 5.5: Checks moment-load reactions by equilibrium
 # 2026-12-07 20:00 CET: Claude: Tests relocatable generated scripts
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
 
 import json
 import subprocess
@@ -78,9 +79,9 @@ def test_generated_pynite_script_saves_results_to_log(tmp_path: Path) -> None:
 
     assert python_path.is_file()
     log = log_path.read_text(encoding="utf-8")
-    assert "N1: FX=0.00 kN, FZ=-40.00 kN" in log
-    assert "My max/min: 80.00 / 0.00 kNm" in log
-    assert "dz max: 10.09 mm" in log
+    assert "N1: FX=0.000 kN, FZ=-40.000 kN" in log
+    assert "My max/min: 80.000 / 0.000 kNm" in log
+    assert "dz max: 10.089 mm" in log
 
 
 def test_generated_script_writes_result_next_to_itself_after_moving(
@@ -100,7 +101,7 @@ def test_generated_script_writes_result_next_to_itself_after_moving(
     subprocess.run([sys.executable, str(moved_script)], check=True)
 
     assert not (original / "model.out").exists()
-    assert "My max/min: 80.00 / 0.00 kNm" in (moved / "model.out").read_text(
+    assert "My max/min: 80.000 / 0.000 kNm" in (moved / "model.out").read_text(
         encoding="utf-8"
     )
 

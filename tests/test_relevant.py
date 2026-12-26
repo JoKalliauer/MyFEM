@@ -78,11 +78,11 @@ def test_resultant_moment_and_section_forces_are_found(tmp_path: Path) -> None:
     governing = _run(tmp_path, commands)["E"].governing
     found = {item.label: item for item in governing}
     moment = found["largest resultant moment of section S"]
-    assert moment.value.startswith("12.50 kNm in beam B1 at 5 m")
+    assert moment.value.startswith("12.500 kNm in beam B1 at 5 m")
     assert moment.factors["A"] == 1
     assert found["largest My"].factors["B"] == 1
     assert found["largest compression of section S"].value.startswith(
-        "1.00 kN in beam B1 at 0 m"
+        "1.000 kN in beam B1 at 0 m"
     )
     assert found["largest compression of section S"].factors["D"] == -1
     assert found["largest tension of section S"].factors["D"] == 1

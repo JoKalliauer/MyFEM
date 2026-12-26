@@ -11,6 +11,7 @@
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 
 """Reduce a model to the load combinations that matter for second-order theory.
 
@@ -220,9 +221,9 @@ def _governing_combinations(
 
     def add(label: str, unit: str, values: dict[str, float], sign: int = 1) -> None:
         name = max(values, key=lambda name: sign * values[name])
-        if abs(values[name]) >= 0.01:
+        if abs(values[name]) >= 0.001:
             size = values[name] if " of section " not in label else abs(values[name])
-            value = f"{size:.2f} {unit}"
+            value = f"{size:.3f} {unit}"
             found.append(GoverningLoads(label, value, {name: 1.0}))
 
     def extreme(name: str, beams: list[str], side: int) -> dict[str, float]:

@@ -6,20 +6,21 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-06 12:00 CET: Claude Opus 5.5: Parses solver .out logs into SI values for tests
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 
 """Read numeric results from a generated MyFEM ``.out`` log for tests.
 
 The log prints forces in kN, moments in kN·m and deflections in mm, rounded to
-two decimals. All values returned here are converted back to SI units. Use the
+three decimals. All values returned here are converted back to SI units. Use the
 ``*_TOLERANCE`` constants (half a printed digit) when comparing them.
 """
 
 import re
 from pathlib import Path
 
-FORCE_TOLERANCE = 5.1  # N
-MOMENT_TOLERANCE = 5.1  # N·m
-LENGTH_TOLERANCE = 5.1e-6  # m
+FORCE_TOLERANCE = 0.51  # N
+MOMENT_TOLERANCE = 0.51  # N·m
+LENGTH_TOLERANCE = 5.1e-6  # m; PyNite finds the largest deflection less exactly
 
 _COMBINATION = re.compile(r"^=== RESULTS: (?P<id>\S+) ===$")
 _REACTION = re.compile(r"^(?P<node>\S+): (?P<values>FX=.*)$")

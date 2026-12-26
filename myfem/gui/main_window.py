@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
@@ -1646,7 +1647,8 @@ class MainWindow(QMainWindow):
                 for result in self._results.values()
                 for diagram in result.diagrams.values()
                 for name, samples in diagram.items()
-                if name not in shown and any(abs(value) > 0.005 for _, value in samples)
+                if name not in shown
+                and any(abs(value) > 0.0005 for _, value in samples)
             }
         )
         if not hidden:

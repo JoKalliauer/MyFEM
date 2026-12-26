@@ -73,6 +73,7 @@
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
 
 import json
 import math
@@ -1797,9 +1798,9 @@ def test_2d_canvas_displays_support_reactions(qapp: QApplication) -> None:
         if isinstance(item, QGraphicsSimpleTextItem)
         and item.brush().color().name() == "#2e7d32"
     ]
-    assert "Rx = 12.34 kN" in reaction_labels
-    assert "Rz = -40.00 kN" in reaction_labels
-    assert "Rz = 40.00 kN" in reaction_labels
+    assert "Rx = 12.340 kN" in reaction_labels
+    assert "Rz = -40.000 kN" in reaction_labels
+    assert "Rz = 40.000 kN" in reaction_labels
     window.close()
 
 
@@ -2102,8 +2103,8 @@ def test_calculate_creates_same_basename_outputs(
     assert script_path.with_suffix(".json").is_file()
     assert script_path.with_suffix(".py").is_file()
     output = script_path.with_suffix(".out").read_text(encoding="utf-8")
-    assert "My max/min: 80.00 / 0.00 kNm" in output
-    assert "dz max: 10.09 mm" in output
+    assert "My max/min: 80.000 / 0.000 kNm" in output
+    assert "dz max: 10.089 mm" in output
     window.close()
 
 
@@ -3441,7 +3442,7 @@ def test_inclined_support_dialog_symbol_and_reactions(
     # The free direction DX also gets a reaction in the global x direction.
     canvas.set_support_reactions({"N2": (3.0, -5.0)})
     labels = [item.text() for item in canvas.scene().items() if hasattr(item, "text")]
-    assert "Rx = 3.00 kN" in labels and "Rz = -5.00 kN" in labels
+    assert "Rx = 3.000 kN" in labels and "Rz = -5.000 kN" in labels
     _close(window)
 
 

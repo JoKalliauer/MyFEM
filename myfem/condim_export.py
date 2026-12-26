@@ -49,7 +49,7 @@ _EN_1992, _KILONEWTON = 1, 2
 _RECTANGLE, _T_BEAM, _CIRCLE = 1, 2, 3
 _MAX_ENTRIES = 800  # members times the largest number of positions
 _NAME_LENGTH = 220  # leaves space for additions such as the axis
-ROUNDING = 0.005  # kN or kNm; the result file has two decimals.
+ROUNDING = 0.005  # kN or kNm; the ConDim file has two decimals (0.01 kN, 0.01 kNm).
 _TOLERANCE = 1e-9
 # A material has no type, so concrete is recognized by its stiffness and weight.
 _CONCRETE_E = (15e9, 50e9)  # Pa

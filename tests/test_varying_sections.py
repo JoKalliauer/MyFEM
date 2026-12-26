@@ -7,10 +7,12 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Checks beams with varying cross sections
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
+# 2026-12-26 20:52 CET: Claude Opus 5.6: Tests when axial forces have settled
 
 """Beams with varying cross sections against closed-form and integrated solutions."""
 
 import math
+import runpy
 from pathlib import Path
 
 import numpy as np
@@ -240,3 +242,19 @@ def test_script_round_trip_and_rejections() -> None:
     ):
         with pytest.raises(ValueError, match=message):
             compile_commands(BEAM.replace(old, new))
+
+
+def test_axial_forces_settle_within_rounding_errors(tmp_path: Path) -> None:
+    script = tmp_path / "model.mfs"
+    clamped = "support N1 DX=true DZ=true RY=true\n"
+    script.write_text(BEAM + clamped, encoding="utf-8")
+    write_model(script, tmp_path / "model.json")
+    paths = [tmp_path / f"model.{suffix}" for suffix in ("json", "py", "out")]
+    generate_and_run(*paths)
+    has_settled = runpy.run_path(str(paths[1]))["_has_settled"]
+    # Measured with 50 MN: many elements let the axial forces vary by about 25 N.
+    assert not has_settled(4570.0, math.inf, 50e6, 0.04)
+    assert not has_settled(24.0, 59.6, 50e6, 0.04)
+    assert has_settled(34.6, 24.0, 50e6, 0.04)
+    # A larger change is never accepted, even if it grows.
+    assert not has_settled(60.0, 50.0, 50e6, 0.04)

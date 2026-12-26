@@ -84,7 +84,8 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 PyNite divides beams into elements for second-order theory, buckling, bedding, and varying cross
 sections. **Settings > Preferences > Elements of PyNite** multiplies their number by 2 or 4 for all
 calculations; the result file then contains a note. Compare the results to see whether the number is sufficient: with
-twice as many elements, the error of a varying cross section is about a quarter.
+twice as many elements, the error of a varying cross section is about a quarter. Large models then
+take longer: a second-order example took 8 s, 15 s, and 51 s.
 
 * The setting belongs to the program, not to the model. In the generated `.py` file, it is
   `REFINEMENT`.

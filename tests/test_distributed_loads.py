@@ -289,5 +289,6 @@ def test_triangular_load_on_a_divided_beam(tmp_path: Path, option: str) -> None:
             -10000 * 6 * share, abs=FORCE_TOLERANCE
         )
     assert result["beams"]["B1"]["My_max"] == pytest.approx(
-        10000 * 6**2 / (9 * math.sqrt(3)), abs=MOMENT_TOLERANCE
+        10000 * 6**2 / (9 * math.sqrt(3)),
+        abs=5,  # N·m; the largest moment is searched at 200 places of the beam
     )
