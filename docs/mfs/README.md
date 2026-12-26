@@ -18,6 +18,7 @@ Last Changes:
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 )
 
 # MyFEM `.mfs` Command Manual
@@ -48,6 +49,7 @@ Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
 | [`load`](load.md) | Adds a nodal, point, distributed, self-weight, temperature, or prestress load |
 | [`combination`](combination.md) | Defines a load combination |
 | [`envelope`](envelope.md) | Finds the extreme results of loads that can act, be absent, or exclude each other |
+| [`stage`](stage.md) | Builds, removes, and loads parts of the structure step by step |
 | [`train`](train.md) | Defines axle loads that move over beams |
 | [`imperfection`](imperfection.md) | Adds sway, bow, or buckling-shape imperfections |
 | [`influence`](influence.md) | Requests an influence line for a moving load |

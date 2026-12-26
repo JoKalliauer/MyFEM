@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-26 11:45 CET: Claude Opus 5.6: Writes input files for STIFF
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
 
 """Write plane models as input files (.xlsx) for STIFF 2D of TU Munich.
 
@@ -152,6 +153,7 @@ class _Writer:
             f"STIFF is plane, but the nodes have different {plane.normal} coordinates.",
         )
         _refuse(model.get("imperfections"), "Imperfections are not exported.")
+        _refuse(model.get("stages"), "Construction stages are not exported.")
         _refuse(model.get("springs"), "Springs between nodes are not exported.")
         _refuse(
             model.get("analysis", {}).get("plastic"), "Plastic hinges are not exported."

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Solves frames with the exact solution of the beam equations
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -30,6 +31,7 @@ from scipy.linalg import eigvalsh, expm
 from scipy.optimize import brentq
 
 from myfem.distributed_loads import beam_axes
+from myfem.stages import STAGE_CASE, release_loads
 from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS, analysis_order
 
 FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
@@ -237,7 +239,7 @@ class Frame:
         flexibility = _flexibility(material, section)
         strain = _strains(own, material, section)
         bedding = _bedding(beam, axes)
-        spread = self._spread_loads(own, material, section, axes, length)
+        spread = self._spread_loads(name, own, material, section, axes, length)
 
         cuts = {0.0, length}
         for load, _ in own:
@@ -292,7 +294,13 @@ class Frame:
             self._rows.append((part, chain[index], chain[index + 1]))
 
     def _spread_loads(
-        self, own: list, material: dict, section: dict, axes: np.ndarray, length: float
+        self,
+        beam: str,
+        own: list,
+        material: dict,
+        section: dict,
+        axes: np.ndarray,
+        length: float,
     ) -> list[tuple[float, float, np.ndarray, np.ndarray]]:
         """Return loads per length as start, end, and local forces at both."""
         result = []
@@ -311,7 +319,8 @@ class Frame:
                     )
                 )
         for load, factor in self._cases():
-            if load["type"] == "self_weight":
+            # In a construction stage, it can belong to some beams only.
+            if load["type"] == "self_weight" and beam in load.get("beams", [beam]):
                 weight = load["factor"] * material["rho"] * section["A"] * factor
                 vector = axes @ _unit(load["direction"])[:3] * weight
                 result.append((0.0, length, vector, vector))
@@ -325,6 +334,7 @@ class Frame:
                 size += abs(load["value"] * factor)
         for beam in self.data["beams"]:
             for begin, end, one, two in self._spread_loads(
+                beam["id"],
                 self._cases(beam["id"]),
                 self.materials[beam["material"]],
                 self.sections[beam["section"]],
@@ -414,6 +424,7 @@ class Frame:
                 )
             for part, end in zip(self._all_parts(), ends, strict=True):
                 part.set_state(unknowns, end)
+            self.unknowns = unknowns
             self.unbalanced = matrix @ unknowns - right
             for unknown, stiffness in self.springs.items():
                 self.unbalanced[unknown] -= stiffness * unknowns[unknown]
@@ -482,6 +493,27 @@ class Frame:
         """Return local displacements and internal forces at a position of a beam."""
         part, place = self._located(beam, position, behind)
         return part.at(place)
+
+    def slope(self, beam: str, position: float, behind: bool = False) -> np.ndarray:
+        """Return the derivative of the state at a position of a beam."""
+        part, place = self._located(beam, position, behind)
+        return part.slope(place)
+
+    def cuts(self, beam: str) -> list[float]:
+        """Return the places that divide a beam into parts."""
+        return [part.start for part in self.parts[beam]] + [self.length(beam)]
+
+    def length(self, beam: str) -> float:
+        last = self.parts[beam][-1]
+        return last.start + last.length
+
+    def displacement(self, node: str) -> np.ndarray:
+        """Return the global displacements and rotations of a node."""
+        return self.nodes[node] @ self.unknowns
+
+    def fitted(self, beam: str, position: float) -> np.ndarray:
+        """Return the local displacements from before a beam was built: none."""
+        return np.zeros(12)
 
     def extremes(self, beam: str, index: int) -> tuple[float, float]:
         """Return the largest and smallest value of a component of the state."""
@@ -700,9 +732,121 @@ def write_results(data: dict[str, object], log: TextIO) -> None:
         frame = solve(data, combination["cases"])
         _write_combination(frame, name, -1 if compression else 1, log)
         _write_formulas(frame, name, -1 if compression else 1, log)
+    history = _History(data)
+    for stage in data.get("stage_models", []):
+        history.add(stage)
+        _write_combination(history, stage["id"], -1 if compression else 1, log)
 
 
-def _write_combination(frame: Frame, name: str, axial: int, log: TextIO) -> None:
+class _History:
+    """The sum of all construction stages up to one, with the results of a frame."""
+
+    def __init__(self, data: dict[str, object]) -> None:
+        self.complete, self.data = data, data
+        self.axes = {name: np.array(axes) for name, axes in beam_axes(data).items()}
+        self.turned: dict[str, np.ndarray] = {}
+        self.parts: dict[str, list[Frame]] = {}  # The steps since a beam was built
+        self._chords: dict[str, np.ndarray] = {}  # Local displacements of both ends
+        self._moved: dict[str, np.ndarray] = {}
+        self._reactions: dict[str, np.ndarray] = {}
+
+    def add(self, stage: dict[str, object]) -> None:
+        """Calculate what changes in a stage, and add it."""
+        model = stage["model"]
+        nodes = {node["id"]: node for node in model["nodes"]}
+        loads = [
+            *model["loads"],
+            *release_loads(nodes, self._released(stage), stage["id"]),
+        ]
+        try:
+            frame = solve({**model, "loads": loads}, {STAGE_CASE: 1.0})
+        except AnalyticError as error:
+            raise AnalyticError(f"Stage {stage['id']}: {error}") from error
+        moved = {name: self._moved.get(name, np.zeros(6)) for name in nodes}
+        for beam in model["beams"]:
+            if beam["id"] not in self.parts:
+                self.parts[beam["id"]] = []
+                self._chords[beam["id"]] = np.array(
+                    [
+                        self.axes[beam["id"]] @ moved[beam[key]][:3]
+                        for key in ("node_start", "node_end")
+                    ]
+                )
+            self.parts[beam["id"]].append(frame)
+        for name in set(self.parts) - {beam["id"] for beam in model["beams"]}:
+            del self.parts[name]
+        self._moved = {name: moved[name] + frame.displacement(name) for name in nodes}
+        self._reactions = {
+            support["node"]: self._reactions.get(support["node"], np.zeros(6))
+            + frame.reaction(support["node"])
+            for support in model["supports"]
+        }
+        self.data, self.turned = model, frame.turned
+
+    def _released(self, stage: dict[str, object]) -> list[tuple[str, np.ndarray]]:
+        """Return the forces that the removed parts exerted on the nodes."""
+        result = [(name, self._reactions[name]) for name in stage["removed_supports"]]
+        beams = {beam["id"]: beam for beam in self.data["beams"]}
+        for name in stage["removed_beams"]:
+            beam = beams[name]
+            turn = np.kron(np.eye(2), self.axes[name].T)
+            first = self.state(name, 0.0, True)[6:]
+            last = self.state(name, beam["length"])[6:]
+            result.append((beam["node_start"], turn @ first))
+            result.append((beam["node_end"], -turn @ last))
+        return result
+
+    def fitted(self, beam: str, position: float) -> np.ndarray:
+        """Return the displacements that the nodes had before a beam was built."""
+        share = position / self.parts[beam][0].length(beam)
+        first, last = self._chords[beam]
+        return np.concatenate([(1 - share) * first + share * last, np.zeros(9)])
+
+    def state(self, beam: str, position: float, behind: bool = False) -> np.ndarray:
+        """Return local displacements and internal forces at a position of a beam."""
+        return self.fitted(beam, position) + sum(
+            frame.state(beam, position, behind) for frame in self.parts[beam]
+        )
+
+    def _slope(self, beam: str, position: float) -> np.ndarray:
+        first, last = self._chords[beam]
+        chord = (last - first) / self.parts[beam][0].length(beam)
+        return np.concatenate([chord, np.zeros(9)]) + sum(
+            frame.slope(beam, position) for frame in self.parts[beam]
+        )
+
+    def extremes(self, beam: str, index: int) -> tuple[float, float]:
+        """Return the largest and smallest value of a component of the state."""
+        frames = self.parts[beam]
+        length, values = frames[0].length(beam), []
+        cuts = sorted({cut for frame in frames for cut in frame.cuts(beam)})
+        for start, end in pairwise(cuts):
+            if end - start <= 1e-8 * length:
+                continue
+            values += [
+                self.state(beam, start, True)[index],
+                self.state(beam, end)[index],
+            ]
+            # Just inside, because the slope can jump at the ends
+            places = np.linspace(start, end, _STEPS + 1)
+            places[0] += 1e-6 * (end - start)
+            slopes = [self._slope(beam, place)[index] for place in places]
+            values += [self.state(beam, place)[index] for place in places[1:-1]]
+            size = max(map(abs, slopes))
+            for (left, one), (right, two) in pairwise(zip(places, slopes, strict=True)):
+                if one * two < 0 and min(abs(one), abs(two)) > 1e-9 * size:
+                    place = brentq(lambda x: self._slope(beam, x)[index], left, right)
+                    values.append(self.state(beam, place)[index])
+        return max(values), min(values)
+
+    def reaction(self, node: str) -> np.ndarray:
+        """Return the global forces and moments of a support on the structure."""
+        return self._reactions[node]
+
+
+def _write_combination(
+    frame: Frame | _History, name: str, axial: int, log: TextIO
+) -> None:
     data = frame.data
     limits = {
         beam: [frame.extremes(beam, index) for index in range(12)]
@@ -784,7 +928,12 @@ def _write_combination(frame: Frame, name: str, axial: int, log: TextIO) -> None
 
 
 def _write_bedding(frame: Frame, beam: dict, axes: np.ndarray, log: TextIO) -> None:
-    states = [frame.state(beam["id"], beam["length"] * i / 100) for i in range(101)]
+    # The bedding only feels what moved since the beam was built.
+    places = [beam["length"] * index / 100 for index in range(101)]
+    states = [
+        frame.state(beam["id"], place) - frame.fitted(beam["id"], place)
+        for place in places
+    ]
     for direction, stiffness in beam.get("bedding", {}).items():
         turn = direction[0] == "R"
         axis = np.eye(3)["xyz".index(direction[1].lower())]
@@ -798,13 +947,17 @@ def _write_bedding(frame: Frame, beam: dict, axes: np.ndarray, log: TextIO) -> N
         )
 
 
-def _sample_places(frame: Frame, beam: str, length: float) -> list[tuple[float, bool]]:
+def _sample_places(
+    frame: Frame | _History, beam: str, length: float
+) -> list[tuple[float, bool]]:
     """Return 11 equal steps, and both sides of the places of point loads."""
+    loads = getattr(frame, "complete", frame.data)["loads"]
     result = [(index / 10, False) for index in range(11)]
     jumps = {
         load["position"] / length
-        for load, _ in frame._cases(beam)
+        for load in loads
         if load["type"] == "beam_point"
+        and load["beam"] == beam
         and 1e-6 * length < load["position"] < (1 - 1e-6) * length
     }
     result = [item for item in result if all(abs(item[0] - x) > 1e-9 for x in jumps)]

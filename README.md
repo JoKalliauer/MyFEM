@@ -55,6 +55,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 2026-12-26 11:33 CET: Claude Opus 5.6: Documented the STIFF export and import
+2026-12-26 12:03 CET: Claude Opus 5.6: Documents construction stages and links a comparison with other programs
 -->
 
 # MyFEM
@@ -72,6 +73,8 @@ making structural analysis freely accessible, transparent, and reproducible.
 
 ## Aim and Scope
 There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/main/Developer_Scratchpad/Shedule_german.md) for Developers
+
+[Comparison with other programs](docs/comparison.md)
 
 ## Structure
 ```
@@ -306,6 +309,8 @@ several combinations, choose one or the **Envelope (max/min)** of the internal f
 The command [`envelope`](./docs/mfs/envelope.md) finds the extreme values of any number of
 loads that can act, be absent, or exclude each other, and [`train`](./docs/mfs/train.md) moves
 axle loads over a bridge. Both are written in the script.
+**Analysis > Construction stages** calculates a structure that is
+[built, propped, and loaded step by step](./docs/mfs/stage.md).
 **u** draws the deflection line; it needs a defined material and cross section. **1.2**
 switches the values at the diagrams on and off. Pointing at a beam shows the values at
 the nearest calculated point.
@@ -586,7 +591,7 @@ in the x-z or x-y plane.
 
 MyFEM refuses to export what would be lost: loads out of the plane, inclined supports, other
 releases than hinges, beams that act in tension or compression only, bedding, temperature,
-prestress, springs between nodes or at beam ends, offsets, and imperfections.
+prestress, springs between nodes or at beam ends, offsets, imperfections, and construction stages.
 
 The layout of the files is not documented by IQ 100. In a test frame, both programs gave the
 same first-order results. With second-order theory, moments and displacements differed by
@@ -642,7 +647,7 @@ then 0. Opening the file directly in Excel shows only its tables.
 
 MyFEM refuses to export what would be lost: loads out of the plane, other releases than hinges,
 beams that act in tension or compression only, springs between nodes or at beam ends, offsets,
-varying sections, imperfections, plastic hinges, and envelopes. STIFF ignores loads that vary
+varying sections, imperfections, plastic hinges, construction stages, and envelopes. STIFF ignores loads that vary
 along a beam and temperature in second-order theory, and has no shear strains or bedding there, so
 these are refused, too.
 
@@ -660,7 +665,8 @@ shows what differs and writes it as comments at the top of the script.
 * Second- and third-order theory become `analysis order=2`. This applies to all beams.
 
 Not imported are tendons, initial rotations `psi0`, jumps between two nodes, plastic moments,
-influence lines, and results. Files of STIFF light have another layout and are rejected.
+influence lines, and results. A jump that stands for a construction stage can be modelled again with
+[`stage`](./docs/mfs/stage.md). Files of STIFF light have another layout and are rejected.
 
 Nine test frames gave the same reactions in STIFF and with the analytical solver of MyFEM. With
 second-order theory, PyNite uses the axial forces of first-order theory; in an example of STIFF, its

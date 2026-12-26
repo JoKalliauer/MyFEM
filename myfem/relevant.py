@@ -8,6 +8,7 @@
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Selects the load combinations that matter for second-order theory
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Leaves out natural frequencies
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 """Reduce a model to the load combinations that matter for second-order theory.
 
@@ -37,7 +38,7 @@ FIRST_ORDER_ONLY = "NOT IMPORTED: SECOND-ORDER THEORY"
 _LISTED = 20  # More names would only fill the message.
 _FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
 # These commands need first-order theory or are replaced.
-_REPLACED = ("envelope", "train", "influence", "analysis", "design")
+_REPLACED = ("envelope", "stage", "train", "influence", "analysis", "design")
 
 Results = dict[str, CombinationResult]
 
@@ -67,6 +68,11 @@ def relevant_script(text: str, results: Results) -> tuple[str, list[str]]:
             )
         return _finish(_without(text, (), set(removed)), [], notes)
 
+    if model.get("stages") and not (combinations or model.get("envelopes")):
+        raise ValueError(
+            "Construction stages are only calculated with first-order theory. Add a "
+            "load combination or an envelope, which acts on the complete structure."
+        )
     lines, notes = [], []
     removed = set()
     if envelopes := model.get("envelopes", []):
@@ -98,6 +104,8 @@ def relevant_script(text: str, results: Results) -> tuple[str, list[str]]:
         "First-order results selected these combinations. With second-order theory, "
         "others can be more unfavourable. Imperfections are not added automatically."
     )
+    if model.get("stages"):
+        notes.append("Construction stages are left out: they need first-order theory.")
     if vibration_mode_count(model):
         notes.append("Natural frequencies are not calculated here.")
     modes = buckling_mode_count(model)

@@ -12,6 +12,7 @@
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Rejects envelopes and trains
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Lets other exports use the file names
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -224,6 +225,8 @@ def _reject_unsupported(
     found += unsupported_connections(model)
     if model.get("imperfections"):
         found.append("imperfections")
+    if model.get("stages"):
+        found.append("construction stages")
     if model.get("envelopes") or model.get("trains"):
         found.append("envelopes and trains of moving loads")
     if found:

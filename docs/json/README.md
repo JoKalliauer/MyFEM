@@ -18,6 +18,7 @@ Last Changes:
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 )
 
 # MyFEM JSON Manual
@@ -45,6 +46,7 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `imperfections` | array | no | [imperfections](imperfections.md) |
 | `influence_lines` | array | no | [influence_lines](influence_lines.md) |
 | `envelopes` | array | no | [envelopes](envelopes.md) |
+| `stages` | array | no | [stages](stages.md) |
 | `trains` | array | no | [trains](envelopes.md) |
 | `conventions` | object `{"axial": "tension"}` or `"compression"` | no, default tension is positive | [convention](../mfs/convention.md) |
 | `design` | object | no | [design](design.md) |

@@ -77,6 +77,7 @@
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -256,6 +257,7 @@ from myfem.script import (
     write_model,
 )
 from myfem.section_shapes import section_warnings
+from myfem.stages import STAGE_LISTS, stage_warnings
 from myfem.stiff_export import stiff_file
 from myfem.stiff_import import stiff_commands
 from myfem.stiffness import beam_stiffness, stiffness_labels
@@ -1325,6 +1327,7 @@ class MainWindow(QMainWindow):
             *section_warnings(model),
             *hinge_warnings(model),
             *envelope_warnings(model),
+            *stage_warnings(model),
             *(text for result in (*buckling, *plastic) for text in result.warnings),
         ]
         if warnings:
@@ -2068,6 +2071,8 @@ class MainWindow(QMainWindow):
         self.combinations_action.triggered.connect(self.make_load_combinations)
         self.imperfections_action = self.analysis_menu.addAction("Imperfections...")
         self.imperfections_action.triggered.connect(self.manage_imperfections)
+        self.stages_action = self.analysis_menu.addAction("Construction &stages...")
+        self.stages_action.triggered.connect(self.manage_stages)
         self.influence_action = self.analysis_menu.addAction("Influence lines...")
         self.influence_action.triggered.connect(self.manage_influence_lines)
         self.checks_action = self.analysis_menu.addAction(
@@ -3391,6 +3396,75 @@ class MainWindow(QMainWindow):
         dialog.layout().addWidget(buttons)
         refresh_list()
         dialog.exec()
+
+    def manage_stages(self) -> None:
+        """List, add, and delete construction stages."""
+        text = self.script_editor.toPlainText()
+        try:
+            try:
+                model = compile_commands(text)
+            except TypeError, ValueError:
+                # Load cases can still wait for the first stage that contains them.
+                model = compile_commands(
+                    f"{without_combinations(text)}\ncombination SLS default=1"
+                )
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Construction stages", str(error))
+            return
+        dialog = QDialog(self)
+        dialog.setObjectName("stages_dialog")
+        dialog.setWindowTitle("Construction stages")
+        layout = QVBoxLayout(dialog)
+        note = QLabel(
+            "Beams and supports that no stage builds exist from the first stage on. "
+            "Loads keep their factor in later stages until it changes; 0 removes them."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        list_widget = QListWidget(dialog)
+        list_widget.setObjectName("stages_list")
+        layout.addWidget(list_widget)
+
+        # What is selected in the drawing is what the new stage builds.
+        nodes, beams = self.canvas_2d.selected_nodes_and_beams()
+        supported = {str(support["node"]) for support in model["supports"]}
+        chosen = {
+            "beams": beams,
+            "supports": [node for node in nodes if node in supported],
+        }
+        form = QFormLayout()
+        fields: dict[str, QLineEdit] = {}
+        for key, label, example in (
+            ("beams", "New beams", "B2,B3"),
+            ("supports", "New supports", "N3"),
+            ("removed_beams", "Removed beams", "B9"),
+            ("removed_supports", "Removed supports", "N9"),
+            ("cases", "Load factors", "G=1.35 Q=0.5"),
+        ):
+            fields[key] = QLineEdit(",".join(chosen.get(key, [])))
+            fields[key].setObjectName(f"stage_{key}")
+            fields[key].setPlaceholderText(example)
+            form.addRow(label, fields[key])
+        layout.addLayout(form)
+
+        def add_stage() -> None:
+            lines = self.script_editor.toPlainText().split("\n")
+            used = [
+                words[1]
+                for words in (_split_script_comment(line)[0].split() for line in lines)
+                if len(words) > 1 and words[0] in ("stage", "combination", "envelope")
+            ]
+            tokens = ["stage", _next_identifier("Stage", used)]
+            for key in STAGE_LISTS:
+                names = [name.strip() for name in fields[key].text().split(",")]
+                if any(names):
+                    tokens.append(_script_token(f"{key}={','.join(names)}"))
+            tokens += fields["cases"].text().split()
+            if self._append_model_command(" ".join(tokens), "Could not add stage"):
+                for field in fields.values():
+                    field.clear()
+
+        self._run_command_list(dialog, list_widget, "stage", add_stage)
 
     def manage_springs(self) -> None:
         """List, add, and delete springs between two nodes."""
@@ -6004,6 +6078,7 @@ class MainWindow(QMainWindow):
             *section_warnings(model_data),
             *hinge_warnings(model_data),
             *envelope_warnings(model_data),
+            *stage_warnings(model_data),
             *(text for result in (*buckling, *plastic) for text in result.warnings),
         ]
         if warnings:

@@ -45,6 +45,7 @@
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -68,6 +69,7 @@ from myfem.envelopes import (
 )
 from myfem.node_hinges import hinge_warnings, with_node_hinges
 from myfem.section_shapes import section_warnings
+from myfem.stages import stage_warnings, validate_stages, with_stage_models
 from myfem.structural_options import (
     ELASTIC_MODULI,
     STRAIN_LOADS,
@@ -1939,6 +1941,7 @@ class _Superposition:
 
     def __init__(self) -> None:
         self.model = build_model({beam["id"] for beam in MODEL_DATA["beams"]})
+        self.supports = MODEL_DATA["supports"]
         _number_nodes(self.model)
         self.elements, self.count, free = _elements(self.model)
         # Without warping, the twist changes linearly along an element.
@@ -2035,7 +2038,11 @@ class _Superposition:
             elif load["type"] == "beam_distributed":
                 self._add_spread(column, load)
             elif load["type"] == "self_weight":
-                for index, (_, part, *_) in enumerate(self.elements):
+                # In a construction stage, it can belong to some beams only.
+                heavy = load.get("beams", self.of_beam)
+                for index, (beam, part, *_) in enumerate(self.elements):
+                    if beam["id"] not in heavy:
+                        continue
                     weight = load["factor"] * part.material.rho * part.section.A
                     vector = self._local(part, load["direction"])[:3] * weight
                     self.spreads[index].append((column, 0.0, part.L(), vector, vector))
@@ -2411,6 +2418,259 @@ def _print_governing_loads(
     ):
         for section, items in groups.items():
             show(f"{text} of section {section}", items, weights, True)
+
+
+class _History:
+    """The sum of all construction stages up to one.
+
+    What changes in a stage is calculated on the structure that exists then. The
+    models of the changes are in ``stage_models`` of the complete model.
+    """
+
+    def __init__(self) -> None:
+        complete = build_model(set())
+        self.samples = {
+            beam["id"]: _sample_positions(complete, beam) for beam in MODEL_DATA["beams"]
+        }
+        self.model: dict = {}
+        self.structure = None
+        # The steps since a beam was built, and the displacements of its ends before
+        self.steps: dict[str, list[tuple[_Superposition, dict]]] = {}
+        self.chords: dict[str, np.ndarray] = {}
+        self.moved: dict[str, np.ndarray] = {}
+        self.held: dict[str, np.ndarray] = {}  # Global reactions
+
+    def add(self, stage: dict) -> None:
+        """Calculate what changes in a stage, and add it."""
+        global MODEL_DATA
+        complete, name = MODEL_DATA, stage["id"]
+        model = stage["model"]
+        nodes = {node["id"]: node for node in model["nodes"]}
+        terms = [{"cases": ["stage"], "min": 1.0, "max": 1.0}]
+        released = self._released(stage)
+        try:
+            MODEL_DATA = {
+                **model,
+                "loads": [*model["loads"], *self._release_loads(nodes, released, name)],
+                "envelopes": [{"id": name, "terms": terms}],
+            }
+            motions = find_mechanisms()
+            if motions:
+                raise RuntimeError(
+                    f"Stage {name} is unstable: it can move freely, mainly "
+                    + "; ".join(place for place, _ in motions)
+                    + ". Add supports or remove hinges."
+                )
+            structure = _Superposition()
+        finally:
+            MODEL_DATA = complete
+        before = {node: self.moved.get(node, np.zeros(6)) for node in nodes}
+        for beam in model["beams"]:
+            if beam["id"] not in self.steps:
+                self.steps[beam["id"]] = []
+                self.chords[beam["id"]] = np.array(
+                    [
+                        before[beam[end]][:3]
+                        + np.cross(before[beam[end]][3:], beam.get(offset, np.zeros(3)))
+                        for end, offset in (
+                            ("node_start", "offset_start"),
+                            ("node_end", "offset_end"),
+                        )
+                    ]
+                )
+            self.steps[beam["id"]].append((structure, beam))
+        for beam_id in set(self.steps) - {beam["id"] for beam in model["beams"]}:
+            del self.steps[beam_id]
+        self.moved = {}
+        for node in nodes:
+            first = structure.model.nodes[node].ID * 6
+            step = structure.moved[first : first + 6].sum(axis=1)
+            self.moved[node] = before[node] + self._global(structure, node) @ step
+        self.held = {
+            support["node"]: self.held.get(support["node"], np.zeros(6))
+            + self._global(structure, support["node"])
+            @ structure.reactions(support).sum(axis=1)
+            for support in model["supports"]
+        }
+        self.model, self.structure = model, structure
+
+    @staticmethod
+    def _global(structure: _Superposition, node: str) -> np.ndarray:
+        """Return the matrix from the axes of a support to the global ones."""
+        axes = structure.model.nodes[node].support_axes if any(
+            support["node"] == node for support in structure.supports
+        ) else None
+        return np.eye(6) if axes is None else np.kron(np.eye(2), axes.T)
+
+    def _released(self, stage: dict) -> list[tuple[str, np.ndarray]]:
+        """Return the forces that the removed parts exerted on the nodes."""
+        result = [(node, self.held[node]) for node in stage["removed_supports"]]
+        for beam_id in stage["removed_beams"]:
+            structure, beam = self.steps[beam_id][0]
+            axes = structure.model.members[beam_id].T()[:3, :3]
+            for place, sign, end, offset in (
+                (0.0, 1, "node_start", "offset_start"),
+                (beam["length"], -1, "node_end", "offset_end"),
+            ):
+                forces = self.internal_forces(beam_id, place)[0]
+                forces[0] *= _axial_sign()
+                force, moment = (sign * axes.T @ part for part in (forces[:3], forces[3:]))
+                moment = moment + np.cross(beam.get(offset, np.zeros(3)), force)
+                result.append((beam[end], np.concatenate([force, moment])))
+        return result
+
+    @staticmethod
+    def _release_loads(nodes: dict, released: list[tuple], stage: str) -> list[dict]:
+        """Return loads that take the forces of the removed parts away."""
+        largest = max((np.abs(forces).max() for _, forces in released), default=0.0)
+        totals: dict[str, np.ndarray] = {}
+        for node, forces in released:
+            if node in nodes:
+                totals[node] = totals.get(node, np.zeros(6)) + forces
+        result = []
+        for node, forces in totals.items():
+            for dof, value in zip(GLOBAL_DOFS, forces):
+                if abs(value) <= 1e-9 * largest:
+                    continue
+                direction = ("F" if dof[0] == "D" else "M") + dof[1]
+                if dof in nodes[node].get("held_rotations", []):
+                    raise RuntimeError(
+                        f"Stage {stage}: node {node} is a hinge after the removal, so "
+                        f"nothing carries its moment {direction}"
+                    )
+                result.append(
+                    {
+                        "type": "node",
+                        "node": node,
+                        "direction": direction,
+                        "value": float(-value),
+                        "case": "stage",
+                    }
+                )
+        return result
+
+    def internal_forces(self, beam_id: str, position: float) -> list[np.ndarray]:
+        """Return the forces on both sides of a position; the beam ends have one."""
+        sides = [
+            [side.sum(axis=1) for side in structure.internal_forces(beam, position)]
+            for structure, beam in self.steps[beam_id]
+        ]
+        return [sum(steps) for steps in zip(*sides)]
+
+    def displacement(self, beam_id: str, share: float) -> np.ndarray:
+        """Return the global displacement at a position from 0 to 1."""
+        structure, beam = self.steps[beam_id][0]
+        axes = structure.model.members[beam_id].T()[:3, :3]
+        first, last = self.chords[beam_id]
+        return (1 - share) * first + share * last + axes.T @ sum(
+            structure.deflections(beam, share * beam["length"]).sum(axis=1)
+            for structure, beam in self.steps[beam_id]
+        )
+
+
+def print_stages() -> None:
+    """Print the results after each construction stage like those of combinations."""
+    history = _History()
+    for stage in MODEL_DATA["stage_models"]:
+        history.add(stage)
+        _print_stage(history, stage["id"])
+
+
+def _print_stage(history: _History, name: str) -> None:
+    beams = []
+    for beam in history.model["beams"]:
+        beam_id, length = beam["id"], beam["length"]
+        # The first side of each sample; the samples have both sides of all jumps.
+        samples = history.samples[beam_id]
+        values = [history.internal_forces(beam_id, x * length)[0] for x in samples]
+        # Between the samples, look for the extremes at 100 equal steps.
+        between = [
+            side
+            for index in range(101)
+            for side in history.internal_forces(beam_id, index / 100 * length)
+        ]
+        axes = history.structure.model.members[beam_id].T()[:3, :3]
+        shape = np.array([history.displacement(beam_id, i / 40) for i in range(41)])
+        beams.append((beam, samples, np.array(values), np.array(between), axes, shape))
+
+    def largest(arrays: list) -> float:
+        return max((float(np.abs(array).max()) for array in arrays), default=0.0)
+
+    held = list(history.held.values())
+    scales = {
+        "force": largest([*(b[3][:, :3] for b in beams), *(h[:3] for h in held)]),
+        "moment": largest([*(b[3][:, 3:] for b in beams), *(h[3:] for h in held)]),
+        "length": largest([b[5] for b in beams]),
+    }
+    print(f"=== RESULTS: {name} ===")
+    print("--- Support reactions ---")
+
+    def entries(values: np.ndarray, letters: str, order: tuple) -> str:
+        return ", ".join(
+            f"{letters[index // 3]}{letters[2 + index % 3]}="
+            + _format_result(values[index], scales["force" if index < 3 else "moment"])
+            + (" kN" if index < 3 else " kN·m")
+            for index in order
+        )
+
+    for node, values in history.held.items():
+        print(f"{node}: " + entries(values, "FMXYZ", (0, 2, 1, 3, 4, 5)))
+        turn = history._global(history.structure, node)
+        if not np.array_equal(turn, np.eye(6)):
+            text = entries(turn.T @ values, "fmxyz", tuple(range(6)))
+            print(f"{node} along its inclined axes: {text}")
+    print("--- Beam results ---")
+    print(
+        "Sign convention: positive on the face towards the beam end, along the "
+        f"local axes; N is positive in {'compression' if COMPRESSION_IS_POSITIVE else 'tension'}"
+    )
+    for beam, samples, values, between, axes, shape in beams:
+        print(f"{beam['id']}:")
+        print(
+            "  Local axes: "
+            + ", ".join(
+                f"{letter}=" + " ".join(f"{value + 0.0:.6g}" for value in row.round(9))
+                for letter, row in zip("xyz", axes)
+            )
+        )
+        print("  Positions: " + ", ".join(f"{position:.6g}" for position in samples))
+        for column, title in enumerate(("N", "Vy", "Vz", "T", "My", "Mz")):
+            scale, unit = scales["force"], "kN"
+            if column > 2:
+                scale, unit = scales["moment"], "kNm"
+            both = np.concatenate([values[:, column], between[:, column]])
+            print(
+                f"  {title} diagram: "
+                + ", ".join(_format_result(value, scale) for value in values[:, column])
+                + f" {unit}"
+            )
+            print(
+                f"  {title} max/min: {_format_result(both.max(), scale)} / "
+                f"{_format_result(both.min(), scale)} {unit}"
+            )
+        local = shape @ axes.T
+        for column, title in ((2, "dz"), (1, "dy")):
+            limits = [local[:, column].max(), local[:, column].min()]
+            if title == "dz":
+                limits, title = limits[:1], "dz max"
+            else:
+                title = "dy max/min"
+            print(
+                f"  {title}: "
+                + " / ".join(
+                    _format_result(value, scales["length"], 0.001) for value in limits
+                )
+                + " mm"
+            )
+        points = []
+        for index in range(0, 41, 2):
+            moved = [
+                0.0 if _below_precision(value, scales["length"]) else 1000 * value
+                for value in shape[index]
+            ]
+            points.append(" ".join(f"{v + 0.0:.6g}" for v in (index / 40, *moved)))
+        print("  Deflection line: " + "; ".join(points))
+    print()
 
 
 def _reduced_moments(web: float | None, axis: str) -> list[tuple[float, float]]:
@@ -3895,7 +4155,7 @@ def main() -> None:
         try:
             _reject_mechanisms(log_file)
             with redirect_stdout(analysis_output):
-                # A model can have envelopes only.
+                # A model can have envelopes or construction stages only.
                 model = _solve({}) if MODEL_DATA["load_combinations"] else None
             if MODEL_DATA.get("imperfections"):
                 analysis_output = StringIO()
@@ -3930,6 +4190,15 @@ def main() -> None:
                 log_file.write(f"CALCULATION FAILED: Envelope: {error}\\n")
                 raise
             log_file.write(envelope_output.getvalue())
+        if MODEL_DATA.get("stage_models"):
+            stage_output = StringIO()
+            try:
+                with redirect_stdout(stage_output):
+                    print_stages()
+            except Exception as error:
+                log_file.write(f"CALCULATION FAILED: {error}\\n")
+                raise
+            log_file.write(stage_output.getvalue())
         if BUCKLING_MODES:
             buckling_output = StringIO()
             try:
@@ -4128,6 +4397,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
     validate_strain_loads(data)
     validate_influence_lines(data)
     validate_envelopes(data)
+    validate_stages(data)
     validate_conventions(data)
     validate_connections(data)
     validate_design(data)
@@ -4198,7 +4468,7 @@ def _ensure_default_combination(data: dict[str, object]) -> dict[str, object]:
     combinations = data.get("load_combinations", [])
     if not isinstance(combinations, list):
         raise TypeError("Model load_combinations must be a list")
-    if combinations or data.get("envelopes"):
+    if combinations or data.get("envelopes") or data.get("stages"):
         return data
 
     loads = data.get("loads", [])
@@ -4289,6 +4559,8 @@ def generate_python_script(
     data = _ensure_default_combination(data)
     data, combination_comment = _strip_combination_metadata(data)
     warnings = section_warnings(data) + hinge_warnings(data) + envelope_warnings(data)
+    warnings += stage_warnings(data)
+    data = with_stage_models(data)
     data = with_section_tables(with_node_hinges(with_true_lengths(data)))
     data = with_train_positions(data)
 

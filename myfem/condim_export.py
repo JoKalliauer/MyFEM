@@ -11,6 +11,7 @@
 # 2026-12-23 00:35 CET: Claude Opus 5.6: Uses the bars of circles
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Gives the places of forces and members for single places
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 """Write the extreme internal forces of all concrete sections for ConDim.
 
@@ -126,7 +127,8 @@ def default_load_factor(model: dict[str, object]) -> float:
     """Return 1.4 if no load combination contains a partial safety factor above 1."""
     factors = [
         abs(factor)
-        for combination in model.get("load_combinations", [])
+        for key in ("load_combinations", "stages")
+        for combination in model.get(key, [])
         for factor in combination["cases"].values()
     ]
     return 1.0 if max(factors, default=0.0) > 1 + _TOLERANCE else LOAD_FACTOR

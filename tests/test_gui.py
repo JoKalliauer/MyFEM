@@ -69,6 +69,7 @@
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 import json
 import math
@@ -2491,6 +2492,53 @@ def test_dialogs_edit_springs_and_offsets(
     _close(window)
 
 
+def test_construction_stages_are_added_and_shown(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    window = MainWindow()
+    window.script_editor.setPlainText(
+        "material S E=2.1E11 G=8E10 nu=0.3 rho=78500\n"
+        "section H A=0.015 I_yy=2.5E-4 I_zz=8E-5 I_T=2E-6\n"
+        "node N1 x=0 z=0\nnode N2 x=8 z=0\nnode N3 x=16 z=0\n"
+        "beam B1 N1 N2\nbeam B2 N2 N3\n"
+        "support N1 DX=true DZ=true RY=false\nsupport N2 DX=false DZ=true RY=false\n"
+        "support N3 DX=false DZ=true RY=false\n"
+        "load distributed B1 direction=FZ value_start=1000 value_end=1000 case=G\n"
+        "load distributed B2 direction=FZ value_start=1000 value_end=1000 case=G"
+    )
+    window.script_path = tmp_path / "stages.mfs"
+    window.current_script = window.script_path
+
+    def fill(dialog: QDialog) -> int:
+        add = dialog.findChild(QPushButton, "add_stage_button")
+        cases = dialog.findChild(QLineEdit, "stage_cases")
+        cases.setText("G=1")
+        add.click()
+        assert not cases.text()
+        dialog.findChild(QLineEdit, "stage_beams").setText("B2")
+        add.click()
+        assert dialog.findChild(QListWidget, "stages_list").count() == 2
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.manage_stages()
+    lines = window.script_editor.toPlainText().splitlines()
+    assert lines[-2:] == ["stage Stage1 G=1", "stage Stage2 beams=B2"]
+
+    assert window.calculate()
+    box = window.combination_box
+    assert [box.itemData(index) for index in range(2)] == ["Stage1", "Stage2"]
+    window._set_result_diagram("M")
+    for index in range(box.count()):  # Also the envelope of both stages
+        window._choose_combination(index)
+        drawn = set(window.canvas_2d._beam_diagrams)
+        assert drawn == ({"B1"} if index == 0 else {"B1", "B2"})
+    window._set_result_diagram("u")
+    window._choose_combination(0)
+    assert set(window.canvas_2d._deflections) == {"B1"}
+    _close(window)
+
+
 def test_natural_frequencies_are_chosen_and_drawn(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -3252,6 +3300,7 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
         "Natural frequencies...",
         "Load combinations (EN 1990)...",
         "Imperfections...",
+        "Construction stages...",
         "Influence lines...",
         "Stresses and deflections...",
         "Stiffness matrix...",

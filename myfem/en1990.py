@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:20 CET: Claude Opus 5.6: Generates load combinations by EN 1990
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 """Load combinations by EN 1990:2002, for persistent and transient design situations.
 
@@ -372,6 +373,10 @@ def cover_case(text: str, case: str) -> tuple[str, bool]:
     }
     if case in names:
         return text, True
+    stages = [c for c in commands if c[:1] == ["stage"]]
+    if stages and not used:
+        # Stages need no combination; their factors are up to the user.
+        return text, any(t.startswith(f"{case}=") for c in stages for t in c[2:])
     if not used:
         cases = {
             next((t[5:] for t in c if t.startswith("case=")), "default"): "1"

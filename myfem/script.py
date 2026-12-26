@@ -49,6 +49,7 @@
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+# 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -97,6 +98,7 @@ from myfem.section_shapes import (
     shape_options,
     shape_properties,
 )
+from myfem.stages import STAGE_LISTS, validate_stages
 from myfem.structural_options import (
     AXIAL_FLAGS,
     BEDDING_DOFS,
@@ -166,6 +168,35 @@ _SUPPORT_VALUE_OPTIONS = {
     "u_": "displacements",
     "rotate_": "rotation",
 }
+
+
+def stage_tokens(stage: dict[str, object]) -> list[str]:
+    """Return the words of the command for a construction stage."""
+    return [
+        *("stage", str(stage["id"])),
+        *(f"{key}={','.join(stage[key])}" for key in STAGE_LISTS if stage.get(key)),
+        *(f"{case}={factor}" for case, factor in stage["cases"].items()),
+    ]
+
+
+def _stage_with(
+    tokens: list[str], beams: dict[str, tuple[str, ...]], node_id: str | None = None
+) -> list[str]:
+    """Return a stage command with other beams, and without the support of a node."""
+    changes = {"beam": beams, "support": {node_id: ()}}
+    result = []
+    for token in tokens:
+        key, separator, value = token.partition("=")
+        if separator and key in STAGE_LISTS:
+            new = changes[STAGE_LISTS[key]]
+            names = [
+                part for name in value.split(",") for part in new.get(name, (name,))
+            ]
+            if not names:
+                continue
+            token = f"{key}={','.join(names)}"
+        result.append(token)
+    return result
 
 
 def _parse_value(value: str) -> float | bool | str:
@@ -558,6 +589,10 @@ def _lines_without(text: str, node_id: str | None, beam_ids: set[str]) -> list[s
                 continue
             if changed != tokens:
                 line = _script_line(changed, "", comment)
+        elif len(tokens) >= 2 and tokens[0] == "stage":
+            changed = _stage_with(tokens, dict.fromkeys(beam_ids, ()), node_id)
+            if changed != tokens:
+                line = _script_line(changed, "", comment)
         elif tokens[:2] == ["design", "member"]:
             paths_of = [t.removeprefix("path=") for t in tokens if t[:5] == "path="]
             if any(beam_ids & set(path.split(",")) for path in paths_of):
@@ -908,6 +943,13 @@ def split_beams_at_node(
                 transformed_lines.append(_script_line(changed, indentation, comment))
                 continue
 
+        if len(tokens) >= 2 and tokens[0] == "stage":
+            parts = {name: split[:2] for name, split in splits.items()}
+            changed = _stage_with(tokens, parts)
+            if changed != tokens:
+                transformed_lines.append(_script_line(changed, indentation, comment))
+                continue
+
         transformed_lines.append(line)
 
     if found_beams != set(beam_ids):
@@ -930,12 +972,16 @@ def delete_support_from_script(text: str, node_id: str) -> str:
 
     remaining_lines: list[str] = []
     for line in text.split("\n"):
-        source, _ = _split_command_comment(line)
+        source, comment = _split_command_comment(line)
         tokens = shlex.split(source)
         if len(tokens) >= 2 and tokens[0] == "support" and tokens[1] == node_id:
             continue
         if tokens[:3] == ["influence", "reaction", node_id]:
             continue
+        if len(tokens) >= 2 and tokens[0] == "stage":
+            changed = _stage_with(tokens, {}, node_id)
+            if changed != tokens:
+                line = _script_line(changed, "", comment)
         remaining_lines.append(line)
     result = "\n".join(remaining_lines)
     compile_commands(result)
@@ -999,6 +1045,7 @@ class CommandScript:
         self._influence_lines: list[dict[str, object]] = []
         self._trains: list[dict[str, object]] = []
         self._envelopes: list[dict[str, object]] = []
+        self._stages: list[dict[str, object]] = []
         self._background: dict[str, object] | None = None
         self._design: dict[str, object] = {}
         self._profile_commands: dict[str, list[str]] = {}
@@ -1041,6 +1088,8 @@ class CommandScript:
             self._train(args)
         elif command == "envelope":
             self._envelope(args)
+        elif command == "stage":
+            self._stage(args)
         elif command == "analysis":
             self._set_analysis(args)
         elif command == "design":
@@ -1472,6 +1521,22 @@ class CommandScript:
             terms.append({"cases": names.split("|"), "min": low, "max": high})
         _record(self._envelopes, {"id": args[0], "terms": terms})
 
+    def _stage(self, args: list[str]) -> None:
+        if not args or "=" in args[0]:
+            raise ValueError(
+                "stage syntax: stage ID [beams=B1,B2] [supports=N1] "
+                "[removed_beams=B3] [removed_supports=N2] [CASE=FACTOR]"
+            )
+        _parse_options(args[1:])  # Rejects missing values and repeated names.
+        stage: dict[str, object] = {"id": args[0], "cases": {}}
+        for token in args[1:]:
+            name, text = token.split("=", 1)
+            if name in STAGE_LISTS:
+                stage[name] = text.split(",")
+            else:
+                stage["cases"][name] = option_number(text, name)
+        _record(self._stages, stage)
+
     def _influence_path(self, direction: object) -> list[str]:
         """Return all beams perpendicular to the moving load."""
         axis = {"FX": "x", "FY": "y", "FZ": "z"}.get(str(direction))
@@ -1780,7 +1845,7 @@ class CommandScript:
     def to_dict(self) -> dict[str, object]:
         """Return the model data generated by the commands."""
         combinations = self._load_combinations
-        if not combinations and not self._envelopes:
+        if not combinations and not self._envelopes and not self._stages:
             load_cases = {str(load["case"]) for load in self._loads}
             other_cases = sorted(load_cases - {"default"})
             if other_cases:
@@ -1840,6 +1905,9 @@ class CommandScript:
         if self._envelopes:
             model["envelopes"] = self._envelopes
         validate_envelopes(model)
+        if self._stages:
+            model["stages"] = self._stages
+        validate_stages(model)
         if self._design:
             model["design"] = self._design
         validate_design(model)
@@ -2165,6 +2233,7 @@ def model_to_commands(data: object) -> str:
             factor = f"{low}" if low == high else f"{low}..{high}"
             tokens.append(f"{'|'.join(term['cases'])}={factor}")
         lines.append(_script_line(tokens, ""))
+    lines += [_script_line(stage_tokens(stage), "") for stage in validate_stages(data)]
     order, modes = analysis_order(data), buckling_mode_count(data)
     plastic = plastic_analysis(data)
     analysis_solver(data)
