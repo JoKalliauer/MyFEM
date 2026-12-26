@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Checks beams with varying cross sections
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 
 """Beams with varying cross sections against closed-form and integrated solutions."""
 
@@ -73,6 +74,29 @@ def test_tapered_cantilever(tmp_path: Path) -> None:
     assert tip[3] / 1000 == pytest.approx(expected, rel=1e-3)
     moment = read_diagram(output, "B1", "My")
     assert moment[-1] == pytest.approx(-force * LENGTH, abs=6)
+
+
+def test_more_elements_come_closer_to_the_exact_deflection(tmp_path: Path) -> None:
+    """The end of a tapered cantilever, with E * I that changes with the height."""
+    force = 50e3
+    output = _run(
+        tmp_path,
+        f"{BEAM}{CLAMPED_2}load node N1 direction=FZ value={force} case=default\n",
+    )
+    paths = [output.with_suffix(suffix) for suffix in (".json", ".py", ".out")]
+    exact = 1000 * _integral(lambda x: force * x**2 / (E * B * _height(x) ** 3 / 12))
+    errors = []
+    for refinement in (1, 2, 4):
+        generate_and_run(*paths, refinement=refinement)
+        tip = next(iter(read_beam_results(output).values())).deflections["B1"][0]
+        errors.append(abs(tip[3] - exact))
+        note = f"{refinement} times as many elements"
+        assert (note in output.read_text(encoding="utf-8")) == (refinement > 1)
+    # Four times as many elements have about a sixteenth of the error.
+    assert errors[1] < 0.4 * errors[0]
+    assert errors[2] < 0.15 * errors[0]
+    with pytest.raises(ValueError, match="refinement"):
+        generate_and_run(*paths, refinement=3)
 
 
 def test_self_weight_and_restrained_temperature(tmp_path: Path) -> None:

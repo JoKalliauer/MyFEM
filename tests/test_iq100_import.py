@@ -16,6 +16,7 @@
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 # 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Chooses varying sections that are right on average
 
 """Test the import of plane frames from IQ 100.
 
@@ -543,9 +544,9 @@ def test_varying_section_agrees_with_iq100(tmp_path: Path) -> None:
     assert "sections_between" in text
     result = _calculate(text, tmp_path / "a")
     moments = dict(result.diagrams["AB"]["Mz"])
-    assert abs(moments[5]) == pytest.approx(278.145, rel=3e-3)
+    assert abs(moments[5]) == pytest.approx(278.145, rel=3e-4)
     shape = {round(point[0], 3): point for point in result.deflections["AB"]}
-    assert abs(shape[0.5][1]) == pytest.approx(197.364, rel=5e-3)
+    assert abs(shape[0.5][1]) == pytest.approx(197.364, rel=5e-4)
 
 
 @pytest.mark.parametrize(

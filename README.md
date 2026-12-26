@@ -64,6 +64,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
+2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
 -->
 
 # MyFEM
@@ -261,6 +262,7 @@ Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 **Analysis > Natural frequencies** calculates [frequencies, modal masses, and shapes](./docs/mfs/analysis.md#natural-frequencies) of free vibration.
 **Settings > Preferences > Solver** sets the solver of all models that do not name one. The
 analytical solver calculates [exactly and with formulas](./docs/mfs/analysis.md#analytical-solver).
+**Settings > Preferences > Elements of PyNite** [refines the calculation](./docs/mfs/analysis.md#number-of-elements).
 **Analysis > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
 and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.
@@ -649,7 +651,8 @@ comments at the top of the script.
   (**Settings > Preferences**, up to eight), the model gets first-order theory and an envelope,
   with a warning. Then export the [relevant combinations](#relevant-combinations-for-second-order-theory).
 * All kinds of cross sections can be imported, also those that vary along the beam. MyFEM uses up
-  to 17 sections per beam for them.
+  to 17 sections per beam for them. They are chosen so that `A` and `I` are right on average between
+  them. So the sections in the script can differ slightly from those of the file at the same place.
 * If a beam uses second-order theory, the whole model gets `analysis order=2`. Initial rotations
   and bows become loads that are in equilibrium, calculated with `N Ⅱ` of the file.
 * IQ 100 has no weight and no values out of the plane. `rho=0`, `I_yy`, and `I_T` are placeholders,

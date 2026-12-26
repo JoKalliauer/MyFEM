@@ -50,6 +50,7 @@
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 # 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -106,6 +107,9 @@ from myfem.structural_options import (
 from myfem.varying_sections import validate_varying_sections, with_section_tables
 from myfem.versioning import is_compatible_format_version
 
+# Factors for the number of elements that the settings offer
+REFINEMENTS = (1, 2, 4)
+
 PYTHON_TEMPLATE = Template('''# AI created the file
 # Author: MyFEM generator
 # Copyright, License: GPLv3
@@ -152,9 +156,10 @@ VIBRATION_MODES = MODEL_DATA.get("analysis", {}).get("vibration_modes", 0)
 GRAVITY = 9.81  # m/s²
 # Second-order and buckling accuracy need several elements per beam
 # (see _add_inner_nodes).
-BEAM_SEGMENTS = 8
+REFINEMENT = $refinement  # multiplies the number of elements
+BEAM_SEGMENTS = 8 * REFINEMENT
 # Every element of a beam with a varying section has a constant one.
-VARYING_SEGMENTS = 40
+VARYING_SEGMENTS = 40 * REFINEMENT
 MAX_EIGENVALUES = 300
 # Buckling lengths use this many modes of every part that buckles independently.
 LENGTH_MODES = 10
@@ -984,9 +989,10 @@ def _segment_count(beam: dict, length: float) -> int:
     """
     fewest = BEAM_SEGMENTS
     if beam.get("section_table"):
-        fewest = max(VARYING_SEGMENTS, 2 * (len(beam["section_table"]) - 1))
+        fewest = 2 * (len(beam["section_table"]) - 1) * REFINEMENT
+        fewest = max(VARYING_SEGMENTS, fewest)
     if not beam.get("bedding"):
-        return min(fewest, 200)
+        return min(fewest, 200 * REFINEMENT)
     material = _record("materials", beam["material"])
     table = beam.get("section_table") or [_record("sections", beam["section"])]
     section = {key: min(item.get(key, 0.0) for item in table) for key in table[0]}
@@ -1005,8 +1011,8 @@ def _segment_count(beam: dict, length: float) -> int:
                 for key in ("A_Vy", "A_Vz")
                 if key in section
             ]
-    halves = int(np.ceil(10 * length / min(lengths)))
-    return 2 * min(max(halves, fewest // 2), 100)
+    halves = int(np.ceil(10 * REFINEMENT * length / min(lengths)))
+    return 2 * min(max(halves, fewest // 2), 100 * REFINEMENT)
 
 
 def _add_inner_node(model: FEModel3D, beam_id: str, label: object, point) -> None:
@@ -4483,6 +4489,10 @@ def main() -> None:
         if model is not None:
             scales = _result_scales(model)
             log_file.write(_normalize_statics_output(analysis_output.getvalue(), scales))
+        if REFINEMENT > 1:
+            log_file.write(
+                f"NOTE: The beams have {REFINEMENT} times as many elements as usual.\\n"
+            )
         for text in MODEL_WARNINGS:
             log_file.write(f"WARNING: {text}\\n")
         if model is not None:
@@ -4850,12 +4860,19 @@ def _output_log_expression(python_path: Path, log_path: Path) -> str:
 
 
 def generate_python_script(
-    model_path: Path, python_path: Path, log_path: Path, solver: str = "pynite"
+    model_path: Path,
+    python_path: Path,
+    log_path: Path,
+    solver: str = "pynite",
+    refinement: int = 1,
 ) -> None:
     """Write a standalone PyNite Python script for a MyFEM JSON model.
 
-    ``solver`` is used if the model does not name one.
+    ``solver`` is used if the model does not name one. ``refinement`` multiplies the
+    number of elements of PyNite; the analytical solver has none.
     """
+    if refinement not in REFINEMENTS:
+        raise ValueError(f"The refinement must be one of {REFINEMENTS}")
     data = json.loads(model_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise TypeError("The model JSON must contain a top-level object")
@@ -4891,18 +4908,23 @@ def generate_python_script(
         model_data=repr(model_data),
         model_warnings=repr(warnings),
         combination_comment=combination_comment,
+        refinement=refinement,
     )
     python_path.write_text(source, encoding="utf-8")
 
 
 def generate_and_run(
-    model_path: Path, python_path: Path, log_path: Path, solver: str = "pynite"
+    model_path: Path,
+    python_path: Path,
+    log_path: Path,
+    solver: str = "pynite",
+    refinement: int = 1,
 ) -> None:
     """Generate a standalone PyNite script and run it to write the result log.
 
-    ``solver`` is used if the model does not name one.
+    ``solver`` and ``refinement`` are those of ``generate_python_script``.
     """
-    generate_python_script(model_path, python_path, log_path, solver)
+    generate_python_script(model_path, python_path, log_path, solver, refinement)
     result = subprocess.run([sys.executable, str(python_path)], check=False)
     if result.returncode != 0:
         prefix = "CALCULATION FAILED: "

@@ -15,6 +15,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Stores the font of the script window
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Stores the limit of variable loads for second-order theory
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Stores the solver and the programs of extensions
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 
 """Load and save MyFEM user configuration."""
 
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Literal
 
 from myfem.fonts import SCRIPT_FONTS
+from myfem.pynite_export import REFINEMENTS
 from myfem.relevant import DEFAULT_VARIABLE_LOADS, MAX_VARIABLE_LOADS
 
 
@@ -55,6 +57,8 @@ class UserConfig:
     second_order_loads: int = DEFAULT_VARIABLE_LOADS
     # Solver of models without ``analysis solver=``; "iq100" needs an extension.
     solver: Literal["pynite", "analytic", "iq100"] = "pynite"
+    # Factor for the number of elements per beam in PyNite: 1, 2, or 4.
+    refinement: int = 1
     # Folder with the extensions; empty looks next to the folder of MyFEM.
     extensions_folder: str = ""
     # Programs that the extensions use, by the id of the extension.
@@ -99,6 +103,9 @@ def load_user_config(path: Path) -> UserConfig:
     ):
         variable = DEFAULT_VARIABLE_LOADS
     solver = data.get("analysis", {}).get("solver")
+    refinement = data.get("analysis", {}).get("refinement")
+    if isinstance(refinement, bool) or refinement not in REFINEMENTS:
+        refinement = 1
     folder = data.get("extensions", {}).get("folder")
     programs = data.get("extensions", {}).get("programs", {})
     if not isinstance(programs, dict):
@@ -114,6 +121,7 @@ def load_user_config(path: Path) -> UserConfig:
         script_font_size=size,
         second_order_loads=variable,
         solver=solver if solver in ("analytic", "iq100") else "pynite",
+        refinement=refinement,
         extensions_folder=folder if isinstance(folder, str) else "",
         programs={key: v for key, v in programs.items() if isinstance(v, str)},
         hidden_parts=[item for item in hidden if isinstance(item, str)],
@@ -139,6 +147,7 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
         "[analysis]",
         f"second_order_loads = {config.second_order_loads}",
         f"solver = {json.dumps(config.solver)}",
+        f"refinement = {config.refinement}",
         "",
         "[extensions]",
         f"folder = {json.dumps(config.extensions_folder, ensure_ascii=False)}",

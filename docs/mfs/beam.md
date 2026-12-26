@@ -11,6 +11,7 @@ Last Changes:
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 2026-12-26 20:03 CET: Claude Opus 5.6: Explains beam ends that slide across the axis in second-order theory
 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
+2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
 )
 
 # `beam`
@@ -121,7 +122,8 @@ beam B1 N1 N2 section=support sections_between=span section_end=support
   number of points or rectangles, its dimensions change linearly. Otherwise, areas and
   radii of gyration change linearly. This is exact for a rectangle whose height or width
   changes linearly.
-* The solver uses at least 40 elements of constant section per beam.
+* The solver uses at least 40 elements of constant section per beam, each with the section in its
+  middle. More elements can be [set](analysis.md#number-of-elements).
 * The axis of the beam stays straight, through the centroids of all sections. MyFEM
   neglects that the edges are inclined to the axis. This matters for the shear stress of
   steep haunches and for lateral-torsional buckling of tapered I-sections.

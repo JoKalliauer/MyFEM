@@ -20,6 +20,7 @@ Last Changes:
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
+2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 )
 
 # `analysis`
@@ -64,7 +65,7 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 * Every beam needs a defined cross section; the assumed default is rejected.
 * Results of load cases cannot be added, so an [`envelope`](envelope.md) is rejected. With first-order theory,
   **File > Export > Nonlinear MyFEM** writes the relevant combinations instead.
-* Beams are subdivided internally into eight elements. Where beams cross
+* Beams are subdivided internally into eight [elements](#number-of-elements). Where beams cross
   without a common node, they stay unconnected.
 * A beam is only connected to the nodes at its ends. If another node lies on it, both solvers leave
   them unconnected, and the result file contains a warning. To connect them, divide the beam at the
@@ -77,6 +78,18 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 * Initial imperfections are not added automatically. Use the
   [`imperfection`](imperfection.md) command.
 * PyNite's statics table is only written for first-order analysis.
+
+## Number of elements
+
+PyNite divides beams into elements for second-order theory, buckling, bedding, and varying cross
+sections. **Settings > Preferences > Elements of PyNite** multiplies their number by 2 or 4 for all
+calculations; the result file then contains a note. Compare the results to see whether the number is sufficient: with
+twice as many elements, the error of a varying cross section is about a quarter.
+
+* The setting belongs to the program, not to the model. In the generated `.py` file, it is
+  `REFINEMENT`.
+* The analytical solver and IQ 100 do not use it. The places of plastic hinges under distributed
+  loads stay the same.
 
 ## Third order
 

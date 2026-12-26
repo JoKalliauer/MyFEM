@@ -72,6 +72,7 @@
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 
 import json
 import math
@@ -2983,6 +2984,9 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
         limit = dialog.findChild(QSpinBox, "second_order_loads")
         assert (limit.value(), limit.maximum()) == (4, 8)
         limit.setValue(8)
+        elements = dialog.findChild(QComboBox, "refinement")
+        assert elements.currentData() == 1
+        elements.setCurrentIndex(elements.findData(4))
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(QDialog, "exec", choose)
@@ -3005,6 +3009,7 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
     assert reopened._user_config.result_dimension == "3D"
     assert reopened._user_config.shear_drawing == "axes"
     assert reopened._user_config.second_order_loads == 8
+    assert reopened._user_config.refinement == 4
     assert reopened.script_editor.toPlainText() == "convention axial=compression"
     _close(reopened)
 

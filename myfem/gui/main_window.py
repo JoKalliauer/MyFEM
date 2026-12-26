@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
@@ -237,6 +238,7 @@ from myfem.iq100_export import iq100_file
 from myfem.iq100_import import iq100_commands
 from myfem.node_hinges import hinge_warnings
 from myfem.pynite_export import (
+    REFINEMENTS,
     CalculationError,
     generate_and_run,
     generate_python_script,
@@ -1263,6 +1265,7 @@ class MainWindow(QMainWindow):
                 python_path,
                 output_path,
                 "pynite" if solver == "iq100" else solver,
+                self._user_config.refinement,
             )
         except OSError, TypeError, ValueError:
             return
@@ -2515,7 +2518,20 @@ class MainWindow(QMainWindow):
             "script. IQ100 needs its extension and the program itself on Windows; "
             "Settings > Extensions shows both. The live calculation then uses PyNite."
         )
+        refinement = QComboBox(dialog)
+        refinement.setObjectName("refinement")
+        for factor, name in zip(
+            REFINEMENTS, ("Normal", "Fine", "Very fine"), strict=True
+        ):
+            refinement.addItem(f"{name} ({factor} x elements)", factor)
+        refinement.setCurrentIndex(refinement.findData(self._user_config.refinement))
+        refinement.setToolTip(
+            "Number of elements per beam in PyNite. More elements matter for beams with "
+            "a varying cross section or bedding, second-order theory, and buckling, but "
+            "take longer. The analytical solver has no elements."
+        )
         form.addRow("Solver:", solver)
+        form.addRow("Elements of PyNite:", refinement)
         form.addRow("Script font:", font_row)
         form.addRow("Grid:", grid_step)
         form.addRow("Angles in dialogs:", angle_unit)
@@ -2552,8 +2568,12 @@ class MainWindow(QMainWindow):
         self._user_config.script_font_size = 0 if size == program_size else size
         self._apply_script_font()
         self._user_config.second_order_loads = variable.value()
-        solver_changed = solver.currentData() != self._user_config.solver
+        solver_changed = (solver.currentData(), refinement.currentData()) != (
+            self._user_config.solver,
+            self._user_config.refinement,
+        )
         self._user_config.solver = solver.currentData()
+        self._user_config.refinement = refinement.currentData()
         self._user_config.angle_unit = angle_unit.currentData()
         self._user_config.result_dimension = dimension.currentData()
         self._user_config.compression_positive = axial.currentData()
@@ -6081,7 +6101,13 @@ class MainWindow(QMainWindow):
                     self.statusBar().showMessage("Calculation canceled.", 5000)
                     return False
             else:
-                generate_and_run(model_path, python_path, output_path, solver)
+                generate_and_run(
+                    model_path,
+                    python_path,
+                    output_path,
+                    solver,
+                    self._user_config.refinement,
+                )
         except CalculationError as error:
             motions = read_motions(output_path)
             if motions:

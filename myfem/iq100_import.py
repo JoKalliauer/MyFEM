@@ -16,6 +16,7 @@
 # 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 # 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
+# 2026-12-26 20:37 CET: Claude Opus 5.6: Chooses varying sections that are right on average
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -61,6 +62,8 @@ _NU = 0.3
 _ALPHA = 1.2e-5  # IQ 100 stores strains; MyFEM needs a temperature.
 _MOST_PARTS = 16  # of a beam with a varying section
 _SECTION_TOLERANCE = 3e-3
+_MEAN_ROUNDS = 6  # to find sections that are right on average
+_INERTIAS = ("I_yy", "I_zz", "I_T")
 _TOLERANCE = 1e-9
 # IQ 100 users enter huge areas for rigid beams, which makes the solver singular. Beams
 # with this A * L**2 / I are still rigid compared with bending.
@@ -150,7 +153,7 @@ def _section_places(beam: Beam, length: float) -> list[float]:
         sections = [
             {
                 "A": _polynomial(beam.area, x),
-                **dict.fromkeys(("I_yy", "I_zz", "I_T"), _polynomial(beam.inertia, x)),
+                **dict.fromkeys(_INERTIAS, _polynomial(beam.inertia, x)),
             }
             for x in places
         ]
@@ -229,6 +232,46 @@ def _most_variable_loads(file: Iq100File) -> int:
         ),
         default=0,
     )
+
+
+def _mean_sections(beam: Beam, places: list[float]) -> list[tuple[float, float]]:
+    """Return A and I at the places so that they are right on average between them.
+
+    With the values of the file at these places, a beam with a curved outline would be
+    too soft everywhere, because the values between them would be too small.
+    """
+    exact = [(_polynomial(beam.area, x), _polynomial(beam.inertia, x)) for x in places]
+    if len(places) == 1 or min(map(min, exact)) <= 0:
+        return exact
+    shares = [(index + 0.5) / 10 for index in range(10)]
+    values = exact
+    for _ in range(_MEAN_ROUNDS):
+        sections = [{"A": a, **dict.fromkeys(_INERTIAS, i)} for a, i in values]
+        factors = []
+        for (start, end), (first, last) in zip(
+            pairwise(places), pairwise(sections), strict=True
+        ):
+            between = [interpolate(first, last, share) for share in shares]
+            factors.append(
+                [
+                    sum(
+                        _polynomial(polynomial, start + share * (end - start))
+                        / item[key]
+                        for share, item in zip(shares, between, strict=True)
+                    )
+                    / len(shares)
+                    for key, polynomial in (("A", beam.area), ("I_yy", beam.inertia))
+                ]
+            )
+        # A place belongs to the parts before and behind it.
+        sides = zip([factors[0], *factors], [*factors, factors[-1]], strict=True)
+        values = [
+            tuple(
+                v * (a + b) / 2 for v, a, b in zip(value, before, behind, strict=True)
+            )
+            for value, (before, behind) in zip(values, sides, strict=True)
+        ]
+    return values
 
 
 class _Cases:
@@ -485,9 +528,7 @@ class _Writer:
     ) -> list[tuple[float, ...]]:
         """Return area, second moment of area, and shear area along a beam."""
         places = _section_places(beam, self._length(beam))
-        values = [
-            (_polynomial(beam.area, x), _polynomial(beam.inertia, x)) for x in places
-        ]
+        values = _mean_sections(beam, places)
         if min(beam.modulus, *map(min, values)) <= 0:
             raise ValueError(f"Beam {beam.name} needs positive E, I, and A")
         rigid_area = _RIGID * min(inertia for _, inertia in values) / shortest**2
