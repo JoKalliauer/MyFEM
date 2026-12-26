@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Solves frames with the exact solution of the beam equations
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Solves large models faster and divides beams by their own axial force
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -29,6 +30,8 @@ from typing import TextIO
 import numpy as np
 from scipy.linalg import eigvalsh, expm
 from scipy.optimize import brentq
+from scipy.sparse import csc_matrix, diags
+from scipy.sparse.linalg import SuperLU, splu
 
 from myfem.distributed_loads import beam_axes
 from myfem.stages import STAGE_CASE, release_loads
@@ -36,6 +39,8 @@ from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS, analysis_order
 
 FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
 _MAX_ITERATIONS = 100
+_MAX_DIVISIONS = 4
+_DENSE = 600  # Unknowns up to which matrices are treated as full ones
 # Growth of the solution in one part. Clamped at both ends, it buckles at 2 pi, so the
 # sign of the global stiffness alone shows whether a load is critical.
 _MAX_ARGUMENT = 3.0
@@ -66,6 +71,8 @@ class _Part:
     axial: tuple[float, float, float] = (0.0, 0.0, 0.0)  # At the start, middle, and end
     pieces: list[tuple[float, np.ndarray]] | None = None
     state: np.ndarray | None = None  # At the start
+    starts: list[tuple[float, np.ndarray]] | None = None  # State where pieces start
+    curve: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
 
     def generator(self, axial: float) -> np.ndarray:
         """Return A, extended by the loads, for an axial force."""
@@ -151,36 +158,72 @@ class _Part:
         moved = self.place @ unknowns[self.used]
         forces = -(stiffness[:6] @ moved + loads[:6])
         self.state = np.concatenate([moved[:6], forces, [1.0, 0.0]])
+        self.curve = None
+        self.starts = [(0.0, self.state)]
+        for size, matrix in self.pieces[:-1]:
+            place, state = self.starts[-1]
+            self.starts.append((place + size, expm(size * matrix) @ state))
+
+    def _state_at(
+        self, place: float, piece: int | None = None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return the state at a place and the equations there."""
+        index = piece or 0
+        while (
+            piece is None
+            and index + 1 < len(self.starts)
+            and place > self.starts[index + 1][0] * (1 + 1e-12)
+        ):
+            index += 1
+        begin, state = self.starts[index]
+        matrix = self.pieces[index][1]
+        return expm(max(place - begin, 0.0) * matrix) @ state, matrix
 
     def at(self, place: float) -> np.ndarray:
-        return (self.transfer(place) @ self.state)[:12]
+        return self._state_at(place)[0][:12]
 
-    def slope(self, place: float) -> np.ndarray:
+    def slope(self, place: float, piece: int | None = None) -> np.ndarray:
         """Return the derivative of the state at a place."""
-        state, end = self.transfer(place) @ self.state, 0.0
-        for size, matrix in self.pieces:
-            end += size
-            if place <= end * (1 + 1e-12):
-                break
+        state, matrix = self._state_at(place, piece)
         return (matrix @ state)[:12]
+
+    def sampled(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return places along the part with the states and their derivatives there."""
+        if self.curve is None:
+            count = max(1, _STEPS // len(self.pieces))
+            places, states, slopes = [], [], []
+            for (begin, state), (size, matrix) in zip(
+                self.starts, self.pieces, strict=True
+            ):
+                step = expm(size / count * matrix)
+                for index in range(count + 1):
+                    places.append(begin + index * size / count)
+                    states.append(state[:12])
+                    slopes.append((matrix @ state)[:12])
+                    state = step @ state
+            self.curve = np.array(places), np.array(states), np.array(slopes)
+        return self.curve
 
 
 class Frame:
     """A model of one load combination, solved exactly."""
 
     def __init__(
-        self, data: dict[str, object], factors: dict[str, float], axial: float = 0.0
+        self,
+        data: dict[str, object],
+        factors: dict[str, float],
+        expected: dict[str, float] | None = None,
     ) -> None:
-        """Solve the model; ``axial`` is an expected size of the axial forces."""
-        self.data, self.factors, self._axial = data, factors, axial
-        self.second_order = analysis_order(data) == 2
+        """Solve the model, in second-order theory if axial forces are expected."""
+        self.data, self.factors = data, factors
+        self.second_order = expected is not None
+        self._expected = expected or {}
         self.axes = {
             name: np.array(axes, dtype=float) for name, axes in beam_axes(data).items()
         }
         self.materials = {item["id"]: item for item in data["materials"]}
         self.sections = {item["id"]: item for item in data["sections"]}
         self.count = 0
-        self._size: float | None = None
         self.nodes: dict[str, np.ndarray] = {}  # Unknowns to global displacements
         self.known: dict[int, float] = {}
         self.springs: dict[int, float] = {}
@@ -252,7 +295,9 @@ class Frame:
             if place - places[-1] > 1e-9 * length:
                 places.append(place)
         places[-1] = length
-        places = self._refined(places, flexibility, bedding)
+        places = self._refined(
+            places, flexibility, bedding, self._expected.get(name, 0.0)
+        )
 
         ends = []
         for node, key in (
@@ -326,26 +371,12 @@ class Frame:
                 result.append((0.0, length, vector, vector))
         return result
 
-    def _load_size(self) -> float:
-        """Return the sum of all forces, which axial forces rarely exceed."""
-        size = self._axial
-        for load, factor in self._cases():
-            if load["type"] in ("node", "beam_point") and load["direction"][0] == "F":
-                size += abs(load["value"] * factor)
-        for beam in self.data["beams"]:
-            for begin, end, one, two in self._spread_loads(
-                beam["id"],
-                self._cases(beam["id"]),
-                self.materials[beam["material"]],
-                self.sections[beam["section"]],
-                self.axes[beam["id"]],
-                beam["length"],
-            ):
-                size += float(np.abs(one).sum() + np.abs(two).sum()) / 2 * (end - begin)
-        return size
-
     def _refined(
-        self, places: list[float], flexibility: np.ndarray, bedding: np.ndarray
+        self,
+        places: list[float],
+        flexibility: np.ndarray,
+        bedding: np.ndarray,
+        axial: float,
     ) -> list[float]:
         """Divide long parts, so that the exponentials neither overflow nor buckle."""
         growth = 0.0
@@ -355,10 +386,7 @@ class Frame:
             matrix[1, 5], matrix[2, 4], matrix[10, 8], matrix[11, 7] = 1, -1, 1, -1
             matrix[6:, :6] = bedding
             growth = np.abs(np.linalg.eigvals(_balanced(matrix))).max()
-        if self.second_order:
-            if self._size is None:
-                self._size = self._load_size()
-            growth += math.sqrt(self._size * max(flexibility[4], flexibility[5]))
+        growth += math.sqrt(axial * max(flexibility[4], flexibility[5]))
         result = places[:1]
         for begin, end in pairwise(places):
             count = max(1, math.ceil((end - begin) * growth / _MAX_ARGUMENT))
@@ -401,26 +429,32 @@ class Frame:
         )
         previous = None
         for _ in range(_MAX_ITERATIONS):
-            matrix = np.zeros((self.count, self.count))
             right = self.loads.copy()
-            for unknown, stiffness in self.springs.items():
-                matrix[unknown, unknown] += stiffness
+            held = np.array(list(self.springs), dtype=int)
+            rows, columns = [held], [held]
+            values = [np.array(list(self.springs.values()), dtype=float)]
             ends = []
             for part in self._all_parts():
                 part.prepare(self.second_order and previous is not None)
                 stiffness, loads = part.stiffness()
                 ends.append((stiffness, loads))
                 small, used = part.place, part.used
-                matrix[np.ix_(used, used)] += small.T @ stiffness @ small
+                rows.append(np.repeat(used, len(used)))
+                columns.append(np.tile(used, len(used)))
+                values.append((small.T @ stiffness @ small).ravel())
                 right[used] -= small.T @ loads
+            places = np.concatenate(rows), np.concatenate(columns)
+            matrix = csc_matrix(
+                (np.concatenate(values), places), shape=(self.count, self.count)
+            )
             unknowns = np.zeros(self.count)
             for index, value in self.known.items():
                 unknowns[index] = value
-            reduced = matrix[np.ix_(free, free)]
             if len(free):
-                self._check(reduced, previous is not None)
-                unknowns[free] = np.linalg.solve(
-                    reduced, right[free] - matrix[free] @ unknowns
+                unknowns[free] = self._equilibrium(
+                    matrix[np.ix_(free, free)],
+                    right[free] - (matrix @ unknowns)[free],
+                    previous is not None,
                 )
             for part, end in zip(self._all_parts(), ends, strict=True):
                 part.set_state(unknowns, end)
@@ -437,8 +471,8 @@ class Frame:
             if not self.second_order:
                 return
             size = max(float(np.abs(axial).max()), 1e-9)
-            if previous is not None and np.abs(axial - previous).max() <= 1e-10 * size:
-                self._size = size
+            change = 0.0 if previous is None else np.abs(axial - previous).max()
+            if previous is not None and change <= 1e-10 * size + self._rounding():
                 return
             previous = axial
             for part, values in zip(self._all_parts(), axial, strict=True):
@@ -449,16 +483,38 @@ class Frame:
                 )
         raise AnalyticError("Second-order theory found no equilibrium")
 
-    def _check(self, matrix: np.ndarray, loaded: bool) -> None:
-        """Reject mechanisms and loads above the critical load."""
-        diagonal = np.sqrt(np.abs(np.diag(matrix)))
+    def _rounding(self) -> float:
+        """Return how exact axial forces can be, which matters for rigid beams."""
+        return max(
+            1e-13
+            * float(np.abs(part.state[:3]).max())
+            / part.flexibility[0]
+            / part.length
+            for part in self._all_parts()
+        )
+
+    def _equilibrium(
+        self, matrix: csc_matrix, right: np.ndarray, loaded: bool
+    ) -> np.ndarray:
+        """Return the displacements; reject mechanisms and more than the critical load."""
+        diagonal = np.sqrt(np.abs(matrix.diagonal()))
         if not diagonal.all():
             raise AnalyticError("The structure is unstable: it can move freely")
-        smallest = eigvalsh(
-            matrix / np.outer(diagonal, diagonal), subset_by_index=[0, 0]
-        )[0]
+        scale = diags(1 / diagonal)
+        scaled = (scale @ matrix @ scale).tocsc()
+        if len(right) <= _DENSE:
+            full = scaled.toarray()
+            smallest = eigvalsh(full, subset_by_index=[0, 0])[0]
+        else:
+            solver, smallest = _factorized(scaled)
         if smallest > 1e-11:
-            return
+            right = right / diagonal
+            found = (
+                np.linalg.solve(full, right)
+                if len(right) <= _DENSE
+                else solver.solve(right)
+            )
+            return found / diagonal
         if loaded:
             raise AnalyticError(
                 "The loads exceed the critical load, so second-order theory has no "
@@ -468,16 +524,22 @@ class Frame:
 
     def longest(self) -> float:
         """Return the largest argument of the functions that second order causes."""
-        if not self.second_order:
-            return 0.0
         return max(
-            part.length * math.sqrt(self._size * max(part.flexibility[4:]))
+            part.length
+            * math.sqrt(max(map(_growing, part.axial)) * max(part.flexibility[4:]))
             for part in self._all_parts()
         )
 
-    def largest_axial(self) -> float:
-        """Return the largest axial force of second-order theory."""
-        return self._size or 0.0
+    def largest_axial(self) -> dict[str, float]:
+        """Return the axial force of each beam that decides how to divide it."""
+        return {
+            beam: max(
+                _growing(float(part.at(place)[6]))
+                for part in parts
+                for place in (0.0, part.length / 2, part.length)
+            )
+            for beam, parts in self.parts.items()
+        }
 
     def _located(self, beam: str, position: float, behind: bool) -> tuple[_Part, float]:
         """Return the part and the place in it just before or behind a position."""
@@ -519,14 +581,26 @@ class Frame:
         """Return the largest and smallest value of a component of the state."""
         values = []
         for part in self.parts[beam]:
-            places = np.linspace(0, part.length, _STEPS + 1)
-            slopes = [part.slope(place)[index] for place in places]
-            values += [part.at(place)[index] for place in places]
-            size = max(map(abs, slopes))
-            for (left, one), (right, two) in pairwise(zip(places, slopes, strict=True)):
+            places, states, derivatives = part.sampled()
+            slopes = derivatives[:, index]
+            values += list(states[:, index])
+            size = np.abs(slopes).max()
+            count = len(places) // len(part.pieces)
+            for number, ((left, one), (right, two)) in enumerate(
+                pairwise(zip(places, slopes, strict=True))
+            ):
+                # The equations change a little between pieces, so stay within one.
+                piece = number // count
+                if (number + 1) % count == 0:
+                    continue
                 if one * two < 0 and min(abs(one), abs(two)) > 1e-9 * size:
-                    place = brentq(lambda x, p=part: p.slope(x)[index], left, right)
-                    values.append(part.at(place)[index])
+
+                    def curve(x: float, p: _Part = part, k: int = piece) -> float:
+                        return p.slope(x, k)[index]
+
+                    # Rounding errors can change the sign of a slope that is zero.
+                    if curve(left) * curve(right) < 0:
+                        values.append(part.at(brentq(curve, left, right))[index])
         return max(values), min(values)
 
     def reaction(self, node: str) -> np.ndarray:
@@ -537,18 +611,50 @@ class Frame:
         )
 
 
+def _growing(axial: float) -> float:
+    """Return the size of an axial force; tension does not buckle and may be larger."""
+    return max(-axial, axial / 9)
+
+
+def _factorized(matrix: csc_matrix) -> tuple[SuperLU | None, float]:
+    """Return the solver of a large symmetric matrix and its smallest eigenvalue.
+
+    Without exchanged rows, as many pivots are negative as eigenvalues are. The value
+    is only exact enough to tell whether the matrix is positive definite.
+    """
+    try:
+        solver = splu(
+            matrix,
+            permc_spec="MMD_AT_PLUS_A",
+            diag_pivot_thresh=0.0,
+            options={"SymmetricMode": True},
+        )
+    except RuntimeError:  # Exactly singular
+        return None, 0.0
+    smallest = float(solver.U.diagonal().min())
+    if smallest <= 0 or not np.array_equal(solver.perm_r, solver.perm_c):
+        return solver, min(smallest, 0.0)
+    vector = np.random.default_rng(0).standard_normal(matrix.shape[0])
+    for _ in range(30):
+        vector = solver.solve(vector / np.linalg.norm(vector))
+    return solver, 1 / float(np.linalg.norm(vector))
+
+
 def solve(data: dict[str, object], factors: dict[str, float]) -> Frame:
     """Return the exact solution for the factors of the load cases.
 
-    If temperature or displacements cause larger axial forces than the loads, the
-    beams are divided again.
+    Second-order theory divides long slender beams. The axial forces of first-order
+    theory show how; if they grow a lot, the beams are divided again.
     """
     frame = Frame(data, factors)
-    if frame.longest() > 2 * _MAX_ARGUMENT:
-        frame = Frame(data, factors, 2 * frame.largest_axial())
-    if frame.longest() > 2 * _MAX_ARGUMENT:
-        raise AnalyticError("Second-order theory found no equilibrium")
-    return frame
+    if analysis_order(data) != 2:
+        return frame
+    for _ in range(_MAX_DIVISIONS):
+        expected = {beam: 2 * size for beam, size in frame.largest_axial().items()}
+        frame = Frame(data, factors, expected)
+        if frame.longest() <= 2 * _MAX_ARGUMENT:
+            return frame
+    raise AnalyticError("Second-order theory found no equilibrium")
 
 
 def _support_axes(support: dict) -> np.ndarray | None:

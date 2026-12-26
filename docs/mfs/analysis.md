@@ -16,6 +16,7 @@ Last Changes:
 2026-12-25 21:02 CET: Claude Opus 5.6: Calculates buckling lengths
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 2026-12-26 14:31 CET: Claude Opus 5.6: Explains the equilibrium of second-order theory
+2026-12-26 15:48 CET: Claude Opus 5.6: Describes repeated axial forces and nodes on beams
 )
 
 # `analysis`
@@ -53,14 +54,16 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 
 * This is second-order theory with small rotations, not a theory of large deformations: the axial force
   times the deflection adds to the moments, but rotations are assumed to be small.
-* PyNite takes the axial forces from first-order analysis and does not update them. The
-  [analytical solver](#analytical-solver) repeats the calculation until they no longer change. The
-  difference matters if the deflections redistribute the axial forces.
+* Both solvers repeat the calculation until the axial forces no longer change, because the
+  deflections can redistribute them. If they do not settle, the calculation stops with an error.
+  PyNite alone would use the axial forces of first-order analysis.
 * Every beam needs a defined cross section; the assumed default is rejected.
 * Results of load cases cannot be added, so an [`envelope`](envelope.md) is rejected. With first-order theory,
   **File > Export > Nonlinear MyFEM** writes the relevant combinations instead.
 * Beams are subdivided internally into eight elements. Where beams cross
   without a common node, they stay unconnected.
+* If a node lies on a beam without being one of its ends, PyNite connects them, but the
+  analytical solver does not. The result file then contains a warning.
 * If a load combination exceeds the critical load, the calculation stops and
   names the direction and place of the buckling mode. This check covers
   flexural buckling and St. Venant torsional buckling without warping

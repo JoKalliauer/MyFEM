@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Releases all beams at hinged nodes and shares nodal moments
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Warns about nodes that lie on a beam
 
 """Nodes that connect all their beams by a hinge.
 
@@ -178,3 +179,36 @@ def hinge_warnings(data: dict[str, object]) -> list[str]:
         "ends of these beams."
         for name in dict.fromkeys(load["node"] for load in _shared_moments(data))
     ]
+
+
+def touching_node_warnings(data: dict[str, object], connected: bool) -> list[str]:
+    """Name nodes that lie on a beam without being one of its ends.
+
+    ``connected`` tells whether the solver connects them, as PyNite does.
+    """
+    nodes = {
+        node["id"]: tuple(float(node[axis]) for axis in "xyz") for node in data["nodes"]
+    }
+    result = []
+    for beam in data["beams"]:
+        ends = beam["node_start"], beam["node_end"]
+        start, end = (nodes[name] for name in ends)
+        length = math.dist(start, end)
+        for name, place in nodes.items():
+            if name in ends or min(math.dist(place, start), math.dist(place, end)) == 0:
+                continue
+            # The way through the node is longer unless it lies on the beam.
+            share = sum(
+                (p - s) * (e - s) for p, s, e in zip(place, start, end, strict=True)
+            ) / max(length**2, 1e-300)
+            foot = [s + share * (e - s) for s, e in zip(start, end, strict=True)]
+            if 0 < share < 1 and math.dist(place, foot) <= 1e-6 * length:
+                effect = (
+                    "PyNite connects them rigidly. If they shall be connected, end the "
+                    "beam at the node; if not, use the analytical solver."
+                    if connected
+                    else "They are NOT connected here, but PyNite would connect them. If "
+                    "they shall be connected, divide the beam at the node."
+                )
+                result.append(f"Node {name} lies on beam {beam['id']}. {effect}")
+    return result

@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 08:16 CET: Claude Opus 5.6: Checks the analytical solver with closed solutions and PyNite
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Compares second-order theory of both solvers
 
 """Analytical solver, compared with closed solutions and with PyNite."""
 
@@ -19,8 +20,9 @@ import pytest
 from test_envelopes import _assert_same, _printed_reactions, _run
 
 from myfem.analytic import solve
-from myfem.pynite_export import CalculationError
-from myfem.script import compile_commands, model_to_commands
+from myfem.beam_results import read_beam_results
+from myfem.pynite_export import CalculationError, generate_and_run
+from myfem.script import compile_commands, model_to_commands, write_commands
 
 E, I, L = 210e9, 1e-4, 6.0
 EI = E * I
@@ -288,3 +290,90 @@ def test_round_trip_and_unsupported_features() -> None:
     ):
         with pytest.raises(ValueError, match=message):
             compile_commands(f"{SIMPLE}{UNIFORM}{extra}\n")
+
+
+# A frame whose horizontal load moves the axial forces from one column to the other.
+SWAY = (
+    PROPERTIES + "node A x=0 z=0\nnode B x=0 z=-6\nnode C x=5 z=-6\nnode D x=5 z=0\n"
+    "beam AB A B material=M section=S\nbeam BC B C material=M section=S\n"
+    "beam DC D C material=M section=S\n"
+    "support A DX=true DZ=true RY=true\nsupport D DX=true DZ=true RY=true\n"
+    "load node B direction=FZ value=600000 case=default\n"
+    "load node C direction=FZ value=600000 case=default\n"
+    "load point AB direction=FX value=40000 position=4.1 case=default\n"
+    "analysis order=2 solver={}\n"
+)
+
+
+def _diagrams(commands: str, folder: Path) -> dict[str, dict[str, list[float]]]:
+    folder.mkdir()
+    paths = [folder / f"m.{suffix}" for suffix in ("json", "py", "out")]
+    write_commands(commands, paths[0])
+    generate_and_run(*paths)
+    result = next(iter(read_beam_results(paths[2]).values()))
+    return {
+        beam: {
+            name: [value for _, value in diagrams[name]] for name in ("N", "Vz", "My")
+        }
+        | {f"{name} limits": list(result.extremes[beam][name]) for name in ("N", "My")}
+        for beam, diagrams in result.diagrams.items()
+    }
+
+
+def test_pynite_repeats_second_order_theory_like_the_analytical_solver(
+    tmp_path: Path,
+) -> None:
+    """Also behind the point load, where PyNite's own moments would jump."""
+    exact = _diagrams(SWAY.format("analytic"), tmp_path / "a")
+    found = _diagrams(SWAY.format("pynite"), tmp_path / "p")
+    for beam, rows in exact.items():
+        for name, values in rows.items():
+            assert found[beam][name] == pytest.approx(values, abs=0.15), (beam, name)
+
+
+def test_second_order_theory_without_forces_settles(tmp_path: Path) -> None:
+    """Rounding errors of nearly rigid beams shall not look like axial forces."""
+    text = SWAY.replace("section S A=0.01", "section S A=300000")
+    text = "\n".join(line for line in text.splitlines() if not line.startswith("load"))
+    text = text.replace(
+        "support A DX=true DZ=true RY=true",
+        "support A DX=true DZ=true RY=false u_DZ=0.1",
+    )
+    text = text.replace(
+        "support D DX=true DZ=true RY=true", "support D DX=true DZ=true RY=false"
+    )
+    for solver in ("pynite", "analytic"):
+        rows = _diagrams(text.format(solver) + "\n", tmp_path / solver)
+        assert max(abs(v) for v in rows["AB"]["My"]) < 0.02
+
+
+def test_cable_with_little_bending_stiffness() -> None:
+    """A slender beam in strong tension carries its load like a cable: N = q l^2 / 8 f."""
+    length, tension, load = 100.0, 5e6, 1000.0
+    frame = _solved(
+        f"{SIMPLE}{UNIFORM}".replace(f"x={L}", f"x={length}")
+        .replace("I_yy=1E-4", "I_yy=1E-8")
+        .replace(
+            f"value_start={Q} value_end={Q}", f"value_start={load} value_end={load}"
+        )
+        + f"load node B direction=FX value={tension} case=default\n"
+        "analysis order=2 solver=analytic\n"
+    )
+    assert frame.state("AB", length / 2)[2] == pytest.approx(
+        load * length**2 / (8 * tension), rel=1e-4
+    )
+    # Far from the ends, the curvature is that of the cable.
+    assert frame.state("AB", length / 2)[10] == pytest.approx(
+        load * 210e9 * 1e-8 / tension, rel=1e-6
+    )
+
+
+@pytest.mark.parametrize("solver", ["pynite", "analytic"])
+def test_node_on_a_beam_gives_a_warning(tmp_path: Path, solver: str) -> None:
+    text = f"{SIMPLE}{UNIFORM}node C x={L / 2} z=0\nsupport C DX=true DZ=true RY=true\n"
+    text += f"node D x={L / 2} z=1\nsupport D DX=true DZ=true RY=true\n"
+    _diagrams(f"{text}analysis order=1 solver={solver}\n", tmp_path / "m")
+    printed = (tmp_path / "m" / "m.out").read_text(encoding="utf-8")
+    assert "Node C lies on beam AB" in printed
+    assert "Node D lies" not in printed
+    assert ("NOT connected" in printed) == (solver == "analytic")

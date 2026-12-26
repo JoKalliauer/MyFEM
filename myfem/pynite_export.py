@@ -46,6 +46,7 @@
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Iterates axial forces in second-order theory and corrects moments behind loads
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -67,7 +68,11 @@ from myfem.envelopes import (
     validate_envelopes,
     with_train_positions,
 )
-from myfem.node_hinges import hinge_warnings, with_node_hinges
+from myfem.node_hinges import (
+    hinge_warnings,
+    touching_node_warnings,
+    with_node_hinges,
+)
 from myfem.section_shapes import section_warnings
 from myfem.stages import stage_warnings, validate_stages, with_stage_models
 from myfem.structural_options import (
@@ -120,7 +125,14 @@ from pathlib import Path
 
 import numpy as np
 from Pynite import FEModel3D, PhysMember
-from Pynite.Analysis import _check_statics
+from Pynite.Analysis import (
+    _calc_reactions,
+    _check_statics,
+    _check_TC_convergence,
+    _partition,
+    _partition_D,
+    _store_displacements,
+)
 from Pynite.Member3D import Member3D
 from Pynite.Spring3D import Spring3D
 from scipy.linalg import cholesky, eigh, solve_triangular
@@ -153,6 +165,7 @@ COMPRESSION_IS_POSITIVE = (
     MODEL_DATA.get("conventions", {}).get("axial", "tension") == "compression"
 )
 MAX_IMPERFECTION_STEPS = 30
+MAX_AXIAL_STEPS = 100
 INNER_NODE_PREFIX = "__myfem_"
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
@@ -285,7 +298,8 @@ class ShearFlexibleMember(Member3D):
         """Return the geometric stiffness for the axial force P (tension positive).
 
         PyNite takes P from the distance of the nodes. Axial hinges and their springs
-        take a part of it, or all.
+        take a part of it, or all. Its term P/L along the beam is left out: the
+        elongation of a beam does not depend on its axial force in second-order theory.
         """
         if P and any(self.Releases[i] or i in self.hinge_springs for i in (0, 6)):
             P *= self.ke()[0, 0] * self.L() / (self.material.E * self.section.A)
@@ -298,13 +312,14 @@ class ShearFlexibleMember(Member3D):
             return self._condensed(elastic + whole) - self._condensed(elastic)
         ratios = _shear_ratios(self)
         if not any(ratios) or not P:
-            return super().kg(P)
+            matrix = np.array(super().kg(P))
+            matrix[[0, 6], :] = matrix[:, [0, 6]] = 0.0
+            return matrix
         section, length = self.section, self.L()
         matrix = np.zeros((14, 14))
         polar = (section.Iy + section.Iz) / section.A
-        for start, end, size in ((0, 6, 1.0), (3, 9, polar)):
-            matrix[[start, end], [start, end]] = size / length
-            matrix[[start, end], [end, start]] = -size / length
+        matrix[[3, 9], [3, 9]] = polar / length
+        matrix[[3, 9], [9, 3]] = -polar / length
         points, weights = np.polynomial.legendre.leggauss(4)
         for point, weight in zip((points + 1) * length / 2, weights * length / 2):
             for ratio, place in zip(ratios, (LATERAL_Z, LATERAL_Y)):
@@ -388,6 +403,60 @@ class ShearFlexibleMember(Member3D):
             whole += _shear_integral(segment, size)
             part += _shear_integral(segment, min(max(x - segment.x1, 0.0), size))
         return value - (part - whole * x / self.L()) / (self.material.G * area)
+
+    def moment(self, Direction: str, x: float, combo_name: str = "Combo 1") -> float:
+        """Return the bending moment, in second-order theory with the axial force.
+
+        Behind a load within the element, PyNite forgets the moment of the axial force
+        from before the load, and its deflection is only approximate. Here, the
+        deflection agrees with both nodes and has the curvature M / (E * I) between.
+        """
+        value = super().moment(Direction, x, combo_name)
+        if self.model.solution != "P-Delta" or not self.active[combo_name]:
+            return value
+        places, added = self._axial_moments(Direction == "My", combo_name)
+        segments = self.SegmentsY if Direction == "My" else self.SegmentsZ
+        return _static_moment(segments, x) + float(np.interp(x, places, added))
+
+    def _axial_moments(
+        self, about_y: bool, combo_name: str
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return places and the moments of the axial force there."""
+        store = self.__dict__.setdefault("_second_order_moments", {})
+        moved = self.d(combo_name)[[2, 8] if about_y else [1, 7], 0]
+        segments = self.SegmentsY if about_y else self.SegmentsZ
+        stamp = id(segments), float(moved[0]), float(moved[1]), segments[0].M1
+        known = store.get((about_y, combo_name))
+        if known is not None and known[0] == stamp:
+            return known[1]
+        places = np.linspace(0.0, self.L(), 33)
+        step, share = places[1], places / places[-1]
+        axial = np.array([_segment_at(segments, x).P1 for x in places[:-1] + step / 2])
+        inertia = self.section.Iy if about_y else self.section.Iz
+        straight = (moved[1] - moved[0]) * share
+        moments = np.array([_static_moment(segments, x) for x in places])
+        curvature = -(moments + axial[0] * straight) / (self.material.E * inertia)
+        slope = np.concatenate([[0.0], np.cumsum(curvature[1:] + curvature[:-1])])
+        slope *= step / 2
+        bow = np.concatenate([[0.0], np.cumsum(slope[1:] + slope[:-1])]) * step / 2
+        deflection = straight + bow - bow[-1] * share
+        added = np.concatenate([[0.0], np.cumsum(axial * np.diff(deflection))])
+        store[about_y, combo_name] = stamp, (places, added)
+        return places, added
+
+
+def _segment_at(segments: list, x: float):
+    """Return the segment of PyNite at a place; at a load, the one behind it."""
+    for segment in segments:
+        if round(x, 10) < round(segment.x2, 10):
+            return segment
+    return segments[-1]
+
+
+def _static_moment(segments: list, x: float) -> float:
+    """Return the bending moment without that of the axial force."""
+    segment = _segment_at(segments, x)
+    return float(segment.moment(x - segment.x1, False))
 
 
 def _shear_integral(segment, x: float) -> float:
@@ -618,6 +687,7 @@ def _analyze(
         ]
     if second_order:
         model.analyze_PDelta()
+        _settle_axial_forces(model)
     else:
         model.analyze()
     for node in inclined:
@@ -634,6 +704,82 @@ def _analyze(
         _add_bedding_forces(model, 1)
         _check_statics(model)
         _add_bedding_forces(model, -1)
+
+
+def _axial_forces(model: FEModel3D, combination_id: str) -> np.ndarray:
+    """Return what the geometric stiffness depends on: the forces of beams and springs."""
+    values = [0.0]
+    for member in model.members.values():
+        if member.active[combination_id]:
+            for part in member.sub_members.values():
+                ends = part.d(combination_id)[:, 0]
+                strain = (ends[6] - ends[0]) / part.L()
+                values.append(strain * part.material.E * part.section.A)
+        else:
+            values += [0.0] * len(member.sub_members)
+    for spring in model.springs.values():
+        axial, others = spring.divided_force(combination_id)
+        values += [axial, *others]
+    return np.array(values)
+
+
+def _axial_rounding(model: FEModel3D, combination_id: str) -> float:
+    """Return how exact axial forces can be, which matters for rigid beams."""
+    moved = max(
+        abs(getattr(node, dof)[combination_id])
+        for node in model.nodes.values()
+        for dof in GLOBAL_DOFS[:3]
+    )
+    stiffest = max(
+        (
+            part.material.E * part.section.A / part.L()
+            for member in model.members.values()
+            for part in member.sub_members.values()
+        ),
+        default=0.0,
+    )
+    return 1e-13 * stiffest * moved
+
+
+def _settle_axial_forces(model: FEModel3D) -> None:
+    """Repeat second-order analysis until the axial forces no longer change.
+
+    PyNite calculates only once with the axial forces of first-order theory. The
+    deflections can change them, for example by the overturning moment of a frame.
+    """
+    free, held, moved = _partition_D(model)
+    for combination in model.load_combos.values():
+        name = combination.name
+        forces = _partition(model, model.P(name) - model.FER(name), free, held)[0]
+        before = _axial_forces(model, name)
+        for _ in range(MAX_AXIAL_STEPS):
+            stiffness = model.Ke(name, check_stability=False) + model.Kg(
+                name, first_step=False
+            )
+            inner, outer, _, _ = _partition(model, stiffness.tocsr(), free, held)
+            if free:
+                right = forces - outer @ np.asarray(moved).reshape(-1, 1)
+                found = spsolve(inner.tocsc(), right).reshape(-1, 1)
+                if not np.isfinite(found).all():
+                    raise RuntimeError(f"Load combination {name} is unstable")
+                _store_displacements(model, found, moved, free, held, combination)
+            # Beams that act in tension or compression only can change, too.
+            settled = _check_TC_convergence(model, name, log=False)
+            after = _axial_forces(model, name)
+            change, size = np.abs(after - before).max(), np.abs(after).max()
+            limit = 1e-8 * size + 1e-6 + _axial_rounding(model, name)
+            if settled and change <= limit:
+                break
+            before = after
+        else:
+            model.analyze_PDelta()
+            _check_buckling(model)
+            raise RuntimeError(
+                f"The axial forces of load combination {name} do not settle in "
+                "second-order theory. The loads are probably close to or above the "
+                "critical (buckling) load."
+            )
+    _calc_reactions(model)
 
 
 class CouplingSpring(Spring3D):
@@ -1004,7 +1150,11 @@ def _internal_extremes(
     """Return maximum and minimum of an internal force along a beam."""
     beam = _record("beams", beam_id)
     imposed = _imposed(beam_id, combination_id, member.section)
-    if beam.get("bedding") or (beam.get("section_table") and imposed.any()):
+    # PyNite's own search ignores the deflection within an element, which makes the
+    # largest moments of second-order theory too small.
+    deformed = member.model.solution == "P-Delta" and name in ("My", "Mz")
+    varying = beam.get("section_table") and imposed.any()
+    if beam.get("bedding") or varying or deformed:
         nodes = [position for position, _ in _nodes_along(member.model, beam_id)]
         # Steps between the elements hide the exact extremes, so look at 200 places.
         steps = int(np.ceil(200 / (len(nodes) - 1)))
@@ -4560,6 +4710,7 @@ def generate_python_script(
     data, combination_comment = _strip_combination_metadata(data)
     warnings = section_warnings(data) + hinge_warnings(data) + envelope_warnings(data)
     warnings += stage_warnings(data)
+    warnings += touching_node_warnings(data, analysis_solver(data) == "pynite")
     data = with_stage_models(data)
     data = with_section_tables(with_node_hinges(with_true_lengths(data)))
     data = with_train_positions(data)
