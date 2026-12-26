@@ -12,6 +12,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -356,6 +357,13 @@ class _Writer:
         self.notes += self.cases.notes
         self.loads: list[str] = []
         self.areas: dict[int, float] = {}
+        # Only the analytical solver knows temperature and prestress in second-order
+        # theory, but no varying cross sections.
+        self.analytic = self.second_order and not any(
+            len(_section_places(beam, self._length(beam))) > 1
+            for beam in file.beams.values()
+        )
+        self.needs_analytic = False
 
     def commands(self) -> list[str]:
         nodes = {i: node for i, node in enumerate(self.file.nodes, 1) if node.name}
@@ -378,7 +386,13 @@ class _Writer:
             self._beam_loads(number, beam)
         lines += [*self.loads, *self.cases.commands()]
         if self.second_order:
-            lines.append("analysis order=2")
+            solver = " solver=analytic" if self.needs_analytic else ""
+            lines.append(f"analysis order=2{solver}")
+            if self.needs_analytic:
+                self.notes.append(
+                    "The model uses the analytical solver, because PyNite cannot "
+                    "calculate temperature or jumps along beams with second-order theory."
+                )
             self.notes.append(
                 "Second-order theory: MyFEM uses it for all beams, with its own axial "
                 "forces instead of N Ⅱ of the file."
@@ -463,7 +477,7 @@ class _Writer:
         for number, beam in self.file.beams.items():
             strain = any(beam.strain) or beam.strain_difference != 0
             material = materials.setdefault(
-                (beam.modulus, strain and not self.second_order),
+                (beam.modulus, strain and (self.analytic or not self.second_order)),
                 f"M{len(materials) + 1}",
             )
             names = [
@@ -668,12 +682,13 @@ class _Writer:
 
     def _jump(self, number: int, beam: Beam, jump: float, key: LoadKey) -> None:
         """Replace a jump along the beam by a beam that is too long or too short."""
-        if self.second_order:
+        if self.second_order and not self.analytic:
             self.notes.append(
-                f"Not imported: jump along beam {beam.name}. MyFEM only calculates it "
-                "with first-order theory."
+                f"NOT IMPORTED: JUMP ALONG BEAM {beam.name}. With varying cross "
+                "sections, MyFEM only calculates it with first-order theory."
             )
             return
+        self.needs_analytic = True
         force = -beam.modulus * 1e3 * self.areas[number] * jump / self._length(beam)
         self.loads.append(
             f"load prestress {beam.name} value={_value(force)} "
@@ -689,12 +704,13 @@ class _Writer:
         difference = beam.strain_difference
         if not any(beam.strain) and not difference:
             return
-        if self.second_order:
+        if self.second_order and not self.analytic:
             self.notes.append(
-                f"Not imported: temperature of beam {beam.name}. MyFEM only "
-                "calculates it with first-order theory."
+                f"NOT IMPORTED: TEMPERATURE OF BEAM {beam.name}. With varying cross "
+                "sections, MyFEM only calculates it with first-order theory."
             )
             return
+        self.needs_analytic = True
         length = self._length(beam)
         if not _constant(beam.strain, length):
             raise ValueError(f"The strain of beam {beam.name} varies along the beam")

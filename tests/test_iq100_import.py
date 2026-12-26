@@ -11,6 +11,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Imports varying sections and uses the true axial force for initial rotations
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
 
 """Test the import of plane frames from IQ 100.
 
@@ -491,3 +492,20 @@ def test_gui_imports_as_a_new_model(
     assert "ends too early" in messages[-1]
     window.script_editor.document().setModified(False)
     window.close()
+
+
+def test_temperature_with_second_order_theory_uses_the_analytical_solver(
+    tmp_path: Path,
+) -> None:
+    clamped = _CLAMPED + _CLAMPED.replace(" A ", " B ")
+    script = f"{_BEAM}{clamped}load node B direction=FZ value=1 case=default\n"
+    data = _export(f"{script}analysis order=2\n", r11=0.001)
+    text, notes = iq100_commands(data, "a.esw")
+    assert "analysis order=2 solver=analytic" in text
+    assert "alpha=1.2e-05" in text
+    assert not any("NOT IMPORTED" in note.upper() for note in notes)
+    diagrams = _calculate(text, tmp_path / "a").diagrams["AB"]
+    assert diagrams["N"][0][1] == pytest.approx(-1050, abs=0.01)
+    # Without temperature, the user's solver stays.
+    data = _export(f"{script}analysis order=2\n")
+    assert "solver" not in iq100_commands(data, "a.esw")[0]
