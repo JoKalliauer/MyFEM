@@ -12,6 +12,7 @@
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
+# 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 
 """Test the import of plane frames from IQ 100.
 
@@ -102,19 +103,60 @@ def _calculate(script: str, folder: Path) -> CombinationResult:
 def test_imported_frame_has_the_same_results(tmp_path: Path) -> None:
     text, notes = iq100_commands(_export(_FRAME), "frame.esw")
     assert not any(note.startswith("Not imported") for note in notes)
-    assert "release_start=Ry" in text
+    assert text.count("model IQ100") == 1
+    assert "release_start=Rz" in text
     before = _calculate(_FRAME, tmp_path / "before")
     after = _calculate(text, tmp_path / "after")
     assert before.diagrams.keys() == after.diagrams.keys()
     for beam, diagrams in before.diagrams.items():
-        for name in ("N", "Vz", "My"):
+        # Local y points upwards, local z of the x-z plane downwards.
+        for name, new, sign in (("N", "N", 1), ("Vz", "Vy", -1), ("My", "Mz", 1)):
             for index in (0, -1):
-                assert after.diagrams[beam][name][index][1] == pytest.approx(
-                    diagrams[name][index][1], abs=0.011
+                assert after.diagrams[beam][new][index][1] == pytest.approx(
+                    sign * diagrams[name][index][1], abs=0.011
                 )
+        place, along, _, across = before.deflections[beam][-1]
         assert after.deflections[beam][-1] == pytest.approx(
-            before.deflections[beam][-1], abs=1e-3
+            (place, along, -across, 0), abs=1e-3
         )
+
+
+def test_beams_in_all_directions_have_the_same_results(tmp_path: Path) -> None:
+    """Local y changes its side with the direction of a beam in the x-y plane."""
+    script = (
+        "material S E=210E9 G=80E9 nu=0.3 rho=0\n"
+        "section Q A=5E-3 I_yy=2E-4 I_zz=2E-4 I_T=1E-6\nnode M x=9 z=-9\n"
+    )
+    ends = [(4, 0), (4, 3), (0, 4), (-4, 3), (-4, 0), (-4, -3), (0, -4), (4, -3)]
+    for index, (x, z) in enumerate(ends):
+        script += (
+            f"node N{index} x={9 + x} z={-9 + z}\nbeam B{index} M N{index}\n"
+            f"support N{index} DX=true DZ=true RY=true\n"
+            f"load distributed B{index} direction=Fz value_start={1000 * index + 1000} "
+            "value_end=3000 case=default\n"
+        )
+    data = _export(script, r11=0.001, r12=0.0006, b82=2e-4 / 0.24)
+    text, _ = iq100_commands(data, "a.esw")
+    before = _calculate(script, tmp_path / "a")
+    after = _calculate(text, tmp_path / "b")
+    warm = _calculate(
+        script.replace("rho=0", "rho=0 alpha=1.2E-5")
+        + f"load temperature B0 uniform={0.001 / 1.2e-5} "
+        f"gradient_z={0.0006 / 0.24 / 1.2e-5} case=default\n",
+        tmp_path / "c",
+    )
+    assert before.diagrams["B0"]["My"] != warm.diagrams["B0"]["My"]
+    for index, (x, _) in enumerate(ends):
+        side = 1 if x < 0 else -1  # of the reference fiber along local y
+        old, new = (item.diagrams[f"B{index}"] for item in (warm, after))
+        for name, other, sign in (
+            ("N", "N", 1),
+            ("Vz", "Vy", side),
+            ("My", "Mz", -side),
+        ):
+            assert [value for _, value in new[other]] == pytest.approx(
+                [sign * value for _, value in old[name]], abs=0.011
+            )
 
 
 def test_loads_across_stay_local_and_others_become_global() -> None:
@@ -124,13 +166,13 @@ def test_loads_across_stay_local_and_others_become_global() -> None:
         f"{_CLAMPED}load distributed AB direction={{}} value_start=5000 "
         "value_end=10000 position_start=1 position_end=3 case=default\n"
     )
-    for direction in ("Fz", "FZ"):
+    for direction, imported in (("Fz", "Fy"), ("FZ", "FY")):
         text, _ = iq100_commands(_export(script.format(direction)), "a.esw")
         loads = compile_commands(text)["loads"]
         assert len(loads) == 1
-        assert loads[0]["direction"] == direction
+        assert loads[0]["direction"] == imported
         assert (loads[0]["value_start"], loads[0]["value_end"]) == pytest.approx(
-            (5000, 10000)
+            (-5000, -10000)
         )
         assert (loads[0]["position_start"], loads[0]["position_end"]) == (1, 3)
 
@@ -148,7 +190,7 @@ def test_imperfections_agree_with_iq100(
     script = f"analysis order=2\n{_BEAM}{supports}{_PUSH}"
     text, notes = iq100_commands(_export(script, -100, **change), "a.esw")
     assert any("Initial rotations and bows" in note for note in notes)
-    diagram = _calculate(text, tmp_path / "a").diagrams["AB"]["My"]
+    diagram = _calculate(text, tmp_path / "a").diagrams["AB"]["Mz"]
     assert diagram[0][1] == pytest.approx(moments[0], abs=0.006)
     if moments[1]:
         assert max(value for _, value in diagram) == pytest.approx(
@@ -159,10 +201,10 @@ def test_imperfections_agree_with_iq100(
 def test_bedding_agrees_with_iq100(tmp_path: Path) -> None:
     script = f"{_BEAM}{_SIMPLE}load node B direction=MY value=-20000 case=default\n"
     text, _ = iq100_commands(_export(script, r3=5000), "a.esw")
-    assert "bedding_Dz=5000000" in text
-    shear = _calculate(text, tmp_path / "a").diagrams["AB"]["Vz"]
-    assert shear[0][1] == pytest.approx(-0.84247, abs=0.01)
-    assert shear[-1][1] == pytest.approx(-7.9493, abs=0.01)
+    assert "bedding_Dy=5000000" in text
+    shear = _calculate(text, tmp_path / "a").diagrams["AB"]["Vy"]
+    assert shear[0][1] == pytest.approx(0.84247, abs=0.01)
+    assert shear[-1][1] == pytest.approx(7.9493, abs=0.01)
 
 
 def test_bedding_of_a_sloping_beam_agrees_with_iq100(tmp_path: Path) -> None:
@@ -176,17 +218,17 @@ def test_bedding_of_a_sloping_beam_agrees_with_iq100(tmp_path: Path) -> None:
         "load point AB direction=FZ value=50000 position=4 case=default\n"
     )
     text, notes = iq100_commands(_export(script, r3=2000, r5=5000), "a.esw")
-    assert "bedding_Dz=2000000 bedding_Ry=5000000" in text
+    assert "bedding_Dy=2000000 bedding_Rz=5000000" in text
     assert not any("BEDDING" in note for note in notes)
     result = _calculate(text, tmp_path / "a")
     assert result.deflections["AB"][-1] == pytest.approx(
-        (1, 0.98873, 0, 1.69925), abs=1e-3
+        (1, 0.98873, -1.69925, 0), abs=1e-3
     )
-    moments = dict(result.diagrams["AB"]["My"])
+    moments = dict(result.diagrams["AB"]["Mz"])
     for place, value in {2: 4.13531, 6: 0.93999, 7: -1.00709, 9: 13.1741}.items():
         assert moments[place] == pytest.approx(value, abs=0.03)
     # IQ 100 prints dM/dx, MyFEM the force on the cross section.
-    assert result.diagrams["AB"]["Vz"][0][1] == pytest.approx(
+    assert -result.diagrams["AB"]["Vy"][0][1] == pytest.approx(
         0.67587 + 5000 * 0.98316e-3, abs=0.02
     )
 
@@ -199,7 +241,7 @@ def test_temperature(tmp_path: Path) -> None:
     text, _ = iq100_commands(data, "a.esw")
     diagrams = _calculate(text, tmp_path / "a").diagrams["AB"]
     assert diagrams["N"][0][1] == pytest.approx(-1050, abs=0.01)
-    assert diagrams["My"][0][1] == pytest.approx(-42000 * 0.0006 / 0.24, abs=0.01)
+    assert diagrams["Mz"][0][1] == pytest.approx(-42000 * 0.0006 / 0.24, abs=0.01)
     with pytest.raises(ValueError, match="I/h is missing"):
         iq100_commands(_export(script, r12=0.0006), "a.esw")
 
@@ -370,7 +412,7 @@ def test_ring_section_agrees_with_iq100(tmp_path: Path) -> None:
     )
     text, _ = iq100_commands(data, "a.esw")
     deflection = _calculate(text, tmp_path / "a").deflections["AB"][-1]
-    assert deflection[3] == pytest.approx(11.4497, abs=1e-3)
+    assert deflection[2] == pytest.approx(-11.4497, abs=1e-3)
 
 
 def test_hinges_at_a_node() -> None:
@@ -384,7 +426,7 @@ def test_hinges_at_a_node() -> None:
     assert lines[node + 2 : node + 7] == ["2", "1", "1", "2", "1"]
     lines[node + 4] = lines[node + 6] = "0"
     text, _ = iq100_commands("\r\n".join(lines).encode("cp1252"), "a.esw")
-    assert "node B x=5 z=0 hinge=true" in text
+    assert "node B x=5 y=0 hinge=true" in text
     assert "release" not in text
 
 
@@ -392,7 +434,7 @@ def test_huge_areas_can_be_calculated(tmp_path: Path) -> None:
     script = f"{_BEAM}{_SIMPLE}load point AB direction=FZ value=8000 position=2.5\n"
     text, notes = iq100_commands(_export(script, b80="1E20"), "a.esw")
     assert any("Very large areas" in note for note in notes)
-    diagram = _calculate(text, tmp_path / "a").diagrams["AB"]["My"]
+    diagram = _calculate(text, tmp_path / "a").diagrams["AB"]["Mz"]
     assert max(value for _, value in diagram) == pytest.approx(10)
 
 
@@ -424,7 +466,7 @@ def test_varying_section_agrees_with_iq100(tmp_path: Path) -> None:
     text, _ = iq100_commands(data, "a.esw")
     assert "sections_between" in text
     result = _calculate(text, tmp_path / "a")
-    moments = dict(result.diagrams["AB"]["My"])
+    moments = dict(result.diagrams["AB"]["Mz"])
     assert abs(moments[5]) == pytest.approx(278.145, rel=3e-3)
     shape = {round(point[0], 3): point for point in result.deflections["AB"]}
     assert abs(shape[0.5][1]) == pytest.approx(197.364, rel=5e-3)

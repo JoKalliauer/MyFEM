@@ -13,6 +13,7 @@
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Imports optional and reversing loads as envelopes
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Uses first-order theory for more variable loads than the limit
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
+# 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -49,6 +50,7 @@ from myfem.relevant import (
     MAX_VARIABLE_LOADS,
 )
 from myfem.script import compile_commands
+from myfem.transform import local_axes
 from myfem.varying_sections import interpolate
 
 _FREE, _FIXED, _SPRING, _DISPLACED = 0, 1, 2, 3
@@ -336,7 +338,7 @@ class _Cases:
 
 
 class _Writer:
-    """Turn a file into commands, in N and m, with z = -y."""
+    """Turn a file into commands, in N and m, in the x-y plane as in IQ 100."""
 
     def __init__(self, file: Iq100File, variable_loads: int) -> None:
         self.file = file
@@ -368,9 +370,9 @@ class _Writer:
     def commands(self) -> list[str]:
         nodes = {i: node for i, node in enumerate(self.file.nodes, 1) if node.name}
         properties, beams = self._beams()
-        lines = ["model 2D xz x=right z=down", *properties]
+        lines = ["model IQ100", *properties]
         lines += [
-            f"node {node.name} x={_value(node.x)} z={_value(-node.y)}"
+            f"node {node.name} x={_value(node.x)} y={_value(node.y)}"
             + (" hinge=true" if self._is_hinge(node) else "")
             for node in nodes.values()
         ]
@@ -400,8 +402,8 @@ class _Writer:
         if any(beam.vibrates for beam in self.file.beams.values()):
             self.notes.append("Not imported: harmonic vibration.")
         self.notes.append(
-            "IQ 100 has no weight and no values out of the plane. rho=0 and I_zz = I_T = "
-            f"{_OUT_OF_PLANE} * I_yy are placeholders: MyFEM does not check buckling "
+            "IQ 100 has no weight and no values out of the plane. rho=0 and I_yy = I_T = "
+            f"{_OUT_OF_PLANE} * I_zz are placeholders: MyFEM does not check buckling "
             "out of the plane with them."
         )
         return lines
@@ -498,7 +500,7 @@ class _Writer:
                         f"Node {node.name} does not know its beam {beam.name}"
                     )
                 if not rigid[0] and not self._all_hinged(node):
-                    line += f" release_{key}=Ry"
+                    line += f" release_{key}=Rz"
             beam_lines.append(line + self._bedding(beam))
         for (modulus, strain), name in materials.items():
             line = (
@@ -510,15 +512,15 @@ class _Writer:
             text = _value(inertia)
             other = _value(_OUT_OF_PLANE * inertia)
             line = (
-                f"section {name} A={_value(area)} I_yy={text} I_zz={other} I_T={other}"
+                f"section {name} A={_value(area)} I_yy={other} I_zz={text} I_T={other}"
             )
-            lines.append(line + (f" A_Vz={_value(shear_area)}" if shear_area else ""))
+            lines.append(line + (f" A_Vy={_value(shear_area)}" if shear_area else ""))
         return lines, beam_lines
 
     def _bedding(self, beam: Beam) -> str:
         """Return the bedding across the beam and against rotation."""
         options = ""
-        for dof, bedding in (("Dz", beam.bedding), ("Ry", beam.rotational_bedding)):
+        for dof, bedding in (("Dy", beam.bedding), ("Rz", beam.rotational_bedding)):
             if not any(bedding):
                 continue
             if _constant(bedding, self._length(beam)):
@@ -533,7 +535,7 @@ class _Writer:
     def _support(self, number: int, node: Node) -> list[str]:
         restraints, extra = [], []
         # Prescribed displacements are positive to the left, upwards, and clockwise.
-        for place, dof in enumerate(("DX", "DZ", "RY")):
+        for place, dof in enumerate(("DX", "DY", "RZ")):
             kind, amount = node.supports[place], node.amounts[place]
             if kind not in (_FREE, _FIXED, _SPRING, _DISPLACED):
                 raise ValueError(f"Node {node.name} has the unknown support {kind}")
@@ -542,7 +544,7 @@ class _Writer:
             if kind == _SPRING and amount:
                 extra.append(f"k_{dof}={_value(amount * 1e3)}")
             elif kind == _DISPLACED and amount:
-                extra.append(f"u_{dof}={_value(-amount)}")
+                extra.append(f"u_{dof}={_value(amount if dof == 'DY' else -amount)}")
                 if set(self.cases.factors(node_key(number, place + 1))) != {1.0}:
                     self.notes.append(
                         "NOT IMPORTED: THE FACTORS OF PRESCRIBED DISPLACEMENTS. In "
@@ -562,8 +564,8 @@ class _Writer:
             )
         for kind, direction, value in (
             (4, "FX", horizontal),
-            (5, "FZ", down),
-            (6, "MY", -moment),
+            (5, "FY", -down),
+            (6, "MZ", -moment),
         ):
             if value:
                 case = self.cases.case(node_key(number, kind))
@@ -578,13 +580,19 @@ class _Writer:
         )
 
     def _turned(self, beam: Beam, across: float, along: float) -> tuple[float, float]:
-        """Return the parts of a force to the right and downwards."""
+        """Return the parts of a force to the right and upwards."""
         (dx, dy), length = self._axis(beam), self._length(beam)
         cos, sin = dx / length, dy / length
         right = across * sin - along * cos
-        down = across * cos + along * sin
-        limit = _TOLERANCE * max(abs(right), abs(down))
-        return tuple(0.0 if abs(part) <= limit else part for part in (right, down))
+        up = -across * cos - along * sin
+        limit = _TOLERANCE * max(abs(right), abs(up))
+        return tuple(0.0 if abs(part) <= limit else part for part in (right, up))
+
+    def _side(self, beam: Beam) -> float:
+        """Return 1 if local y points to the reference fiber of IQ 100, else -1."""
+        dx, dy = self._axis(beam)
+        axis = local_axes((0.0, 0.0, 0.0), (dx, dy, 0.0))[1]
+        return math.copysign(1.0, axis[0] * dy - axis[1] * dx)
 
     def _place(self, beam: Beam, position: float) -> float:
         length = self._length(beam)
@@ -622,14 +630,25 @@ class _Writer:
                 continue
             # Loads only across the beam stay local, as they were entered.
             if not any(along):
-                self._add_line(beam, "Fz", across, (start, end), case)
+                self._add_across(beam, across, (start, end), case)
                 continue
             first = self._turned(beam, across[0], along[0])
             last = self._turned(beam, across[1], along[1])
-            for index, direction in enumerate(("FX", "FZ")):
+            for index, direction in enumerate(("FX", "FY")):
                 values = [first[index], last[index]]
                 if any(values):
                     self._add_line(beam, direction, values, (start, end), case)
+
+    def _add_across(
+        self,
+        beam: Beam,
+        values: Iterable[float],
+        places: tuple[float, float],
+        case: str,
+    ) -> None:
+        """Add a load that is positive towards the reference fiber of IQ 100."""
+        side = self._side(beam)
+        self._add_line(beam, "Fy", [side * value for value in values], places, case)
 
     def _add_line(
         self,
@@ -665,12 +684,12 @@ class _Writer:
             (direction, value, case)
             for case, force in forces.items()
             for direction, value in zip(
-                ("FX", "FZ"), self._turned(beam, *force), strict=True
+                ("FX", "FY"), self._turned(beam, *force), strict=True
             )
         ]
         if parts["Me"]:
             case = self.cases.case(point_key(number, load, "Me"))
-            values.append(("MY", -parts["Me"], case))
+            values.append(("MZ", -parts["Me"], case))
         for direction, value, case in values:
             if value:
                 self.loads.append(
@@ -733,8 +752,12 @@ class _Writer:
             (STRAIN, "uniform", beam.strain[0]),
             (
                 STRAIN_DIFFERENCE,
-                "gradient_z",
-                difference and difference * beam.inertia_by_height[0] / beam.inertia[0],
+                "gradient_y",
+                difference
+                and self._side(beam)
+                * difference
+                * beam.inertia_by_height[0]
+                / beam.inertia[0],
             ),
         ):
             if value:
@@ -776,8 +799,8 @@ class _Writer:
                     if power
                 ]
                 if any(slopes):
-                    self._add_line(
-                        beam, "Fz", (slopes[0], sum(slopes)), (0.0, length), case
+                    self._add_across(
+                        beam, (slopes[0], sum(slopes)), (0.0, length), case
                     )
             self._across(beam, start, forces[0] * beam.rotation, case)
             self._across(beam, end, -forces[1] * beam.rotation, case)
@@ -786,7 +809,7 @@ class _Writer:
             load = -8 * axial * beam.bow / length**2
             self._across(beam, start, -load * length / 2, case)
             self._across(beam, end, -load * length / 2, case)
-            self._add_line(beam, "Fz", (load, load), (0.0, length), case)
+            self._add_across(beam, (load, load), (0.0, length), case)
         self.notes.append(
             "Initial rotations and bows became loads in the case 'imperfections', "
             "calculated with N Ⅱ of the beams in the file. They do not follow later "
@@ -796,7 +819,7 @@ class _Writer:
     def _across(self, beam: Beam, node: Node, force: float, case: str) -> None:
         """Add a force across a beam to a node."""
         for direction, value in zip(
-            ("FX", "FZ"), self._turned(beam, force, 0.0), strict=True
+            ("FX", "FY"), self._turned(beam, force, 0.0), strict=True
         ):
             if value:
                 self._add_node_load(node, direction, value, case)

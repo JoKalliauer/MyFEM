@@ -23,6 +23,7 @@ Last Changes:
 2026-12-25 05:38 CET: Claude Opus 5.6: Documented envelopes and trains
 2026-12-25 08:16 CET: Claude Opus 5.6: Dates the solver field with the version below
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 )
 
 # `format_version`
@@ -30,7 +31,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-26_16-06"
+"format_version": "0.3.2026-12-26_16-22"
 ```
 
 | Type | Required | Default |
@@ -77,5 +78,6 @@ value `axes` draws positive shear forces along the local axis. Version
 `0.3.2026-12-26_11-33` adds the export to STIFF and the import from it; the format did not change. Version
 `0.3.2026-12-26_12-03` adds `stages`. Version
 `0.3.2026-12-26_15-48` adds `signs` to `conventions` (`model IQ100`). Version
-`0.3.2026-12-26_16-06` adds the value 3 (third-order theory) to `order` of `analysis`. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+`0.3.2026-12-26_16-06` adds the value 3 (third-order theory) to `order` of `analysis`. Version
+`0.3.2026-12-26_16-22` changes only the program, not the format. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

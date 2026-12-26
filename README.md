@@ -59,6 +59,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
 2026-12-26 15:48 CET: Claude Opus 5.6: Mentions model IQ100 and the IQ 100 import of temperature
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 -->
 
 # MyFEM
@@ -615,8 +616,9 @@ about 1 %; `Q` in IQ 100 is normal to the deformed beam and can differ more.
 
 ## IQ 100 import
 
-**File > Import > IQ 100** reads an `.esw` file as a new model in the x-z plane. MyFEM shows what
-differs and writes it as comments at the top of the script.
+**File > Import > IQ 100** reads an `.esw` file as a new [`model IQ100`](./docs/mfs/model.md#iq100): in the
+x-y plane with y up and with the signs of IQ 100. MyFEM shows what differs and writes it as
+comments at the top of the script.
 
 * Imported are nodes, beams with `E`, `A`, `I`, and shear stiffness, hinges, supports with
   springs and prescribed displacements, all loads on nodes and beams, constant bedding across
@@ -633,7 +635,7 @@ differs and writes it as comments at the top of the script.
   to 17 sections per beam for them.
 * If a beam uses second-order theory, the whole model gets `analysis order=2`. Initial rotations
   and bows become loads that are in equilibrium, calculated with `N Ⅱ` of the file.
-* IQ 100 has no weight and no values out of the plane. `rho=0`, `I_zz`, and `I_T` are placeholders,
+* IQ 100 has no weight and no values out of the plane. `rho=0`, `I_yy`, and `I_T` are placeholders,
   so MyFEM does not check buckling out of the plane.
 * Very large areas, often used for rigid beams, are reduced to a value that is still rigid.
 
@@ -646,7 +648,8 @@ In the examples of IQ 100, both programs gave the same first-order results, unle
 had reported something as not imported. With second-order theory, IQ 100 uses
 the axial forces N Ⅱ of the file, while MyFEM calculates them. If N Ⅱ does not fit the loads, the
 moments differ, in some examples by more than 10 %. After the axial forces of MyFEM were entered in
-IQ 100, the results agreed within the printed accuracy, except 1 % in a beam with bedding.
+IQ 100, the results agreed within the printed accuracy, except 1 % in a beam with bedding. A
+suspension bridge could not be checked this way, because IQ 100 found no solution with these forces.
 
 ## STIFF export
 

@@ -10,6 +10,7 @@ Last Changes:
 2026-12-22 02:11 CET: Claude Opus 5.6: 2D is the default
 2026-12-25 02:52 CET: Claude Opus 5.6: Documents model RuckZuck
 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 )
 
 # `model`
@@ -86,4 +87,4 @@ Only the diagrams in the GUI have the signs of IQ 100. The result file keeps the
 `Q = -Vy` and `M = Mz`. Loads and supports are also entered with the directions of MyFEM:
 in IQ 100, a positive vertical load points down and a positive moment turns clockwise, but in
 MyFEM a load `FY` points up and `MZ` turns counterclockwise. Upper and lower case do not
-matter in `IQ100`. Imported `.esw` files use `model 2D xz x=right z=down`.
+matter in `IQ100`. [Imported](../../README.md#iq-100-import) `.esw` files use `model IQ100`.
