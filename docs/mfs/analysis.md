@@ -21,6 +21,7 @@ Last Changes:
 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
+2026-12-26 20:59 CET: Claude Opus 5.6: Explains the equations of second-order axial forces
 )
 
 # `analysis`
@@ -59,9 +60,11 @@ increases and tension reduces deflections and moments. In the GUI, use **Analysi
 
 * This is second-order theory with small rotations, not a theory of large deformations: the axial force
   times the deflection adds to the moments, but rotations are assumed to be small. For large rotations, use [`order=3`](#third-order).
-* Both solvers repeat the calculation until the axial forces no longer change, because the
-  deflections can redistribute them. If they do not settle, the calculation stops with an error.
-  PyNite alone would use the axial forces of first-order analysis.
+* The axial forces are those in equilibrium with the deformed structure, because the deflections can
+  redistribute them. The analytical solver finds them by
+  [solving transcendental equations](#axial-forces-of-second-order-theory). With PyNite, MyFEM adapts
+  them step by step until they no longer change; PyNite alone would use the axial forces of
+  first-order analysis. If there is no solution, the calculation stops with an error.
 * Every beam needs a defined cross section; the assumed default is rejected.
 * Results of load cases cannot be added, so an [`envelope`](envelope.md) is rejected. With first-order theory,
   **File > Export > Nonlinear MyFEM** writes the relevant combinations instead.
@@ -148,6 +151,29 @@ A new part starts at every point load and at the ends of distributed loads.
 * Shear deformation, bedding, supports with springs, springs at beam ends, releases, inclined supports,
   and prescribed displacements are supported.
 * Beams beyond the critical load are rejected.
+
+### Axial forces of second-order theory
+
+The stiffness of a beam depends on its axial force `N`, and `N` depends on the deflections. With
+`order=2`, the unknowns are therefore the displacements `u` and the axial forces `N`:
+
+```text
+K(N) u = F(N)              equilibrium of the deformed structure
+N = E*A/L * du_x(u)        elongation of each beam, here without loads along the beam
+```
+
+`K` contains transcendental functions of `N`. For compression with `e = L*sqrt(-N/(E*I))`, the
+stiffness against the rotation of an end, without shear deformation, is
+
+```text
+E*I/L * e*(sin(e) - e*cos(e)) / (2*(1 - cos(e)) - e*sin(e))
+```
+
+For tension, `sinh` and `cosh` take the place of `sin` and `cos`. Insert `u = K(N)^-1 F(N)` into the second equation
+to get one system for the axial forces only, `R(N) = N - N*(N) = 0`. Like `x = cos(x)`, it has no
+closed-form solution. MyFEM solves it with Newton's method, usually in one to three steps, until the
+largest `|R|` is about 1E-10 of the largest axial force. The section `AXIAL FORCES` of the result
+file lists `|R|` in kN after each step.
 * Not supported: envelopes, imperfections, influence lines, buckling modes, natural frequencies, plastic
   hinges, beams that act in tension or compression only, varying cross sections, springs between
   nodes, offsets of beam ends, and the assumed default section. MyFEM then names the reason and does not calculate.

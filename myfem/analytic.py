@@ -11,6 +11,7 @@
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
+# 2026-12-26 20:59 CET: Claude Opus 5.6: Solves the transcendental equations of second-order axial forces with Newton's method
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -44,6 +45,8 @@ from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS, analysis_order
 FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
 _MAX_ITERATIONS = 100
 _MAX_DIVISIONS = 4
+_MAX_HALVINGS = 10  # Of a step of Newton's method
+_CRITICAL = "The loads exceed the critical load, so second-order theory has no stable equilibrium"
 _DENSE = 600  # Unknowns up to which matrices are treated as full ones
 # Growth of the solution in one part. Clamped at both ends, it buckles at 2 pi, so the
 # sign of the global stiffness alone shows whether a load is critical.
@@ -58,6 +61,10 @@ _SIZE = 14
 
 class AnalyticError(ValueError):
     """The structure cannot be calculated; the message explains why."""
+
+
+class _CriticalLoadError(AnalyticError):
+    """The axial forces are larger than the structure can carry."""
 
 
 @dataclass
@@ -160,10 +167,32 @@ class _Part:
         end_loads = whole[6:12, 6:12] @ start_loads + loads[6:]
         return np.vstack([-start, end]), np.concatenate([-start_loads, end_loads])
 
+    def axial_places(self) -> tuple[slice, ...]:
+        """Return which of the three axial forces are equal by the equations."""
+        if self.loads[:, 0].any() or self.bedding.any():
+            return slice(0, 1), slice(1, 2), slice(2, 3)
+        return (slice(0, 3),)
+
+    def moved(self, unknowns: np.ndarray) -> np.ndarray:
+        """Return the local displacements of both ends."""
+        return self.place @ unknowns[self.used] + self.shift
+
+    def axial_rows(self, ends: tuple[np.ndarray, ...]) -> tuple[np.ndarray, np.ndarray]:
+        """Return the three axial forces: a matrix for the displacements, and loads."""
+        stiffness, loads = ends
+        rows, constants = [], []
+        for place in (0.0, self.length / 2, self.length):
+            transfer = self.transfer(place)[6]
+            row = -transfer[6:12] @ stiffness[:6]
+            row[:6] += transfer[:6]
+            rows.append(row)
+            constants.append(transfer[12] - transfer[6:12] @ loads[:6])
+        return np.array(rows), np.array(constants)
+
     def set_state(self, unknowns: np.ndarray, ends: tuple[np.ndarray, ...]) -> None:
         """Set the state at the start from the displacements."""
         stiffness, loads = ends
-        moved = self.place @ unknowns[self.used] + self.shift
+        moved = self.moved(unknowns)
         forces = -(stiffness[:6] @ moved + loads[:6])
         self.state = np.concatenate([moved[:6], forces, [1.0, 0.0]])
         self.curve = None
@@ -461,86 +490,204 @@ class Frame:
         return [part for parts in self.parts.values() for part in parts]
 
     def _solve(self) -> None:
+        """Solve the equations, in second-order theory with R(N) = N - N*(N) = 0.
+
+        N* are the axial forces from the equilibrium K(N) u = F(N), where K contains
+        transcendental functions of N. Newton's method finds the solution.
+        """
+        self.residuals: list[float] = []
+        self._balance(loaded=False)
+        if not self.second_order:
+            return
+        self._set_axial(self._axial_forces())
+        ends = self._balance(loaded=True)
+        for _ in range(_MAX_ITERATIONS):
+            found = self._axial_forces()
+            used = np.array([part.axial for part in self._all_parts()])
+            size = max(float(np.abs(found).max()), 1e-9)
+            self.residuals.append(float(np.abs(used - found).max()))
+            if self.residuals[-1] <= 1e-10 * size + self._rounding():
+                return
+            step = self._newton_step(ends, found - used)
+            for _ in range(_MAX_HALVINGS):
+                self._set_axial(used + step)
+                try:
+                    ends = self._balance(loaded=True)
+                    break
+                except _CriticalLoadError:
+                    step = step / 2
+            else:
+                raise _CriticalLoadError(_CRITICAL)
+        raise AnalyticError("Second-order theory found no equilibrium")
+
+    def _axial_forces(self) -> np.ndarray:
+        """Return the axial forces at the start, middle, and end of each part."""
+        return np.array(
+            [
+                [part.at(place)[6] for place in (0.0, part.length / 2, part.length)]
+                for part in self._all_parts()
+            ]
+        )
+
+    def _set_axial(self, axial: np.ndarray) -> None:
+        size = max(float(np.abs(axial).max()), 1e-9)
+        for part, values in zip(self._all_parts(), axial, strict=True):
+            # Rounding errors shall not look like a small axial force.
+            part.axial = tuple(
+                0.0 if abs(value) <= 1e-9 * size else float(value) for value in values
+            )
+
+    def _newton_step(self, ends: list, missing: np.ndarray) -> np.ndarray:
+        """Return the change of the axial forces that makes R(N) = 0 in linear terms.
+
+        The unknowns are the displacements and the axial forces:
+        K du + d(K u - F)/dN dN = 0 and dN - dN*/du du - dN*/dN dN = N* - N.
+        """
+        parts = self._all_parts()
+        step = 1e-6 * max(float(np.abs([part.axial for part in parts]).max()), 1.0)
+        rows, columns, values = [], [], []
+        right = [np.zeros(self.count)]
+        place_of = {}
+        count = self.count
+
+        def add(row: np.ndarray, column: np.ndarray, block: np.ndarray) -> None:
+            rows.append(np.repeat(row, len(column)))
+            columns.append(np.tile(column, len(row)))
+            values.append(np.ravel(block))
+
+        for index, part in enumerate(parts):
+            places = part.axial_places()
+            own = np.arange(count, count + len(places))
+            count += len(places)
+            for number, place in enumerate(places):
+                for end in range(3)[place]:
+                    place_of[id(part), end] = own[number]
+            chosen = [
+                min(range(3)[place], key=lambda k: abs(k - 1)) for place in places
+            ]
+            stiffness, loads = ends[index]
+            matrix, constants = part.axial_rows(ends[index])
+            moved = part.moved(self.unknowns)
+            forces, axial = stiffness @ moved + loads, matrix @ moved + constants
+            add(own, own, np.eye(len(own)))
+            add(own, part.used, -(matrix @ part.place)[chosen])
+            right.append(missing[index][chosen])
+            before, pieces = part.axial, part.pieces
+            for number, place in enumerate(places):
+                changed = np.array(before)
+                changed[place] += step
+                part.axial = tuple(changed)
+                part.prepare(True)
+                other = part.stiffness()
+                more = (other[0] @ moved + other[1] - forces) / step
+                add(part.used, own[number : number + 1], part.place.T @ more)
+                if part.bedding.any():
+                    matrix, constants = part.axial_rows(other)
+                    more = (matrix @ moved + constants - axial) / step
+                    add(own, own[number : number + 1], -more[chosen])
+            part.axial, part.pieces = before, pieces
+
+        def add_forces(factors: dict, beam: str, number: int, end: int, size: float):
+            column = place_of[id(self.parts[beam][number]), end]
+            unknowns = np.array(list(factors))
+            add(unknowns, np.array([column]), size * np.array(list(factors.values())))
+
+        for slide, turns, beam, number, end in self._slides:
+            for one, two in ((turns, slide), (slide, turns)):
+                offset = sum(f * self.unknowns[u] for u, f in two.items())
+                add_forces(one, beam, number, end, -offset)
+        for joint, jump, beam, number, end in self._steps:
+            for move, (turn, sign) in _MOMENTS.items():
+                factors = {unknown: column[turn] for unknown, column in joint.items()}
+                add_forces(factors, beam, number, end, -sign * jump[move])
+        stiffness = self._matrix.tocoo()
+        rows.append(stiffness.row)
+        columns.append(stiffness.col)
+        values.append(stiffness.data)
+        matrix = csc_matrix(
+            (np.concatenate(values), (np.concatenate(rows), np.concatenate(columns))),
+            shape=(count, count),
+        )
+        free = np.array([i for i in range(count) if i not in self.known])
+        matrix = matrix[np.ix_(free, free)]
+        # Displacements and forces have very different sizes.
+        size = np.ones(len(free))
+        inner = free < self.count
+        size[inner] = 1 / np.sqrt(np.abs(matrix.diagonal()[inner]))
+        scale = diags(size)
+        found = np.zeros(count)
+        found[free] = size * splu((scale @ matrix @ scale).tocsc()).solve(
+            size * np.concatenate(right)[free]
+        )
+        return np.array(
+            [[found[place_of[id(part), end]] for end in range(3)] for part in parts]
+        )
+
+    def _balance(self, loaded: bool) -> list[tuple[np.ndarray, np.ndarray]]:
+        """Solve K(N) u = F(N) with the axial forces of the parts if they are loaded.
+
+        Return the stiffness and the loads at the ends of each part.
+        """
         free = np.array(
             [i for i in range(self.count) if i not in self.known], dtype=int
         )
-        previous = None
-        for _ in range(_MAX_ITERATIONS):
-            right = self.loads.copy()
-            held = np.array(list(self.springs), dtype=int)
-            rows, columns = [held], [held]
-            values = [np.array(list(self.springs.values()), dtype=float)]
-            ends = []
-            for tie, stiffness in self._ties:
-                used, factors = np.array(list(tie)), np.array(list(tie.values()))
-                rows.append(np.repeat(used, len(used)))
-                columns.append(np.tile(used, len(used)))
-                values.append(stiffness * np.outer(factors, factors).ravel())
-            for slide, turns, beam, number, end in self._slides:
-                axial = self.parts[beam][number].axial[end]
-                if self.second_order and axial:
-                    pairs = np.outer(list(turns.values()), list(slide.values()))
-                    for one, two, value in (
-                        (turns, slide, pairs),
-                        (slide, turns, pairs.T),
-                    ):
-                        rows.append(np.repeat(list(one), len(two)))
-                        columns.append(np.tile(list(two), len(one)))
-                        values.append(-axial * value.ravel())
-            for joint, jump, beam, number, end in self._steps:
-                axial = self.parts[beam][number].axial[end]
-                if self.second_order and axial:
-                    for move, (turn, sign) in _MOMENTS.items():
-                        for unknown, column in joint.items():
-                            right[unknown] += sign * axial * jump[move] * column[turn]
-            for part in self._all_parts():
-                part.prepare(self.second_order and previous is not None)
-                stiffness, loads = part.stiffness()
-                ends.append((stiffness, loads))
-                small, used = part.place, part.used
-                rows.append(np.repeat(used, len(used)))
-                columns.append(np.tile(used, len(used)))
-                values.append((small.T @ stiffness @ small).ravel())
-                right[used] -= small.T @ (loads + stiffness @ part.shift)
-            places = np.concatenate(rows), np.concatenate(columns)
-            matrix = csc_matrix(
-                (np.concatenate(values), places), shape=(self.count, self.count)
+        right = self.loads.copy()
+        held = np.array(list(self.springs), dtype=int)
+        rows, columns = [held], [held]
+        values = [np.array(list(self.springs.values()), dtype=float)]
+        ends = []
+        for tie, stiffness in self._ties:
+            used, factors = np.array(list(tie)), np.array(list(tie.values()))
+            rows.append(np.repeat(used, len(used)))
+            columns.append(np.tile(used, len(used)))
+            values.append(stiffness * np.outer(factors, factors).ravel())
+        for slide, turns, beam, number, end in self._slides:
+            axial = self.parts[beam][number].axial[end]
+            if loaded and axial:
+                pairs = np.outer(list(turns.values()), list(slide.values()))
+                for one, two, value in (
+                    (turns, slide, pairs),
+                    (slide, turns, pairs.T),
+                ):
+                    rows.append(np.repeat(list(one), len(two)))
+                    columns.append(np.tile(list(two), len(one)))
+                    values.append(-axial * value.ravel())
+        for joint, jump, beam, number, end in self._steps:
+            axial = self.parts[beam][number].axial[end]
+            if loaded and axial:
+                for move, (turn, sign) in _MOMENTS.items():
+                    for unknown, column in joint.items():
+                        right[unknown] += sign * axial * jump[move] * column[turn]
+        for part in self._all_parts():
+            part.prepare(loaded)
+            stiffness, loads = part.stiffness()
+            ends.append((stiffness, loads))
+            small, used = part.place, part.used
+            rows.append(np.repeat(used, len(used)))
+            columns.append(np.tile(used, len(used)))
+            values.append((small.T @ stiffness @ small).ravel())
+            right[used] -= small.T @ (loads + stiffness @ part.shift)
+        places = np.concatenate(rows), np.concatenate(columns)
+        matrix = csc_matrix(
+            (np.concatenate(values), places), shape=(self.count, self.count)
+        )
+        unknowns = np.zeros(self.count)
+        for index, value in self.known.items():
+            unknowns[index] = value
+        if len(free):
+            unknowns[free] = self._equilibrium(
+                matrix[np.ix_(free, free)],
+                right[free] - (matrix @ unknowns)[free],
+                loaded,
             )
-            unknowns = np.zeros(self.count)
-            for index, value in self.known.items():
-                unknowns[index] = value
-            if len(free):
-                unknowns[free] = self._equilibrium(
-                    matrix[np.ix_(free, free)],
-                    right[free] - (matrix @ unknowns)[free],
-                    previous is not None,
-                )
-            for part, end in zip(self._all_parts(), ends, strict=True):
-                part.set_state(unknowns, end)
-            self.unknowns = unknowns
-            self.unbalanced = matrix @ unknowns - right
-            for unknown, stiffness in self.springs.items():
-                self.unbalanced[unknown] -= stiffness * unknowns[unknown]
-            axial = np.array(
-                [
-                    [part.at(place)[6] for place in (0.0, part.length / 2, part.length)]
-                    for part in self._all_parts()
-                ]
-            )
-            if not self.second_order:
-                return
-            size = max(float(np.abs(axial).max()), 1e-9)
-            change = 0.0 if previous is None else np.abs(axial - previous).max()
-            if previous is not None and change <= 1e-10 * size + self._rounding():
-                return
-            previous = axial
-            for part, values in zip(self._all_parts(), axial, strict=True):
-                # Rounding errors shall not look like a small axial force.
-                part.axial = tuple(
-                    0.0 if abs(value) <= 1e-9 * size else float(value)
-                    for value in values
-                )
-        raise AnalyticError("Second-order theory found no equilibrium")
+        for part, end in zip(self._all_parts(), ends, strict=True):
+            part.set_state(unknowns, end)
+        self.unknowns = unknowns
+        self.unbalanced = matrix @ unknowns - right
+        for unknown, stiffness in self.springs.items():
+            self.unbalanced[unknown] -= stiffness * unknowns[unknown]
+        self._matrix = matrix
+        return ends
 
     def _rounding(self) -> float:
         """Return how exact axial forces can be, which matters for rigid beams."""
@@ -575,10 +722,7 @@ class Frame:
             )
             return found / diagonal
         if loaded:
-            raise AnalyticError(
-                "The loads exceed the critical load, so second-order theory has no "
-                "stable equilibrium"
-            )
+            raise _CriticalLoadError(_CRITICAL)
         raise AnalyticError("The structure is unstable: it can move freely")
 
     def longest(self) -> float:
@@ -911,6 +1055,8 @@ def write_results(data: dict[str, object], log: TextIO) -> None:
                 f"WARNING: {name}: The results are only valid if the structure is held "
                 f"in its plane. Without that, {frame.gives_way}\n"
             )
+        if order == 2:
+            _write_axial_equations(frame, name, log)
         _write_combination(frame, name, -1 if compression else 1, log)
         if order == 3:
             continue  # There are no formulas for large deformations.
@@ -1025,6 +1171,20 @@ class _History:
     def reaction(self, node: str) -> np.ndarray:
         """Return the global forces and moments of a support on the structure."""
         return self._reactions[node]
+
+
+def _write_axial_equations(frame: Frame, name: str, log: TextIO) -> None:
+    """Write which equations give the axial forces, and how well they are fulfilled."""
+    log.write(
+        f"=== AXIAL FORCES: {name} ===\n"
+        "The axial forces N solve the transcendental equations R(N) = N - N*(N) = 0.\n"
+        "N*(N) follows from the exact equilibrium K(N) u = F(N) of second-order theory; K\n"
+        "contains sin and cos (tension: sinh and cosh) of L*sqrt(|N|/EI). Newton's method:\n"
+    )
+    for step, size in enumerate(frame.residuals):
+        start = " (N of first-order theory)" if not step else ""
+        log.write(f"  Step {step}: largest |R| = {size / 1000:.2g} kN{start}\n")
+    log.write("\n")
 
 
 def _write_combination(

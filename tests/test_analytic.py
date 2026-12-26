@@ -9,6 +9,7 @@
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Records solver=pynite too
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Compares second-order theory of both solvers
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
+# 2026-12-26 20:59 CET: Claude Opus 5.6: Tests the equations of second-order axial forces
 
 """Analytical solver, compared with closed solutions and with PyNite."""
 
@@ -330,6 +331,30 @@ def test_pynite_repeats_second_order_theory_like_the_analytical_solver(
     for beam, rows in exact.items():
         for name, values in rows.items():
             assert found[beam][name] == pytest.approx(values, abs=0.15), (beam, name)
+
+
+@pytest.mark.parametrize(
+    "beams",
+    (
+        "beam BC B C material=M section=S\n",
+        "beam BC B C material=M section=S release_start=Dz\n",
+        "beam BC B C material=M section=S\nload jump BC direction=Dz value=0.01 position=2 case=default\n",
+        "beam BC B C material=M section=S bedding_DX=1E6 bedding_DZ=1E6\n",
+    ),
+)
+def test_newtons_method_fulfils_the_equations_of_the_axial_forces(beams: str) -> None:
+    """Each step squares the relative error, so few steps are enough."""
+    frame = _solved(
+        f"{PROPERTIES}node A x=0 z=0\nnode B x=0 z=-5\nnode C x=6 z=-6\nbeam AB A B material=M section=S\n"
+        f"{beams}support A DX=true DZ=true RY=true\n"
+        "support C DX=true DZ=true RY=false\n"
+        "load node B direction=FX value=20E3 case=default\n"
+        "load distributed BC direction=FZ value_start=20E3 value_end=5E3 case=default\n"
+        "analysis order=2 solver=analytic\n"
+    )
+    assert 2 <= len(frame.residuals) <= 5
+    assert frame.residuals[0] > 1.0  # N
+    assert frame.residuals[-1] < 1e-4  # N
 
 
 def test_second_order_theory_without_forces_settles(tmp_path: Path) -> None:
