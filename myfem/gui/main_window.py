@@ -76,6 +76,7 @@
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+# 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -226,7 +227,7 @@ from myfem.inca2_export import (
     prepare_sections,
 )
 from myfem.intersect import intersect_beams
-from myfem.iq100_export import file_names as iq100_file_names
+from myfem.iq100_export import file_names as combination_file_names
 from myfem.iq100_export import iq100_file
 from myfem.iq100_import import iq100_commands
 from myfem.node_hinges import hinge_warnings
@@ -255,6 +256,8 @@ from myfem.script import (
     write_model,
 )
 from myfem.section_shapes import section_warnings
+from myfem.stiff_export import stiff_file
+from myfem.stiff_import import stiff_commands
 from myfem.stiffness import beam_stiffness, stiffness_labels
 from myfem.structural_options import (
     AXIAL_FLAGS,
@@ -1955,6 +1958,8 @@ class MainWindow(QMainWindow):
         self.import_menu = file_menu.addMenu("&Import")
         import_iq100_action = self.import_menu.addAction("I&Q 100, frame (.esw)...")
         import_iq100_action.triggered.connect(lambda: self.import_iq100())
+        import_stiff_action = self.import_menu.addAction("&STIFF, frame (.xlsx)...")
+        import_stiff_action.triggered.connect(lambda: self.import_stiff())
         self.export_menu = file_menu.addMenu("&Export")
         export_teddy_action = self.export_menu.addAction("SOFiSTiK &TEDDY (.dat)...")
         export_teddy_action.triggered.connect(self.export_teddy_dat)
@@ -1968,6 +1973,8 @@ class MainWindow(QMainWindow):
         export_inca2_action.triggered.connect(self.export_inca2)
         export_iq100_action = self.export_menu.addAction("I&Q 100, frame (.esw)...")
         export_iq100_action.triggered.connect(self.export_iq100)
+        export_stiff_action = self.export_menu.addAction("&STIFF, frame (.xlsx)...")
+        export_stiff_action.triggered.connect(self.export_stiff)
         export_ruckzuck_action = self.export_menu.addAction(
             "&RuckZuck, nodes and beams (.csv)..."
         )
@@ -6408,13 +6415,41 @@ class MainWindow(QMainWindow):
         except (OSError, TypeError, ValueError) as error:
             QMessageBox.critical(self, "Could not import from IQ 100", str(error))
             return False
+        self._show_imported(text, notes, "IQ 100")
+        return True
+
+    def import_stiff(self) -> bool:
+        """Import a file of STIFF as a new model that is not saved yet."""
+        if not self._confirm_discard():
+            return False
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import from STIFF",
+            str(self._open_start_directory()),
+            "STIFF files (*.xlsx *.xlsm);;All files (*)",
+        )
+        if not filename:
+            return False
+        path = Path(filename)
+        try:
+            text, notes = stiff_commands(path.read_bytes(), path.name)
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, "Could not import from STIFF", str(error))
+            return False
+        self._show_imported(text, notes, "STIFF")
+        return True
+
+    def _show_imported(self, text: str, notes: list[str], program: str) -> None:
+        """Show an imported model that is not saved yet, and what differs."""
         self.current_script = None
         self._new_model = True
         self.script_editor.setPlainText(text)
         self.script_editor.document().setModified(True)
-        notes.append("Compare the results with IQ 100 before you use the model.")
-        QMessageBox.warning(self, "IQ 100 import", "\n\n".join(notes))
-        return True
+        notes = [
+            *notes,
+            f"Compare the results with {program} before you use the model.",
+        ]
+        QMessageBox.warning(self, f"{program} import", "\n\n".join(notes))
 
     def export_iq100(self) -> bool:
         """Export the frame as one IQ 100 file for each load combination."""
@@ -6446,16 +6481,58 @@ class MainWindow(QMainWindow):
         except (KeyError, TypeError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
             return False
+        notes = []
+        if second_order:
+            notes.append(
+                "The axial forces for second-order theory come from MyFEM. They do not "
+                "change with the loads in IQ 100."
+            )
+        return self._save_combinations("IQ 100", ".esw", combinations, files, notes)
+
+    def export_stiff(self) -> bool:
+        """Export the frame as one STIFF file for each load combination."""
+        title = "Could not export to STIFF"
+        try:
+            model = compile_commands(self.script_editor.toPlainText())
+            combinations = model["load_combinations"]
+            if not combinations:
+                raise ValueError("The model has no load combination.")
+            files = [stiff_file(model, item) for item in combinations]
+        except (KeyError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        return self._save_combinations(
+            "STIFF",
+            ".xlsx",
+            combinations,
+            files,
+            [
+                (
+                    "Open STIFF, import a file there, and set the load factor to 1 before you "
+                    "calculate. Opening the file directly in Excel shows only its tables."
+                )
+            ],
+        )
+
+    def _save_combinations(
+        self,
+        program: str,
+        suffix: str,
+        combinations: list[dict],
+        files: list[bytes],
+        notes: list[str],
+    ) -> bool:
+        """Ask for a folder and save one file for each load combination."""
         script = self.current_script
         folder = QFileDialog.getExistingDirectory(
             self,
-            "Folder for the IQ 100 files",
+            f"Folder for the {program} files",
             str(script.parent if script is not None else Path.home()),
         )
         if not folder:
             return False
-        names = iq100_file_names(
-            script.stem if script is not None else "MyFEM", combinations
+        names = combination_file_names(
+            script.stem if script is not None else "MyFEM", combinations, suffix
         )
         existing = [name for name in names if (Path(folder) / name).exists()]
         if existing and (
@@ -6469,19 +6546,17 @@ class MainWindow(QMainWindow):
             for name, data in zip(names, files, strict=True):
                 (Path(folder) / name).write_bytes(data)
         except OSError as error:
-            QMessageBox.critical(self, title, str(error))
+            QMessageBox.critical(self, f"Could not export to {program}", str(error))
             return False
-        notes = [f"Saved in {folder}:\n" + "\n".join(names)]
-        if second_order:
-            notes.append(
-                "The axial forces for second-order theory come from MyFEM. They do not "
-                "change with the loads in IQ 100."
-            )
-        notes.append(
-            "The loads contain the factors of the combination. Results must be verified "
-            "by a qualified person."
-        )
-        QMessageBox.warning(self, "IQ 100 export", "\n\n".join(notes))
+        notes = [
+            f"Saved in {folder}:\n" + "\n".join(names),
+            *notes,
+            (
+                "The loads contain the factors of the combination. Results must be verified "
+                "by a qualified person."
+            ),
+        ]
+        QMessageBox.warning(self, f"{program} export", "\n\n".join(notes))
         return True
 
     def export_nonlinear(self) -> bool:

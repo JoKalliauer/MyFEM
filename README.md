@@ -54,6 +54,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+2026-12-26 11:33 CET: Claude Opus 5.6: Documented the STIFF export and import
 -->
 
 # MyFEM
@@ -620,6 +621,50 @@ beam.
 
 Examples of IQ 100 gave the same first-order results in both programs. With second-order theory,
 the moments differed by up to 1.5 %.
+
+## STIFF export
+
+**File > Export > STIFF** writes the frame as one `.xlsx` file for each load combination.
+[STIFF](https://www.cee.ed.tum.de/st/software-1/stiff/) (TU Munich) calculates plane frames in
+Excel. MyFEM needs neither Excel nor STIFF for the export, so it also works on Linux.
+
+Open STIFF, import the file there, and **set the load factor to 1** before you calculate. In our
+tests, STIFF used the load factor 0 after an import, also with its own examples; all results are
+then 0. Opening the file directly in Excel shows only its tables.
+
+* Exported are nodes, beams with `EI`, `EA`, and, with a shear area, `GAs`, hinges, supports with
+  springs, prescribed displacements, and inclination, bedding across the beams, nodal, point, and
+  distributed loads, self-weight, temperature, and prestress (as cooling).
+* The loads already contain the factors of the combination.
+* STIFF has room for 40 nodes and 40 elements. Point loads and partial loads divide a beam into
+  several elements.
+* STIFF is plane and does not check buckling out of the plane.
+
+MyFEM refuses to export what would be lost: loads out of the plane, other releases than hinges,
+beams that act in tension or compression only, springs between nodes or at beam ends, offsets,
+varying sections, imperfections, plastic hinges, and envelopes. STIFF ignores loads that vary
+along a beam and temperature in second-order theory, and has no shear strains or bedding there, so
+these are refused, too.
+
+## STIFF import
+
+**File > Import > STIFF** reads an `.xlsx` or `.xlsm` file as a new model in the x-z plane. MyFEM
+shows what differs and writes it as comments at the top of the script.
+
+* STIFF has no units. MyFEM assumes kN, m, and K.
+* STIFF has only `EI` and `EA`. The import uses `E` = 210 GPa and matching values of `A` and
+  `I_yy`; the other values are placeholders.
+* All loads act with the load factor 1. Dead load, snow, and wind get load cases of their own.
+* Rigid elements (negative stiffness) become very stiff beams.
+* Nodes at the same place with common numbers become one node, a hinge, or a stiff spring.
+* Second- and third-order theory become `analysis order=2`. This applies to all beams.
+
+Not imported are tendons, initial rotations `psi0`, jumps between two nodes, plastic moments,
+influence lines, and results. Files of STIFF light have another layout and are rejected.
+
+Nine test frames gave the same reactions in STIFF and with the analytical solver of MyFEM. With
+second-order theory, PyNite uses the axial forces of first-order theory; in an example of STIFF, its
+largest moment was 2 % larger. Choose `solver=analytic` for a comparison.
 
 ## Tests
 

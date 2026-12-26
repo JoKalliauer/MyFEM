@@ -29,7 +29,7 @@ Last Changes:
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-26_10-09"
+"format_version": "0.3.2026-12-26_11-33"
 ```
 
 | Type | Required | Default |
@@ -72,5 +72,6 @@ value `axes` draws positive shear forces along the local axis. Version
 `0.3.2026-12-25_21-51` adds `springs`, and `springs_start`, `springs_end`, `offset_start`, and `offset_end` of beams. Version
 `0.3.2026-12-25_22-00` adds `vibration_modes` and `mass` to `analysis`. Version
 `0.3.2026-12-25_22-23` adds `profile` to sections, the timber strengths to materials, and partial factors, buckling lengths, and load durations to `design`. Version
-`0.3.2026-12-26_10-09` adds `annex` and the slab of composite beams to `design`. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+`0.3.2026-12-26_10-09` adds `annex` and the slab of composite beams to `design`. Version
+`0.3.2026-12-26_11-33` adds the export to STIFF and the import from it; the format did not change. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

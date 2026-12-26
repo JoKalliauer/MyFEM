@@ -254,7 +254,7 @@ wheels = [
 
 [[package]]
 name = "myfem"
-version = "0.3.2026.12.26.10.9"
+version = "0.3.2026.12.26.11.33"
 source = { editable = "." }
 dependencies = [
     { name = "myfem-converter" },

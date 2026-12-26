@@ -11,6 +11,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 05:38 CET: Claude Opus 5.6: Rejects envelopes and trains
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-26 11:33 CET: Claude Opus 5.6: Lets other exports use the file names
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -179,7 +180,9 @@ def iq100_file(
     return "".join(f"{_text(value)}\r\n" for value in values).encode("cp1252")
 
 
-def file_names(stem: str, combinations: list[dict[str, object]]) -> list[str]:
+def file_names(
+    stem: str, combinations: list[dict[str, object]], suffix: str = ".esw"
+) -> list[str]:
     """Return a different file name for each load combination."""
     names: list[str] = []
     used: set[str] = set()
@@ -189,7 +192,7 @@ def file_names(stem: str, combinations: list[dict[str, object]]) -> list[str]:
         while name.casefold() in used:
             name, number = f"{base}_{number}", number + 1
         used.add(name.casefold())
-        names.append(f"{name}.esw")
+        names.append(f"{name}{suffix}")
     return names
 
 
