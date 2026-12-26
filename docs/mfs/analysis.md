@@ -22,6 +22,7 @@ Last Changes:
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 2026-12-26 20:59 CET: Claude Opus 5.6: Explains the equations of second-order axial forces
+2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 )
 
 # `analysis`
@@ -54,9 +55,9 @@ you change it. Write `solver=pynite` or `solver=analytic` if a model shall alway
 
 ## First and second order
 
-`order=1` (default) is linear analysis. `order=2` runs PyNite's P-Delta
-analysis: equilibrium is formed on the deformed structure, so compression
-increases and tension reduces deflections and moments. In the GUI, use **Analysis > Second-order analysis (P-Delta)**.
+`order=1` (default) is linear analysis. `order=2` is second-order
+theory (PyNite calls it P-Delta analysis): equilibrium is formed on the deformed structure, so compression
+increases and tension reduces deflections and moments. In the GUI, use **Analysis > Second-order theory**.
 
 * This is second-order theory with small rotations, not a theory of large deformations: the axial force
   times the deflection adds to the moments, but rotations are assumed to be small. For large rotations, use [`order=3`](#third-order).
@@ -99,7 +100,7 @@ take longer: a second-order example took 8 s, 15 s, and 51 s.
 
 `order=3` calculates with large displacements and rotations: equilibrium is formed on the real
 deformed shape. Use it for flexible structures, or to check whether `order=2` is enough. In the
-GUI, use **Analysis > Third-order analysis (large deformations)**. PyNite cannot do this, so
+GUI, use **Analysis > Third-order theory (large deformations)**. PyNite cannot do this, so
 MyFEM always uses its own solver.
 
 * The beam is geometrically exact (Reissner, Simo), with strains from N, V, T, and M. The material stays

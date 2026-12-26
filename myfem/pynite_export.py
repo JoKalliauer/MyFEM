@@ -52,6 +52,7 @@
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals, and accepts axial forces that only vary by rounding errors
+# 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -4491,7 +4492,7 @@ def main() -> None:
                     print("Initial imperfections included as equivalent loads")
                     print("Displacements are measured from the imperfect shape")
             if SECOND_ORDER:
-                analysis_output.write("Second-order (P-Delta) analysis\\n")
+                analysis_output.write("Second-order theory\\n")
             analysis_succeeded = True
         except Exception as error:
             log_file.write(f"CALCULATION FAILED: {error}\\n")

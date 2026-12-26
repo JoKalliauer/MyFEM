@@ -27,6 +27,7 @@
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+# 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 
 """Shared validation of optional structural model fields.
 
@@ -205,7 +206,7 @@ def validate_self_weight(
 def analysis_order(
     data: dict[str, object],
 ) -> int:
-    """Return the order of a model: 1 linear, 2 P-Delta, 3 large deformations."""
+    """Return the order of a model: 1 linear, 2 second-order theory, 3 large deformations."""
     analysis = _analysis_options(data)
     order = analysis["order"]
     if isinstance(order, bool) or order not in (1, 2, 3):
@@ -526,7 +527,7 @@ def validate_strain_loads(data: dict[str, object]) -> None:
         if analysis_order(data) == 2 and analysis_solver(data) == "pynite":
             raise ValueError(
                 f"{name} loads need a first-order analysis (order=1): PyNite's "
-                "P-Delta analysis would use a wrong axial force. solver=analytic "
+                "second-order theory would use a wrong axial force. solver=analytic "
                 "supports them"
             )
 

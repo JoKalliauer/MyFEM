@@ -67,6 +67,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
 2026-12-26 23:10 CET: Claude Opus 5.6: Adds the code signing policy
+2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 -->
 
 # MyFEM
@@ -251,8 +252,8 @@ prescribed displacement for each restrained one. **Edit > Springs between nodes*
 nodes by [springs](./docs/mfs/spring.md). Beams can have [springs](./docs/mfs/beam.md#springs-at-the-beam-ends) or an
 [offset](./docs/mfs/beam.md#offsets-eccentric-connections) at their ends. Supports can also be
 [inclined](./docs/mfs/support.md#inclined-supports). **Load** can add the
-self-weight of all beams. **Analysis > Second-order analysis (P-Delta)** switches
-between first- and second-order theory, and **Analysis > Third-order analysis** to
+self-weight of all beams. **Analysis > Second-order theory** switches
+between first- and second-order theory, and **Analysis > Third-order theory** to
 [large deformations](./docs/mfs/analysis.md#third-order). **Analysis > Buckling analysis** calculates
 critical load factors, buckling shapes, and buckling lengths, including lateral-torsional
 buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections**

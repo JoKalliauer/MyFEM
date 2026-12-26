@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 # 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
@@ -364,8 +365,8 @@ _GUI_INSTRUCTIONS = (
     "three in the drawing plane unless the script declares 'model 3D', plus a "
     "spring stiffness for free and a prescribed displacement for restrained "
     "directions, and can be inclined. A node can be a hinge for all its beams (right-click it; also for several selected nodes). Beams accept end releases (hinges) in local directions and can "
-    "act in tension or compression only. Analysis > Second-order analysis switches "
-    "to P-Delta theory, Analysis > Third-order analysis to large deformations. Analysis > Buckling analysis calculates critical load factors; "
+    "act in tension or compression only. Analysis > Second-order theory uses "
+    "the equilibrium of the deformed structure, Analysis > Third-order theory also large deformations. Analysis > Buckling analysis calculates critical load factors; "
     "choose the displayed buckling shape in the toolbar. Analysis > Imperfections adds "
     "sway, bow, or buckling-shape imperfections. Analysis > Plastic hinge analysis "
     "calculates the collapse load. Analysis > Natural frequencies calculates free "
@@ -2081,13 +2082,11 @@ class MainWindow(QMainWindow):
         calculate_action = self.analysis_menu.addAction("&Calculate")
         calculate_action.triggered.connect(self.calculate)
         self.analysis_menu.addSeparator()
-        self.second_order_action = self.analysis_menu.addAction(
-            "Second-order analysis (P-Delta)"
-        )
+        self.second_order_action = self.analysis_menu.addAction("Second-order theory")
         self.second_order_action.setCheckable(True)
         self.second_order_action.triggered.connect(self._set_second_order)
         self.third_order_action = self.analysis_menu.addAction(
-            "Third-order analysis (large deformations)"
+            "Third-order theory (large deformations)"
         )
         self.third_order_action.setCheckable(True)
         self.third_order_action.triggered.connect(self._set_third_order)

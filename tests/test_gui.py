@@ -76,6 +76,7 @@
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
 # 2026-12-26 21:44 CET: Claude Opus 5.6: Tests the live calculation with IQ 100
 # 2026-12-26 22:03 CET: Claude Opus 5.6: Expects the new symbol of sliding supports
+# 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 
 import json
 import math
@@ -3361,8 +3362,8 @@ def test_analysis_menu_holds_the_calculation(qapp: QApplication) -> None:
     ]
     assert [entry for entry in entries if entry] == [
         "Calculate",
-        "Second-order analysis (P-Delta)",
-        "Third-order analysis (large deformations)",
+        "Second-order theory",
+        "Third-order theory (large deformations)",
         "Buckling analysis",
         "Plastic hinge analysis",
         "Natural frequencies...",
