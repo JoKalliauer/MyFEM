@@ -44,6 +44,7 @@
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
+# 2026-12-26 22:03 CET: Claude Opus 5.6: Draws sliding supports as a triangle or block with a parallel line
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -2092,20 +2093,25 @@ class ModelCanvas2D(QGraphicsView):
             self._scene.addLine(x - 11, z + 20, x + 11, z + 20, pen)
             for offset in (-8, -2, 4):
                 self._scene.addLine(x + offset, z + 20, x + offset - 4, z + 25, pen)
-        elif dz:
-            self._scene.addLine(x, z + 5, x, z + 8, pen)
-            self._scene.addEllipse(QRectF(x - 6, z + 8, 4, 4), pen, brush)
-            self._scene.addEllipse(QRectF(x + 2, z + 8, 4, 4), pen, brush)
-            self._scene.addLine(x - 10, z + 14, x + 10, z + 14, pen)
-            for offset in (-8, -2, 4):
-                self._scene.addLine(x + offset, z + 14, x + offset - 4, z + 19, pen)
-        elif dx:
-            self._scene.addLine(x + 5, z, x + 8, z, pen)
-            self._scene.addEllipse(QRectF(x + 8, z - 5, 4, 4), pen, brush)
-            self._scene.addEllipse(QRectF(x + 8, z + 1, 4, 4), pen, brush)
-            self._scene.addLine(x + 14, z - 10, x + 14, z + 10, pen)
-            for offset in (-7, -1, 5):
-                self._scene.addLine(x + 14, z + offset, x + 19, z + offset - 4, pen)
+        elif dx or dz:
+            # Like a fixed support, but with a parallel line instead of the hatching
+            if ry:
+                outline = ((-10, 5), (-10, 13), (10, 13), (10, 5))
+            else:
+                outline = ((0, 5), (-10, 19), (10, 19))
+            base = outline[1][1]
+
+            def point(across: float, away: float) -> QPointF:
+                if dz:
+                    return QPointF(x + across, z + away)
+                return QPointF(x + away, z - across)
+
+            self._scene.addPolygon(
+                QPolygonF([point(*corner) for corner in outline]),
+                pen,
+                QBrush(QColor("#dce2e8")) if ry else brush,
+            )
+            self._scene.addLine(QLineF(point(-11, base + 5), point(11, base + 5)), pen)
         elif ry:
             self._scene.addEllipse(QRectF(x - 8, z - 8, 16, 16), pen)
         else:
@@ -2160,9 +2166,9 @@ class ModelCanvas2D(QGraphicsView):
             if dx and dz:
                 hit = abs(offset_x) <= 15 and 3 <= offset_z <= 27
             elif dz:
-                hit = abs(offset_x) <= 15 and 4 <= offset_z <= 21
+                hit = abs(offset_x) <= 15 and 3 <= offset_z <= 26
             elif dx:
-                hit = 4 <= offset_x <= 21 and abs(offset_z) <= 15
+                hit = 3 <= offset_x <= 26 and abs(offset_z) <= 15
             elif ry:
                 radius = math.hypot(offset_x, offset_z)
                 hit = 8 <= radius <= 12

@@ -75,6 +75,7 @@
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
 # 2026-12-26 21:44 CET: Claude Opus 5.6: Tests the live calculation with IQ 100
+# 2026-12-26 22:03 CET: Claude Opus 5.6: Expects the new symbol of sliding supports
 
 import json
 import math
@@ -1957,9 +1958,10 @@ def test_2d_canvas_draws_pin_roller_and_fixed_supports(
     window.canvas_2d.set_model(model)
     scene_items = window.canvas_2d.scene().items()
 
-    assert sum(isinstance(item, QGraphicsPolygonItem) for item in scene_items) == 1
+    assert sum(isinstance(item, QGraphicsPolygonItem) for item in scene_items) == 2
     assert sum(isinstance(item, QGraphicsRectItem) for item in scene_items) == 1
-    assert sum(isinstance(item, QGraphicsEllipseItem) for item in scene_items) == 5
+    # Only the nodes are round.
+    assert sum(isinstance(item, QGraphicsEllipseItem) for item in scene_items) == 3
     window.close()
 
 

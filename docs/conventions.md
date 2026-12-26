@@ -25,6 +25,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
 2026-12-26 19:40 CET: Claude Opus 5.6: Explains the direction of V in second-order theory
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+2026-12-26 22:03 CET: Claude Opus 5.6: Draws sliding supports as a triangle or block with a parallel line
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -71,9 +72,9 @@ Values refer to the true beam length. With `reference=projected`, they refer to
 ## 2D supports
 
 The canvas displays the in-plane restraint degrees of freedom: `DX`, `DZ`, and
-`RY`. It uses a triangle for a pin (`DX` and `DZ` restrained, `RY` free), a
-hatched block for a fixed support, and roller symbols for a single restrained
-translation. Other in-plane combinations are marked directly at the node.
+`RY`. It uses a hatched triangle for a pin (`DX` and `DZ` restrained, `RY` free) and a
+hatched block for a fixed support. If the support can move in one direction, a line parallel to
+that direction takes the place of the hatching. Other in-plane combinations are marked directly at the node.
 Out-of-plane restraints (`DY`, `RX`, and `RZ`) are not shown in the 2D view.
 The symbols of [inclined supports](mfs/support.md#inclined-supports) turn with their
 axes: counterclockwise for a positive `rotate_RY` in the x-z view and a positive
