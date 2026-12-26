@@ -62,13 +62,14 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 # MyFEM
 **A very simple GUI for plane frames, beams, and trusses**: draw nodes and beams with the mouse, add
 supports and loads, press **Calculate**, and see N, V, M, the deflection, and the reactions in the
-drawing. There is no mesh to make, and only the deflection needs a material and a cross section; without
+drawing. There is no mesh to make, and N, V, M, and the reactions need no material or cross section; without
 them, MyFEM assumes the same one for all beams.
 
 **Numerical or analytical calculation**: MyFEM calculates with finite elements (PyNite), or solves the
 differential equations of the beams exactly and writes the
 [formulas of N, V, M, and the deflection](./docs/mfs/analysis.md#analytical-solver), such as
-`My = 30*s - 5*s^2`.
+`My = 30*s - 5*s^2`. The analytical calculation needs a material and a cross section. Choose the solver in
+**Settings > Preferences**.
 
 MyFEM is open source and runs on Linux, Windows, and WSL. It makes structural analysis freely
 accessible, transparent, and reproducible. 2D is the default; the same GUI and scripts also handle

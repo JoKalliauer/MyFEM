@@ -11,13 +11,14 @@ Last Changes:
 
 **In short: MyFEM is a very simple GUI for plane frames, beams, and trusses, and it is open source.**
 Draw nodes and beams with the mouse, add supports and loads, press **Calculate**, and see N, V, M,
-the deflection, and the reactions in the drawing. There is no mesh to make, and only the deflection
-needs a material and a cross section; without them, MyFEM assumes the same one for all beams.
+the deflection, and the reactions in the drawing. There is no mesh to make, and N, V, M, and the
+reactions need no material or cross section; without them, MyFEM assumes the same one for all beams.
 New models are 2D, so the dialogs show only what matters in the plane.
 
 It can calculate in two ways: with finite elements (PyNite), or analytically. The
 [analytical solver](mfs/analysis.md#analytical-solver) solves the differential equations of the beams
-exactly and writes the formulas of N, V, M, and the deflection, such as `My = 30*s - 5*s^2`.
+exactly and writes the formulas of N, V, M, and the deflection, such as `My = 30*s - 5*s^2`. It needs a
+material and a cross section.
 
 A table of functions does not show how easy a program is. The large programs below can do far more
 than MyFEM, but for a plane frame most of that is in the way. RuckZuck and IQ 100 are also simple
@@ -77,7 +78,7 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 
 * **MyFEM**: a very simple GUI for plane frames, and the only one here that is open source and runs on
   Linux, too. Spatial frames work in the same GUI. An analytical solver writes the formulas
-  of the internal forces and checks the results of PyNite. MyFEM also writes the combinations of
+  of the internal forces, and its results can be compared with those of PyNite. MyFEM also writes the combinations of
   EN 1990 and exports to six other programs: RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
 * **RuckZuck**: cables with sag in a small and quick plane frame program.
 * **IQ 100**: harmonic vibration in a plane frame program.
