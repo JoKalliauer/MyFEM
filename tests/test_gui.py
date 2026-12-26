@@ -74,6 +74,7 @@
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Expects results with three decimals
+# 2026-12-26 21:44 CET: Claude Opus 5.6: Tests the live calculation with IQ 100
 
 import json
 import math
@@ -85,7 +86,7 @@ from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, QProcess, Qt
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -2105,6 +2106,48 @@ def test_calculate_creates_same_basename_outputs(
     output = script_path.with_suffix(".out").read_text(encoding="utf-8")
     assert "My max/min: 80.000 / 0.000 kNm" in output
     assert "dz max: 10.089 mm" in output
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("more", "analytic"),
+    (
+        ("support N2 DX=false DZ=true RY=false\n", True),
+        # The analytical solver does not know envelopes.
+        ("support N2 DX=false DZ=true RY=false\nenvelope E default=0..1\n", False),
+        # The beam can turn, and only PyNite shows how.
+        ("", False),
+    ),
+)
+def test_live_calculation_replaces_iq100(
+    qapp: QApplication, tmp_path: Path, more: str, analytic: bool
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    window._user_config.solver = "iq100"
+    window.script_editor.setPlainText(
+        "material M E=210E9 G=81E9 nu=0.3 rho=78500\n"
+        "section S A=0.01 I_yy=1E-4 I_zz=1E-4 I_T=1E-5\n"
+        "node N1 x=0 z=0\nnode N2 x=8 z=0\nbeam B1 N1 N2 material=M section=S\n"
+        "support N1 DX=true DZ=true RY=false\n"
+        f"load node N2 direction=FX value=1000 case=default\n{more}"
+    )
+    window._live_signature_pending = window.script_editor.toPlainText()
+    window._start_live_calculation()
+    for _ in range(300):
+        process = window._live_process
+        if process.state() == QProcess.ProcessState.NotRunning:
+            qapp.processEvents()
+            if window._live_process is process:
+                break
+        process.waitForFinished(100)
+        qapp.processEvents()
+    output = Path(window._live_temp_directory.name, "live.out")
+    text = output.read_text(encoding="utf-8")
+    assert ("Analytical solution" in text) == analytic
+    assert bool(window._results) == bool(more)
+    if not more:
+        assert "can move freely" in window.statusBar().currentMessage()
+    window.script_editor.document().setModified(False)
     window.close()
 
 

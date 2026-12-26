@@ -65,6 +65,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
 2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
+2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
 -->
 
 # MyFEM
@@ -514,8 +515,9 @@ folder and the place of each program.
   utilization, and what was not checked.
 * **Extensions > EC2 > Determine reinforcement** (ConDim and INCA2 too) designs the concrete beams
   and shows the required reinforcement as a diagram and a table.
-* **IQ100** is chosen in **Settings > Preferences > Solver**. The live calculation still uses
-  PyNite, because IQ100 takes several seconds. What IQ100 does not support, such as envelopes,
+* **IQ100** is chosen in **Settings > Preferences > Solver**. IQ100 takes
+  several seconds, so the live calculation uses the analytical solver, or PyNite for models that it
+  cannot calculate. What IQ100 does not support, such as envelopes,
   gives an error.
 * **Get...** in **Settings > Extensions** opens the download page of INCA2.
 

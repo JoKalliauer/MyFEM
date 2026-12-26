@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
@@ -1002,7 +1003,9 @@ class MainWindow(QMainWindow):
         self._live_calculation_timer = QTimer(self)
         self._live_calculation_timer.setSingleShot(True)
         self._live_calculation_timer.setInterval(600)
-        self._live_calculation_timer.timeout.connect(self._start_live_calculation)
+        self._live_calculation_timer.timeout.connect(
+            lambda: self._start_live_calculation()
+        )
         self._live_process: QProcess | None = None
         self._live_temp_directory: tempfile.TemporaryDirectory[str] | None = None
         self._live_signature_pending: str | None = None
@@ -1219,7 +1222,12 @@ class MainWindow(QMainWindow):
             self._live_signature_pending = self.script_editor.toPlainText()
             self._live_calculation_timer.start()
 
-    def _start_live_calculation(self) -> None:
+    def _start_live_calculation(self, solver: str | None = None) -> None:
+        """Calculate the current model in the background, by default like Calculate.
+
+        IQ 100 would take too long after each change, so the analytical solver takes
+        its place, and PyNite does if that solver cannot calculate the model.
+        """
         signature = self._live_signature_pending
         if signature is None:
             return
@@ -1258,22 +1266,26 @@ class MainWindow(QMainWindow):
             write_model(script_path, model_path)
         except OSError, TypeError, ValueError:
             return
+        replaces_iq100 = solver is None and self._user_config.solver == "iq100"
+        if solver is None:
+            solver = "analytic" if replaces_iq100 else self._user_config.solver
         try:
-            # IQ 100 would take too long after each change.
-            solver = self._user_config.solver
             generate_python_script(
                 model_path,
                 python_path,
                 output_path,
-                "pynite" if solver == "iq100" else solver,
+                solver,
                 self._user_config.refinement,
             )
         except OSError, TypeError, ValueError:
+            if replaces_iq100:
+                self._start_live_calculation("pynite")
             return
 
         process = QProcess(self)
         process.setProperty("signature", signature)
         process.setProperty("output_path", str(output_path))
+        process.setProperty("replaces_iq100", replaces_iq100)
         process.finished.connect(self._live_calculation_finished)
         process.errorOccurred.connect(self._live_calculation_failed)
         self._live_process = process
@@ -1295,6 +1307,10 @@ class MainWindow(QMainWindow):
         if process is not self._live_process:
             return
         if exit_code != 0:
+            if process.property("replaces_iq100"):
+                # PyNite can calculate more, and shows how unstable structures move.
+                self._start_live_calculation("pynite")
+                return
             text = "Live calculation failed."
             with contextlib.suppress(OSError, ValueError):
                 motions = read_motions(Path(str(process.property("output_path"))))
