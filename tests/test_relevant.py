@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Checks the load combinations that are selected for second-order theory
+# 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 
 """Selection of the relevant load combinations for second-order theory."""
 
@@ -135,3 +136,38 @@ def test_temperature_cannot_be_exported(tmp_path: Path) -> None:
     commands = f"{SPATIAL}envelope E G=1 T=0..1\n"
     with pytest.raises(ValueError, match="first-order"):
         relevant_script(commands, _run(tmp_path, commands))
+
+
+def test_the_other_sway_direction_is_selected(tmp_path: Path) -> None:
+    """Beams can have their extremes where the whole structure has none."""
+    frame = (
+        "material M E=210E9 G=81E9 nu=0.3 rho=0\n"
+        "section S A=0.01 I_yy=1E-4 I_zz=1E-4 I_T=1E-5\n"
+        "node A x=0 z=0\nnode B x=0 z=-4\nnode C x=6 z=-4\nnode D x=6 z=0\n"
+        "beam AB A B\nbeam BC B C\nbeam CD C D\n"
+        "support A DX=true DZ=true RY=false\nsupport D DX=true DZ=true RY=false\n"
+        "load node B direction=FX value=20000 case=W1\n"
+        "load node C direction=FX value=-15000 case=W2\n"
+        "load node B direction=FZ value=50000 case=G\n"
+        "load node C direction=FZ value=50000 case=G\n"
+    )
+    envelope = f"{frame}envelope E G=1 W1|W2=0..1\n"
+    sways = "combination L G=1 W2=1\ncombination R G=1 W1=1\ncombination N G=1\n"
+    for commands in (envelope, frame + sways):
+        results = _run(tmp_path, commands)
+        script, _ = relevant_script(commands, results)
+        linear = _run(tmp_path, script.replace("order=2", "order=1"))
+        for beam in ("AB", "BC", "CD"):
+            for force in ("N", "Vz", "My"):
+                wanted = [
+                    choose(r.extremes[beam][force][side] for r in results.values())
+                    for side, choose in enumerate((max, min))
+                ]
+                found = [
+                    choose(r.extremes[beam][force][side] for r in linear.values())
+                    for side, choose in enumerate((max, min))
+                ]
+                # A combination without a force is not governing.
+                for value, limit in zip(found, wanted, strict=True):
+                    if abs(limit) >= 0.01:
+                        assert value == pytest.approx(limit, abs=0.011), (beam, force)

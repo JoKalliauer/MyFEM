@@ -4,6 +4,7 @@
 Last Changes:
 2026-12-25 05:37 CET: Claude Opus 5.6: Documented envelopes
 2026-12-25 07:50 CET: Claude Opus 5.6: Documented governing loads
+2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 )
 
 # `envelope`
@@ -38,8 +39,8 @@ needs no [`combination`](combination.md).
 
 ## Governing loads
 
-The result file lists which loads give the extreme values of the structure and of each cross
-section. `T@56` is the train `T` at position number 56:
+The result file lists which loads give the extreme values of the structure, of each cross
+section, and of each beam. `T@56` is the train `T` at position number 56:
 
 ```text
 largest My: 3850.83 kNm in beam B2 at 12.5 m; loads: {"G": 1.35, "Q2": 1.35, "T@56": 1.35}

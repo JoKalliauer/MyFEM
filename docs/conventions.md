@@ -23,6 +23,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
+2026-12-26 19:40 CET: Claude Opus 5.6: Explains the direction of V in second-order theory
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -125,6 +126,13 @@ moment in both views: `My` in the x-z view (z down) and `Mz` in the x-y view
 (y up). It follows that `Vz = dMy/dx` and `Vy = -dMz/dx`. PyNite itself uses the
 opposite signs, except for `My`. The result file lists the local axes of each
 beam.
+
+With second-order theory (`order=2`), `N` and `V` still refer to the **undeformed** beam axis.
+`V` is then constant between loads, but `Vz = dMy/dx` and `Vy = -dMz/dx` no longer hold, because
+the axial force times the slope of the deflection line also changes the moment. The slope of
+the moment is the shear force across the **deformed** axis. IQ 100 shows this one. It acts in
+the cross section, so use it to check the shear resistance if the sway is large. In an IQ 100
+example with slender columns, it was 79 kN instead of `V` = 56 kN.
 
 Influence lines use the same signs. A reaction acts on the structure, so a
 downward load gives a negative `FZ` reaction in the x-z view.

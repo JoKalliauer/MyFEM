@@ -48,6 +48,7 @@
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Iterates axial forces in second-order theory and corrects moments behind loads
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
+# 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -2518,8 +2519,8 @@ def _print_governing_loads(
         groups.setdefault(section, []).append((beam, places, values))
     everything = [item for items in groups.values() for item in items]
 
-    def show(label: str, items: list, weights: list[tuple], positive: bool) -> None:
-        """Search the largest sum of the forces, each multiplied by its weight."""
+    def found(label: str, items: list, weights: list[tuple], positive: bool) -> tuple:
+        """Return the largest sum of the weighted forces: its share and its line."""
         best = None
         for beam, places, values in items:
             for weight in weights:
@@ -2538,9 +2539,9 @@ def _print_governing_loads(
         size, beam, position, factors, weight = best
         kind, unit = ("force", "kN") if np.any(weight[:3]) else ("moment", "kNm")
         if abs(size) <= 1e-6 * scales[kind] or (positive and size < 0):
-            return
+            return 0.0, ""
         value = -size if label.startswith("smallest") else size
-        print(
+        return abs(size) / scales[kind], (
             f"{label}: {_format_result(value, scales[kind])} {unit} in beam {beam['id']} "
             f"at {position:.4g} m; loads: {json.dumps(factors, ensure_ascii=False)}"
         )
@@ -2552,10 +2553,10 @@ def _print_governing_loads(
         angles = np.arange(36) * np.pi / 18
         return [np.cos(a) * axes[first] + np.sin(a) * axes[first + 1] for a in angles]
 
-    print("--- Governing loads ---")
+    lines = []
     for name, axis in zip(names, axes):
-        show(f"largest {name}", everything, [axis], False)
-        show(f"smallest {name}", everything, [-axis], False)
+        lines.append(found(f"largest {name}", everything, [axis], False))
+        lines.append(found(f"smallest {name}", everything, [-axis], False))
     tension = _axial_sign() * axes[0]
     for text, weights in (
         ("largest resultant moment", around(4)),
@@ -2565,7 +2566,19 @@ def _print_governing_loads(
         ("largest torsion", [axes[3], -axes[3]]),
     ):
         for section, items in groups.items():
-            show(f"{text} of section {section}", items, weights, True)
+            lines.append(found(f"{text} of section {section}", items, weights, True))
+    # A beam can need other loads than the whole structure, such as sway to its side.
+    of_beams = [
+        found(f"{text} {name} of beam {item[0]['id']}", [item], [sign * axis], False)
+        for item in everything
+        for name, axis in zip(names, axes)
+        for text, sign in (("largest", 1), ("smallest", -1))
+    ]
+    lines += sorted(of_beams, key=lambda line: -line[0])
+    print("--- Governing loads ---")
+    for _, line in lines:
+        if line:
+            print(line)
 
 
 class _History:

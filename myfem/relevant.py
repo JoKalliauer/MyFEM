@@ -10,11 +10,14 @@
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Leaves out natural frequencies
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 
 """Reduce a model to the load combinations that matter for second-order theory.
 
 First-order results show which loads give the extreme internal forces. Only these
 combinations are then calculated with second-order theory.
+Each beam counts, because a frame that sways to its other side can have smaller extremes
+than the whole structure and still govern some of its beams.
 """
 
 import math
@@ -156,8 +159,10 @@ def _distinct(
 def _selection_notes(source: str, count: int, left: list[str]) -> list[str]:
     notes = [f"Selected {count} combinations from {source}."]
     if left:
+        more = f"; and {len(left) - _LISTED} more" if len(left) > _LISTED else ""
         notes.append(
-            f"Left out, because the limit is {MAX_RELEVANT}: {'; '.join(left)}"
+            f"Left out, because the limit is {MAX_RELEVANT}: "
+            f"{'; '.join(left[:_LISTED])}{more}"
         )
     return notes
 
@@ -216,7 +221,7 @@ def _governing_combinations(
     def add(label: str, unit: str, values: dict[str, float], sign: int = 1) -> None:
         name = max(values, key=lambda name: sign * values[name])
         if abs(values[name]) >= 0.01:
-            size = values[name] if label.count(" ") == 1 else abs(values[name])
+            size = values[name] if " of section " not in label else abs(values[name])
             value = f"{size:.2f} {unit}"
             found.append(GoverningLoads(label, value, {name: 1.0}))
 
@@ -265,7 +270,21 @@ def _governing_combinations(
         largest, smallest = (extreme("T", beams, side) for side in (0, 1))
         torsion = {name: max(largest[name], -smallest[name]) for name in results}
         add(f"largest torsion of section {section}", "kNm", torsion)
-    return found
+    # A beam can need other loads than the whole structure, such as sway to its side.
+    count, shares = len(found), []
+    for name in _FORCES:
+        unit = "kN" if name in ("N", "Vy", "Vz") else "kNm"
+        for text, side in (("largest", 0), ("smallest", 1)):
+            values = {beam: extreme(name, [beam], side) for beam in everything}
+            size = max(abs(v) for row in values.values() for v in row.values())
+            for beam, row in values.items():
+                before = len(found)
+                sign = -1 if side else 1
+                add(f"{text} {name} of beam {beam}", unit, row, sign)
+                if len(found) > before:
+                    shares.append(abs(max(sign * v for v in row.values())) / size)
+    order = sorted(range(len(shares)), key=lambda index: -shares[index])
+    return found[:count] + [found[count + index] for index in order]
 
 
 def _extreme_combinations(results: Results) -> set[str]:

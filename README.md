@@ -61,6 +61,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
+2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 -->
 
 # MyFEM
@@ -584,15 +585,17 @@ file with `analysis order=2`:
   [`envelope`](./docs/mfs/envelope.md), or from the combinations if there is no envelope. The
   order is: the largest and smallest `N`, `Vy`, `Vz`, `T`, `My`, and `Mz` of the structure, then
   for each cross section the largest resultant moment `sqrt(My² + Mz²)`, compression, tension,
-  resultant shear force, and torsion. A position of a train becomes a load case.
+  resultant shear force, and torsion, and then the largest and smallest internal forces of each
+  beam, the highest first. A position of a train becomes a load case.
 * With second-order theory, MyFEM removes all combinations that are nowhere extreme.
 
 Comments in the new file say why each combination of an envelope was selected and what was left
 out. Second-order theory can make other combinations govern, so leave a margin or compare with
 more of them. Temperature and prestress need first-order theory and prevent the export.
 
-In an IQ 100 example with eight such loads, 5 selected combinations gave the same largest
-moments and axial forces as all 256; the shear force differed by 0.3 %.
+In an IQ 100 example with eight such loads, 10 selected combinations gave the same largest and
+smallest `N`, `V`, and `M` of every beam as all 256. Between the places of these extremes, the
+envelope of all combinations can be wider.
 
 ## IQ 100 export
 
