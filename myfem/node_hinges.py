@@ -8,6 +8,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Releases all beams at hinged nodes and shares nodal moments
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Warns about nodes that lie on a beam
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Connects beams only at their ends, like the analytical solver
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Nodes that connect all their beams by a hinge.
 
@@ -145,12 +146,34 @@ def with_node_hinges(
             for beam, key in takers
         ]
     nodes = [
-        {**node, "held_rotations": free[node["id"]]}
+        {**node, "held_directions": free[node["id"]]}
         if hold_nodes and node["id"] in hinged
         else node
         for node in data["nodes"]
     ]
     return {**data, "nodes": nodes, "beams": beams, "loads": loads}
+
+
+def has_held_plane(data: dict[str, object]) -> bool:
+    """Return whether all nodes are held out of the plane, as in IQ 100."""
+    return "signs" in data.get("conventions", {}) and is_planar(data, "xy")
+
+
+def with_held_plane(data: dict[str, object]) -> dict[str, object]:
+    """Hold all nodes of ``model IQ100`` out of its plane: DZ, RX, and RY.
+
+    IQ 100 calculates plane frames, so the other solvers do the same. If a node,
+    support, or load leaves the plane, the model stays as it is.
+    """
+    if not has_held_plane(data):
+        return data
+    springs = {s["node"]: s.get("springs", {}) for s in data["supports"]}
+    nodes = []
+    for node in data["nodes"]:
+        held = {*node.get("held_directions", []), "DZ", "RX", "RY"}
+        held -= springs.get(node["id"], {}).keys()
+        nodes.append({**node, "held_directions": sorted(held)})
+    return {**data, "nodes": nodes}
 
 
 def _check_torque(data: dict[str, object], hinged: set[str]) -> None:

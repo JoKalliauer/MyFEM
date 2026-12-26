@@ -19,6 +19,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Dates hinged nodes as 0.3.2026-12-25_03-15
 # 2026-12-25 05:16 CET: Claude Opus 5.6: Dates the bedding along local axes as 0.3.2026-12-25_05-16
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Dates varying cross sections as 0.3.2026-12-25_05-25
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Shared MyFEM application and model-format version handling."""
 
@@ -27,7 +28,7 @@ from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
 # Version of the model format and of MyFEM itself; pyproject.toml has the same one.
-FORMAT_VERSION = "0.3.2026-12-26_20-03"
+FORMAT_VERSION = "0.3.2026-12-27_00-19"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"

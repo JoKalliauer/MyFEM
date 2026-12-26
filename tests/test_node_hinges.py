@@ -6,9 +6,11 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Tests hinged nodes in the solver, the script, and the GUI
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Tests of nodes that connect all their beams by a hinge."""
 
+import json
 import math
 from pathlib import Path
 
@@ -328,3 +330,52 @@ def test_node_dialog_keeps_and_changes_the_hinge(
     window.add_node()
     assert checks == [True, True, False]
     assert compile_commands(window.script_editor.toPlainText())["nodes"][-1]["hinge"]
+
+
+_SIDEWAYS = """
+material S E=210E9 G=81E9 nu=0.3 rho=78500
+section Q A=0.01 I_yy=2E-5 I_zz=2E-4 I_T=1E-6
+node A x=0 y=0
+node B x=0 y=4
+node C x=0 y=8
+beam AB A B material=S section=Q
+beam BC B C material=S section=Q
+support A DX=true DY=true RZ=true
+load node C direction=FX value=1000 case=default
+"""
+
+
+@pytest.mark.parametrize("solver", ["pynite", "analytic"])
+def test_model_iq100_is_held_out_of_its_plane(tmp_path: Path, solver: str) -> None:
+    def calculate(declaration: str, load: float, more: str = "") -> str:
+        files = [tmp_path / f"model.{end}" for end in ("json", "py", "out")]
+        commands = (
+            f"{declaration}{_SIDEWAYS}analysis order=2 solver={solver}\n{more}"
+            f"load node C direction=FY value={-load} case=default\n"
+        )
+        files[0].write_text(json.dumps(compile_commands(commands)), encoding="utf-8")
+        generate_and_run(*files)
+        return files[2].read_text(encoding="utf-8")
+
+    def critical(inertia: float, length: float) -> float:
+        return math.pi**2 * 210e9 * inertia / length**2
+
+    # Sideways, the column buckles as a cantilever, or between its held nodes.
+    assert critical(2e-5, 16) < 400e3 < critical(2e-4, 16) < critical(2e-5, 2)
+    with pytest.raises(CalculationError, match="critical"):
+        calculate(_XY, 400e3)
+    text = calculate("model IQ100", 400e3)
+    # Only the support of the user has reactions.
+    reactions = text.split("Support reactions ---")[1].split("---")[0]
+    assert [line[:2] for line in reactions.strip().splitlines()] == ["A:"]
+    extremes = read_beam_results(tmp_path / "model.out", "xy")["SLS"].extremes
+    k = math.sqrt(400e3 / (210e9 * 2e-4))
+    moments = [abs(value) for beam in extremes.values() for value in beam["Mz"]]
+    assert max(moments) == pytest.approx(math.tan(8 * k) / k, rel=1e-3)
+
+    # In the plane, it still buckles, and an explicit support switches this off.
+    with pytest.raises(CalculationError, match="critical"):
+        calculate("model IQ100", 1.01 * critical(2e-4, 16))
+    free = "support B " + " ".join(f"{d}{a}=false" for d in "DR" for a in "XYZ") + "\n"
+    with pytest.raises(CalculationError, match="critical"):
+        calculate("model IQ100", 400e3, free)

@@ -12,6 +12,7 @@
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds springs at beam ends, jumps, and the moment of the axial force at sliding ends
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 # 2026-12-26 20:59 CET: Claude Opus 5.6: Solves the transcendental equations of second-order axial forces with Newton's method
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -302,7 +303,7 @@ class Frame:
                     elif support[dof]:
                         moved = support.get("displacements", {}).get(dof, 0.0)
                         self.known[first + index] = moved
-            for dof in node.get("held_rotations", []):
+            for dof in node.get("held_directions", []):
                 self.known.setdefault(first + GLOBAL_DOFS.index(dof), 0.0)
             self._node_maps[node["id"]] = {
                 first + index: turn[:, index] for index in range(6)

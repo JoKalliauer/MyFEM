@@ -53,6 +53,7 @@
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals, and accepts axial forces that only vary by rounding errors
 # 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -77,6 +78,7 @@ from myfem.envelopes import (
 from myfem.node_hinges import (
     hinge_warnings,
     touching_node_warnings,
+    with_held_plane,
     with_node_hinges,
 )
 from myfem.section_shapes import section_warnings
@@ -1409,9 +1411,10 @@ def build_model(
         model.nodes[support["node"]].is_turned = False
         for direction, value in support.get("displacements", {}).items():
             model.def_node_disp(support["node"], direction, value)
-    # No beam holds the rotation of a hinged node (see its beam releases).
+    # No beam holds the rotation of a hinged node (see its beam releases), and
+    # model IQ100 is held out of its plane.
     for node in MODEL_DATA["nodes"]:
-        for direction in node.get("held_rotations", []):
+        for direction in node.get("held_directions", []):
             setattr(model.nodes[node["id"]], f"support_{direction}", True)
 
     _add_inner_nodes(model, subdivided, fractions or {})
@@ -2856,7 +2859,7 @@ class _History:
                 if abs(value) <= 1e-9 * largest:
                     continue
                 direction = ("F" if dof[0] == "D" else "M") + dof[1]
-                if dof in nodes[node].get("held_rotations", []):
+                if dof in nodes[node].get("held_directions", []):
                     raise RuntimeError(
                         f"Stage {stage}: node {node} is a hinge after the removal, so "
                         f"nothing carries its moment {direction}"
@@ -4901,7 +4904,8 @@ def generate_python_script(
     warnings += stage_warnings(data)
     warnings += touching_node_warnings(data)
     data = with_stage_models(data)
-    data = with_section_tables(with_node_hinges(with_true_lengths(data)))
+    data = with_held_plane(with_node_hinges(with_true_lengths(data)))
+    data = with_section_tables(data)
     data = with_train_positions(data)
 
     now = datetime.now().astimezone()

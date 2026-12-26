@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-26 11:49 CET: Claude Opus 5.6: Checks construction stages and divides a model into them
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 
 """Construction stages: a structure that is built, propped, and loaded step by step.
 
@@ -16,7 +17,7 @@ leaves its forces to the rest of the structure. Both solvers get the same models
 the changes from ``with_stage_models``.
 """
 
-from myfem.node_hinges import with_node_hinges
+from myfem.node_hinges import with_held_plane, with_node_hinges
 from myfem.structural_options import (
     AXIAL_FLAGS,
     analysis_order,
@@ -253,7 +254,7 @@ def with_stage_models(data: dict[str, object]) -> dict[str, object]:
         result.append(
             {
                 "id": stage["id"],
-                "model": with_section_tables(with_node_hinges(model)),
+                "model": with_section_tables(with_held_plane(with_node_hinges(model))),
                 "removed_beams": sorted(old_beams - names),
                 "removed_supports": sorted(old_supports - held),
             }
@@ -372,7 +373,7 @@ def release_loads(
             if abs(value) <= 1e-9 * largest:
                 continue
             turn = direction.replace("M", "R")
-            if turn in nodes[node].get("held_rotations", []):
+            if turn in nodes[node].get("held_directions", []):
                 raise ValueError(
                     f"Stage {stage}: node {node} is a hinge after the removal, so "
                     f"nothing carries its moment {direction}"

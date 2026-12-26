@@ -21,6 +21,7 @@ Last Changes:
 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 )
 
 # MyFEM JSON Manual
@@ -50,7 +51,7 @@ MyFEM JSON files use UTF-8, SI units, and one top-level object. `.mfs` scripts a
 | `envelopes` | array | no | [envelopes](envelopes.md) |
 | `stages` | array | no | [stages](stages.md) |
 | `trains` | array | no | [trains](envelopes.md) |
-| `conventions` | object `{"axial": "tension"}` or `"compression"`; optionally `"shear_drawing": "axes"` or `"signs": "IQ100"` | no, default tension is positive | [convention](../mfs/convention.md), [model](../mfs/model.md) |
+| `conventions` | object `{"axial": "tension"}` or `"compression"`; optionally `"shear_drawing": "axes"` or `"signs": "IQ100"` | no, default tension is positive | [convention](../mfs/convention.md), [model](../mfs/model.md#iq100): `signs` also holds a plane model out of its plane |
 | `design` | object | no | [design](design.md) |
 | `background` | object `{"file": "plan.png", "x": 0, "z": -6, "width": 12, "opacity": 0.5}` | no | [background](../mfs/background.md) |
 

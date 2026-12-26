@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 # 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is chosen
 # 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 # 2026-12-26 21:44 CET: Claude Opus 5.6: Uses the analytical solver for live calculations if IQ 100 is chosen
@@ -240,7 +241,7 @@ from myfem.intersect import intersect_beams
 from myfem.iq100_export import file_names as combination_file_names
 from myfem.iq100_export import held_in_plane, iq100_file
 from myfem.iq100_import import iq100_commands
-from myfem.node_hinges import hinge_warnings
+from myfem.node_hinges import has_held_plane, hinge_warnings
 from myfem.pynite_export import (
     REFINEMENTS,
     CalculationError,
@@ -1374,6 +1375,8 @@ class MainWindow(QMainWindow):
             note = self._hidden_forces_note()
             if self._live_in_plane:
                 note += " Like IQ 100, without buckling out of the plane."
+            elif has_held_plane(model):
+                note += " Like in IQ 100, all nodes are held out of the plane."
             self.statusBar().showMessage(f"Live calculation complete. {note}", 5000)
 
     def _add_canvas_node(self, x: float, coordinate: float) -> None:

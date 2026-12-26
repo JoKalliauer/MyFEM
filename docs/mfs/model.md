@@ -13,6 +13,7 @@ Last Changes:
 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 2026-12-26 19:40 CET: Claude Opus 5.6: Explains the direction of V in second-order theory
 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
+2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 )
 
 # `model`
@@ -85,6 +86,12 @@ not read `.rzf` files.
 | shear force, called `Q` | sign of IQ 100; positive values are drawn opposite the reference fiber |
 | bending moment `M` | positive if it stretches the reference fiber, drawn on that side |
 | result buttons | `N`, `Q`, `M` |
+
+IQ 100 is a plane program. So every solver holds all nodes of `model IQ100` out of the plane, as if each
+had `DZ=true RX=true RY=true`. A frame cannot sway or tip sideways then; between its nodes, a beam
+can still buckle sideways with PyNite and the analytical solver. If a node, support, or load leaves
+the plane, such as a support with `DZ=false`, nothing is held. For a check out of the plane, use
+`model 2D x=right y=up` and enter the real supports.
 
 Only the diagrams in the GUI have the signs of IQ 100. The result file keeps the signs of
 [MyFEM](../conventions.md#internal-forces-and-influence-lines): for a beam from left to right,
