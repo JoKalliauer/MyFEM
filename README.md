@@ -53,6 +53,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 -->
 
 # MyFEM
@@ -101,7 +102,7 @@ There are three separate solvers, chosen in **Settings > Preferences > Solver**:
 * **PyNite** is the default. It uses finite elements.
 * The [analytical solver](./docs/mfs/analysis.md#analytical-solver) of MyFEM needs no finite
   elements and writes the formulas of the internal forces.
-* **IQ100** calculates plane frames through an [extension](#extensions-for-other-programs), which
+* **IQ100** calculates plane frames through an [extension](#extensions), which
   is available upon request. It needs Windows and an installed IQ100.
 
 ## Installation
@@ -222,8 +223,9 @@ between first- and second-order theory. **Analysis > Buckling analysis** calcula
 critical load factors, buckling shapes, and buckling lengths, including lateral-torsional
 buckling; choose the displayed shape in the toolbar. **Analysis > Imperfections**
 adds [sway, bow, or buckling-shape imperfections](./docs/mfs/imperfection.md). See the [`analysis` manual](./docs/mfs/analysis.md) for the limits.
-**Analysis > Design checks (EC3, EC5)** checks [steel by EN 1993-1-1 and timber by EN 1995-1-1](./docs/mfs/design.md),
-cross sections and stability, compares normal stresses with `f_y`, and deflections with a limit such as L/300.
+**Analysis > Stresses and deflections** compares [normal stresses](./docs/mfs/design.md) with `f_y`,
+and deflections with a limit such as L/300. The design by EN 1992 to EN 1995 needs an
+[extension](#extensions).
 
 Loads can also be [temperature changes and prestress](./docs/mfs/load.md#load-temperature),
 and beams can have an [elastic bedding](./docs/mfs/beam.md#elastic-bedding) or a
@@ -457,35 +459,47 @@ forces at the same place. Forces that are zero everywhere are left out.
 * Buckling lengths are 0. MyFEM calculates them with the
   [buckling analysis](docs/mfs/analysis.md#buckling-lengths); enter them in ConDim.
 
-## Extensions for other programs
+## Extensions
 
-The folder `MyFEM-extensions` is not part of this repository. Its extensions control other
-programs, so they work only on Windows, and each program has to be installed there. MyFEM looks
-for the folder next to its own one. **Settings > Extensions** sets another folder and the place of
-each program.
+The folder `MyFEM-extensions` is not part of this repository; the extensions are available upon
+request. MyFEM looks for the folder next to its own one. **Settings > Extensions** sets another
+folder and the place of each program.
 
-* **IQ100**, chosen in **Settings > Preferences > Solver**, calculates plane frames. The live
-  calculation still uses PyNite, because IQ100 takes several seconds. What IQ100 does not support,
-  such as envelopes, gives an error.
-* **Extensions > ConDim** and **Extensions > INCA2 > Determine reinforcement** design the concrete
-  beams and show the required reinforcement as a diagram and a table. ConDim also designs the
-  stirrups, INCA2 also bending about both axes and polygons.
-* **INCA2** also gives the [crack widths](#crack-widths). It is freeware: **Get...** in
-  **Settings > Extensions** opens its download page.
+| Extension | Purpose | Needs |
+|---|---|---|
+| **EC2** | bars, stirrups, and [crack widths](#crack-widths) of concrete by EN 1992-1-1 | nothing else |
+| **EC3** | cross sections and stability of steel by EN 1993-1-1 | nothing else |
+| **EC4** | steel beams with a concrete slab by EN 1994-1-1 | nothing else |
+| **EC5** | cross sections and stability of timber by EN 1995-1-1 | nothing else |
+| **ConDim** | bars and stirrups of concrete | Windows, ConDim |
+| **INCA2** | bars of concrete, also for bending about both axes and polygons, and [crack widths](#crack-widths) | Windows, INCA2 (freeware) |
+| **IQ100** | solver for plane frames | Windows, IQ100 |
 
-Only a few places are designed, because each one takes time: both ends of the beam, the largest
-moment, and the places with the forces that the exports use. For a simple beam with a uniform
-load, these are both ends and the middle. The dashed lines between them are no design. At each
-place, all load combinations count, but not the limits of envelopes. Smallest reinforcement (in
-INCA2), the shift of the tensile force, anchorage, and deflections are not included.
+* **National Annex**: EC2 to EC5 and the crack widths of INCA2 use the recommended values of the
+  base documents, or the National Annex of Germany or Austria. The choice is saved with the
+  model as [`design options annex=`](docs/mfs/design.md#settings-for-extensions).
+* **Extensions > EC3 > Design checks** (EC4 and EC5 too) shows all checks sorted by their
+  utilization, and what was not checked.
+* **Extensions > EC2 > Determine reinforcement** (ConDim and INCA2 too) designs the concrete beams
+  and shows the required reinforcement as a diagram and a table.
+* **IQ100** is chosen in **Settings > Preferences > Solver**. The live calculation still uses
+  PyNite, because IQ100 takes several seconds. What IQ100 does not support, such as envelopes,
+  gives an error.
+* **Get...** in **Settings > Extensions** opens the download page of INCA2.
+
+Reinforcement is designed only at a few places: both ends of the beam, the largest moment, and
+the places with the forces that the exports use. For a simple beam with a uniform load, these are
+both ends and the middle. The dashed lines between them are no design. At each place, all load
+combinations count, but not the limits of envelopes. Smallest reinforcement (in INCA2), the shift
+of the tensile force, anchorage, and deflections are not included.
 The design must be verified by a qualified person.
 
 An extension is a subfolder with a file `extension.toml`, described in
-[extensions.py](myfem/extensions.py).
+[extensions.py](myfem/extensions.py). Everybody can write one.
 
 ### Crack widths
 
-With INCA2, MyFEM calculates crack widths directly by EN 1992-1-1, 7.3.4. The dialog asks for
+EC2 and INCA2 calculate crack widths directly by EN 1992-1-1, 7.3.4. The dialog asks for
 
 * the **combination**: EN 1992-1-1 uses the quasi-permanent one for reinforced concrete. MyFEM
   proposes the quasi-permanent combinations `QP` of EN 1990, otherwise all combinations without
@@ -493,12 +507,10 @@ With INCA2, MyFEM calculates crack widths directly by EN 1992-1-1, 7.3.4. The di
 * the **bar diameter**, and the **existing bars**: as many whole bars as required, a spacing, or
   an area. Spacing and area apply to both sides of all beams, even if more is required.
 
-INCA2 calculates the strains of the cracked section with elastic materials, without tension in
-the concrete and without creep. The equations are in [crack_width.py](myfem/crack_width.py), with
-the recommended values `k3 = 3.4` and `k4 = 0.425`, long-term load (`kt = 0.4`), and ribbed bars.
-**National Annexes can have other values.** The cover is the edge distance minus half the diameter,
-and all bars of a side are in one row. There is no crack width for circles, bending about both
-axes, and an inclined neutral axis; the table names the reason.
+The strains are those of the cracked section with elastic materials, without tension in the
+concrete and without creep, for long-term load (`kt = 0.4`) and ribbed bars. The cover is the edge
+distance minus half the diameter, and all bars of a side are in one row. There is no crack width
+for circles, bending about both axes, and an inclined neutral axis; the table names the reason.
 
 ## INCA2 export
 

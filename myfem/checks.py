@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:34 CET: Claude Opus 5.6: Checks normal stresses and deflections
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Checks of the results: normal stresses of beams and deflections of members.
 
@@ -13,10 +14,12 @@ Stresses are in N/mm², deflections in mm. Tension is positive. The checks use t
 internal forces at the sampled places of the ``.out`` file and at their extremes.
 """
 
+import json
 import math
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from itertools import product
+from pathlib import Path
 
 from myfem.beam_results import CombinationResult
 from myfem.condim_export import Forces, placed_states
@@ -44,6 +47,23 @@ class Check:
     limit: str = ""
     utilization: float | None = None
     note: str = ""
+
+
+def write_checks(path: Path, checks: list[Check], notes: list[str]) -> None:
+    """Save the checks of an extension for MyFEM, and what the user has to know."""
+    data = {"checks": [asdict(check) for check in checks], "notes": notes}
+    text = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+    path.write_text(text + "\n", encoding="utf-8")
+
+
+def read_checks(path: Path) -> tuple[list[Check], list[str]]:
+    """Read the checks and notes of an extension."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        checks = [Check(**item) for item in data["checks"]]
+        return checks, list(map(str, data["notes"]))
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"The results of the checks are invalid: {error}") from error
 
 
 def service_combinations(model: dict[str, object]) -> tuple[str, ...]:

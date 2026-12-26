@@ -7,8 +7,9 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 21:35 CET: Claude Opus 5.6: Shows stresses and deflections with their utilization
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
-"""Table of the design checks, with the limits that they use."""
+"""Table of checks, with the limits that they use."""
 
 from collections.abc import Callable
 
@@ -30,8 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from myfem.checks import Check
-from myfem.design_options import DEFLECTION_LIMIT
-from myfem.ec5 import DURATIONS
+from myfem.design_options import ANNEXES, DEFLECTION_LIMIT, DURATIONS
 
 _COLUMNS = (
     *("Check", "Beam", "Combination", "x [m]"),
@@ -49,41 +49,39 @@ class ChecksDialog(QDialog):
         self,
         parent: QWidget | None,
         design: dict[str, object],
-        combinations: list[str],
+        combinations: list[str] | None,
         calculate: Callable[[dict[str, object]], tuple[list[Check], str]],
         timber_cases: list[str] | None = None,
+        annex: bool = False,
+        title: str = "Stresses and deflections",
     ) -> None:
-        """``timber_cases`` are the load cases of a model with timber beams."""
+        """``combinations`` are None without deflections.
+
+        ``timber_cases`` are the load cases whose duration matters for timber.
+        """
         super().__init__(parent)
         self.setObjectName("checks_dialog")
-        self.setWindowTitle("Design checks")
+        self.setWindowTitle(title)
         self._design, self._calculate = design, calculate
         self.service_class: QComboBox | None = None
         layout = QVBoxLayout(self)
         form = QFormLayout()
         layout.addLayout(form)
-        self.deflection = QDoubleSpinBox(self)
-        self.deflection.setObjectName("deflection_limit")
-        self.deflection.setDecimals(0)
-        self.deflection.setRange(1, 10_000)
-        self.deflection.setPrefix("L / ")
-        self.deflection.setValue(float(design.get("deflection", DEFLECTION_LIMIT)))
-        self.deflection.setToolTip("Members with one free end use twice their length.")
-        form.addRow("Largest deflection:", self.deflection)
-        self.service = QComboBox(self)
-        self.service.setObjectName("service_combinations")
-        self.service.addItem("Automatic", [])
-        chosen = list(design.get("service", []))
-        if len(chosen) > 1:
-            self.service.addItem(", ".join(chosen), chosen)
-        for name in combinations:
-            self.service.addItem(name, [name])
-        self.service.setCurrentIndex(max(self.service.findData(chosen), 0))
-        self.service.setToolTip(
-            "Automatic: the characteristic combinations CH, or else all without a "
-            "factor above 1."
-        )
-        form.addRow("Combinations for deflections:", self.service)
+        self.deflection: QDoubleSpinBox | None = None
+        if combinations is not None:
+            self._add_deflection_fields(form, combinations)
+        self.annex: QComboBox | None = None
+        if annex:
+            self.annex = QComboBox(self)
+            self.annex.setObjectName("annex")
+            for key, name in ANNEXES.items():
+                self.annex.addItem(
+                    name if key != "EN" else "None, recommended values", key
+                )
+            chosen = self.annex.findData(design.get("annex", "EN"))
+            self.annex.setCurrentIndex(max(chosen, 0))
+            self.annex.currentIndexChanged.connect(self._update)
+            form.addRow("National Annex:", self.annex)
         self._durations = dict(design.get("durations", {}))
         if timber_cases is not None:
             self._add_timber_fields(form, timber_cases)
@@ -102,17 +100,21 @@ class ChecksDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.resize(1000, 640)
-        self.deflection.valueChanged.connect(self._update)
-        self.service.currentIndexChanged.connect(self._update)
         self._update()
 
     def design(self) -> dict[str, object]:
         """Return the settings; values that the script never had stay out of it."""
-        result = {k: v for k, v in self._design.items() if k != "service"}
-        if "deflection" in result or self.deflection.value() != DEFLECTION_LIMIT:
-            result["deflection"] = self.deflection.value()
-        if chosen := self.service.currentData():
-            result["service"] = chosen
+        result = dict(self._design)
+        if self.deflection is not None:
+            result.pop("service", None)
+            if "deflection" in result or self.deflection.value() != DEFLECTION_LIMIT:
+                result["deflection"] = self.deflection.value()
+            if chosen := self.service.currentData():
+                result["service"] = chosen
+        if self.annex is not None:
+            wanted = self.annex.currentData()
+            if "annex" in result or wanted != "EN":
+                result["annex"] = wanted
         if self.service_class is not None:
             wanted = self.service_class.currentData()
             if "service_class" in result or wanted != 1:
@@ -121,6 +123,35 @@ class ChecksDialog(QDialog):
             if self._durations:
                 result["durations"] = dict(self._durations)
         return result
+
+    def _add_deflection_fields(self, form: QFormLayout, names: list[str]) -> None:
+        """Add the settings of the deflections."""
+        self.deflection = QDoubleSpinBox(self)
+        self.deflection.setObjectName("deflection_limit")
+        self.deflection.setDecimals(0)
+        self.deflection.setRange(1, 10_000)
+        self.deflection.setPrefix("L / ")
+        self.deflection.setValue(
+            float(self._design.get("deflection", DEFLECTION_LIMIT))
+        )
+        self.deflection.setToolTip("Members with one free end use twice their length.")
+        form.addRow("Largest deflection:", self.deflection)
+        self.service = QComboBox(self)
+        self.service.setObjectName("service_combinations")
+        self.service.addItem("Automatic", [])
+        chosen = list(self._design.get("service", []))
+        if len(chosen) > 1:
+            self.service.addItem(", ".join(chosen), chosen)
+        for name in names:
+            self.service.addItem(name, [name])
+        self.service.setCurrentIndex(max(self.service.findData(chosen), 0))
+        self.service.setToolTip(
+            "Automatic: the characteristic combinations CH, or else all without a "
+            "factor above 1."
+        )
+        form.addRow("Combinations for deflections:", self.service)
+        self.deflection.valueChanged.connect(self._update)
+        self.service.currentIndexChanged.connect(self._update)
 
     def _add_timber_fields(self, form: QFormLayout, cases: list[str]) -> None:
         """Add the settings for k_mod: service class, and duration of each load case."""

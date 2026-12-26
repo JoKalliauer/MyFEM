@@ -17,6 +17,7 @@ Last Changes:
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 )
 
 # MyFEM `.mfs` Command Manual
@@ -52,7 +53,7 @@ Every numeric value can be a formula, such as `x=3*sin(pi/4)` or `z=sqrt(2)/2`:
 | [`influence`](influence.md) | Requests an influence line for a moving load |
 | [`convention`](convention.md) | Selects the sign of the axial force |
 | [`analysis`](analysis.md) | Selects first- or second-order analysis and requests buckling modes, natural frequencies, or plastic hinges |
-| [`design`](design.md) | Sets the limits of the design checks of steel, timber, and deflections, and their members |
+| [`design`](design.md) | Sets the limits of stresses and deflections, their members, and the settings of design extensions |
 | [`background`](background.md) | Shows an image behind the model |
 | [`precision`](precision.md) | Configures output precision suppression |
 

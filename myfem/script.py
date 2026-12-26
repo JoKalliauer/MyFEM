@@ -48,6 +48,7 @@
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -1685,13 +1686,17 @@ class CommandScript:
         if set(self._design) - {"members"}:
             raise ValueError("The command design options may only appear once")
         options = _required(
-            _parse_options(args[1:]), (), (*NUMBER_OPTIONS, "service", "durations")
+            _parse_options(args[1:]),
+            (),
+            (*NUMBER_OPTIONS, "annex", "service", "durations"),
         )
         if not options:
             raise ValueError("design options needs at least one option")
         for key in NUMBER_OPTIONS:
             if key in options:
                 self._design[key] = _number(options[key], key)
+        if "annex" in options:
+            self._design["annex"] = str(options["annex"])
         if "service" in options:
             text = next(token for token in args[1:] if token.startswith("service="))
             self._design["service"] = text.removeprefix("service=").split(",")

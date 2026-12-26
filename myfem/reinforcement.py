@@ -7,12 +7,13 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 18:03 CET: Claude Opus 5.6: Chooses the places of a design and reads its results
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Places at which a design program determines the reinforcement, and its results.
 
 A design program needs time for each place, so there are only a few: both ends of the
 beam, the largest bending moment, and all places whose forces the exports would use.
-The extensions for ConDim and INCA2 use them and write a JSON file for MyFEM.
+The extensions EC2, ConDim, and INCA2 use them and write a JSON file for MyFEM.
 """
 
 import json
@@ -25,6 +26,26 @@ from myfem.beam_results import CombinationResult
 from myfem.condim_export import ROUNDING, Forces, placed_states
 
 _SAME_PLACE = 1e-6
+
+
+@dataclass(frozen=True)
+class CrackInput:
+    """The bars and combinations for the crack widths.
+
+    ``spacing`` in mm or ``area`` in cm² describe the bars of each side. If both are 0,
+    there are as many whole bars as the design requires.
+    """
+
+    combinations: tuple[str, ...]
+    diameter: float = 16.0  # mm
+    spacing: float = 0.0
+    area: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.diameter <= 0 or self.spacing < 0 or self.area < 0:
+            raise ValueError(
+                "Diameter, spacing, and area of the bars must be positive."
+            )
 
 
 @dataclass(frozen=True)

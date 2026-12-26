@@ -75,6 +75,7 @@
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -176,6 +177,7 @@ from myfem.checks import (
     Check,
     deflection_checks,
     is_unfactored,
+    read_checks,
     service_combinations,
     stress_checks,
 )
@@ -194,8 +196,7 @@ from myfem.config import (
     save_user_config,
 )
 from myfem.connections import COUPLING_KEYS, ENDS
-from myfem.crack_width import CrackInput
-from myfem.design_options import with_design_options
+from myfem.design_options import ANNEXES, with_design_options
 from myfem.en1990 import count_combinations, cover_case, without_combinations
 from myfem.envelopes import envelope_warnings
 from myfem.extensions import IQ100, Extension, default_folder, find_extensions
@@ -228,14 +229,13 @@ from myfem.intersect import intersect_beams
 from myfem.iq100_export import file_names as iq100_file_names
 from myfem.iq100_export import iq100_file
 from myfem.iq100_import import iq100_commands
-from myfem.member_design import is_steel, is_timber, member_checks, used_materials
 from myfem.node_hinges import hinge_warnings
 from myfem.pynite_export import (
     CalculationError,
     generate_and_run,
     generate_python_script,
 )
-from myfem.reinforcement import read_design
+from myfem.reinforcement import CrackInput, read_design
 from myfem.relevant import MAX_VARIABLE_LOADS, relevant_script
 from myfem.ruckzuck_export import ruckzuck_text
 from myfem.script import (
@@ -356,8 +356,8 @@ _GUI_INSTRUCTIONS = (
     "choose the displayed buckling shape in the toolbar. Analysis > Imperfections adds "
     "sway, bow, or buckling-shape imperfections. Analysis > Plastic hinge analysis "
     "calculates the collapse load. Analysis > Natural frequencies calculates free "
-    "vibrations. Analysis > Design checks compares steel, "
-    "timber, and deflections with EC3, EC5, and limits. Analysis > Influence lines shows the "
+    "vibrations. Analysis > Stresses and deflections "
+    "compares both with their limits. Analysis > Influence lines shows the "
     "effect of a moving load. Analysis > Stiffness matrix shows the matrix of a beam. "
     "If the structure is a mechanism, Calculate draws how it can move. Changes "
     "are recorded in the .mfs script; press F1 there for help on the command in the "
@@ -451,25 +451,9 @@ def _checks_note(model: dict[str, object], service: tuple[str, ...]) -> str:
     notes = [f"Deflections of {', '.join(service) or 'no combination'}."]
     if is_unfactored(model):
         notes.append(
-            "No load combination has a factor above 1, so the stresses and the design "
-            "contain no load safety factors."
+            "No load combination has a factor above 1, so the stresses contain no "
+            "load safety factors."
         )
-    materials = used_materials(model)
-    if any(map(is_steel, materials)) or any(map(is_timber, materials)):
-        notes.append(
-            "EC3 and EC5 use the recommended values, not those of a National Annex. "
-            "Torsion, connections, and the design for fire are not checked."
-        )
-        if not buckling_mode_count(model):
-            notes.append(
-                "Without a buckling analysis, members buckle with their own length, "
-                "which is unsafe for frames that can sway."
-            )
-        else:
-            notes.append(
-                "Long buckling lengths can mean that nodes are not held out of the "
-                "plane: add supports or give L_y= and L_z= in design member."
-            )
     notes.append(
         "Stresses are elastic, at the edge of the section, from N, My, and Mz only: "
         "without shear, torsion, and buckling. Creep is not included in the deflections. "
@@ -2080,7 +2064,7 @@ class MainWindow(QMainWindow):
         self.influence_action = self.analysis_menu.addAction("Influence lines...")
         self.influence_action.triggered.connect(self.manage_influence_lines)
         self.checks_action = self.analysis_menu.addAction(
-            "&Design checks (EC3, EC5)..."
+            "Stresses and &deflections..."
         )
         self.checks_action.triggered.connect(self.show_checks)
         self.stiffness_action = self.analysis_menu.addAction("Stiffness matrix...")
@@ -2134,7 +2118,7 @@ class MainWindow(QMainWindow):
         return self._user_config.programs.get(extension.id) or extension.program
 
     def _fill_programs_menu(self) -> None:
-        """Offer the installed extensions that design reinforcement."""
+        """Offer the installed extensions that design or check beams."""
         self.programs_menu.clear()
         for extension in self._extensions():
             if extension.kind == "reinforcement":
@@ -2150,8 +2134,14 @@ class MainWindow(QMainWindow):
                             QDesktopServices.openUrl(QUrl(address))
                         )
                     )
+            elif extension.kind == "checks":
+                menu = self.programs_menu.addMenu(extension.name)
+                action = menu.addAction("Design &checks...")
+                action.triggered.connect(
+                    lambda _=False, item=extension: self.show_design_checks(item)
+                )
         if self.programs_menu.isEmpty():
-            missing = self.programs_menu.addAction("ConDim and INCA2 (not installed)")
+            missing = self.programs_menu.addAction("No design extension is installed")
             missing.setEnabled(False)
         self.programs_menu.addSeparator()
         manage = self.programs_menu.addAction("&Manage extensions...")
@@ -6066,12 +6056,23 @@ class MainWindow(QMainWindow):
                 "places that the export would use.",
                 None in grades,
                 default_load_factor(model),
-                extension.id == "inca2",
-                _crack_choices(model) if extension.id == "inca2" else None,
+                extension,
+                _crack_choices(model) if extension.cracks else None,
+                str(model.get("design", {}).get("annex", "EN")),
             )
             if answer is None:
                 return False
-            design, cracks = answer
+            design, cracks, annex = answer
+            settings = dict(model.get("design", {}))
+            if annex != settings.get("annex", "EN"):
+                model["design"] = settings = {**settings, "annex": annex}
+                self._replace_script_text(
+                    with_design_options(self.script_editor.toPlainText(), settings)
+                )
+                self._output_signature = (
+                    self.current_script,
+                    self.script_editor.toPlainText(),
+                )
             with tempfile.TemporaryDirectory(
                 prefix="myfem-design-", ignore_cleanup_errors=True
             ) as folder:
@@ -6086,18 +6087,19 @@ class MainWindow(QMainWindow):
                     Path(more[1]).write_text(
                         json.dumps(dataclasses.asdict(cracks)), encoding="utf-8"
                     )
+                program = self._program(extension)
                 finished = run_extension(
                     self,
                     extension,
                     [
                         str(files[0]),
                         *("--results", str(output_path)),
-                        *("--program", self._program(extension)),
+                        *(["--program", program] if program else []),
                         *("--design", str(files[1])),
                         *("--output", str(files[2])),
                         *more,
                     ],
-                    f"{extension.name} works without showing its window...",
+                    f"{extension.name} determines the reinforcement...",
                 )
                 if not finished:
                     return False
@@ -6126,41 +6128,81 @@ class MainWindow(QMainWindow):
                 self.current_script.with_suffix(".out"),
                 str(model.get("view_plane", "xz")),
             )
-            buckling = read_buckling_results(self.current_script.with_suffix(".out"))
         except (OSError, TypeError, ValueError) as error:
             QMessageBox.critical(self, "Could not check the results", str(error))
             return False
 
-        # Only deflections depend on the settings that change most often.
-        known: dict[str, list[Check]] = {}
-
         def calculate(design: dict[str, object]) -> tuple[list[Check], str]:
             changed = {**model, "design": design}
             service = service_combinations(changed)
-            others = {
-                k: design[k] for k in design if k not in ("deflection", "service")
-            }
-            key = json.dumps(others, sort_keys=True)
-            if key not in known:
-                known[key] = [
-                    *member_checks(changed, results, buckling),
-                    *stress_checks(changed, results),
-                ]
-            checks = list(known[key])
+            checks = stress_checks(changed, results)
             checks += deflection_checks(changed, results, service)
             return checks, _checks_note(changed, service)
 
         names = [str(item["id"]) for item in model["load_combinations"]]
         design = model.get("design", {})
+        dialog = ChecksDialog(self, design, names, calculate)
+        dialog.exec()
+        if dialog.design() != design:
+            self._replace_script_text(with_design_options(text, dialog.design()))
+        return True
+
+    def show_design_checks(self, extension: Extension) -> bool:
+        """Let an extension check the beams of its material, and show the results."""
+        title = f"Could not check with {extension.name}"
+        script = (self.current_script, self.script_editor.toPlainText())
+        if self._output_signature != script and not self.calculate():
+            return False
+        text = self.script_editor.toPlainText()
+        output_path = self.current_script.with_suffix(".out")
+        known: dict[str, tuple[list[Check], str]] = {}
+
+        def calculate(design: dict[str, object]) -> tuple[list[Check], str]:
+            key = json.dumps(design, sort_keys=True)
+            if key not in known:
+                with tempfile.TemporaryDirectory(
+                    prefix="myfem-checks-", ignore_cleanup_errors=True
+                ) as folder:
+                    source, found = Path(folder, "m.json"), Path(folder, "c.json")
+                    changed = {**model, "design": design}
+                    source.write_text(json.dumps(changed), encoding="utf-8")
+                    arguments = [str(source), "--results", str(output_path)]
+                    arguments += ["--output", str(found)]
+                    if not run_extension(
+                        self, extension, arguments, f"{extension.name} checks..."
+                    ):
+                        return [], "Canceled: no checks for these settings."
+                    checks, notes = read_checks(found)
+                known[key] = checks, " ".join(notes)
+            return known[key]
+
+        def update(design: dict[str, object]) -> tuple[list[Check], str]:
+            try:
+                return calculate(design)
+            except (OSError, ValueError, ExtensionError) as error:
+                QMessageBox.critical(self, title, str(error))
+                return [], f"No checks: {error}"
+
+        try:
+            model = compile_commands(text)
+            design = model.get("design", {})
+            calculate(design)
+        except (OSError, TypeError, ValueError, ExtensionError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        if not known:
+            return False
         cases = list(
             dict.fromkeys(str(load.get("case", "")) for load in model["loads"])
         )
         dialog = ChecksDialog(
             self,
             design,
-            names,
-            calculate,
-            cases if any(map(is_timber, used_materials(model))) else None,
+            None,
+            update,
+            cases if extension.material == "timber" else None,
+            extension.annex,
+            f"Design checks: {extension.name}",
         )
         dialog.exec()
         if dialog.design() != design:
@@ -6241,7 +6283,7 @@ class MainWindow(QMainWindow):
         )
         if answer is None:
             return False
-        design, _ = answer
+        design, *_ = answer
         suggested_path = (
             self.current_script.with_name(f"{self.current_script.stem}_ConDim.txt")
             if self.current_script is not None
@@ -6575,9 +6617,10 @@ class MainWindow(QMainWindow):
         text: str,
         ask_grade: bool,
         load_factor: float,
-        ask_alpha: bool = False,
+        extension: Extension | None = None,
         crack_choices: list[tuple[str, tuple[str, ...]]] | None = None,
-    ) -> tuple[ConcreteDesign, CrackInput | None] | None:
+        annex: str = "EN",
+    ) -> tuple[ConcreteDesign, CrackInput | None, str] | None:
         """Ask for the input that a design needs in addition to the model.
 
         Crack widths are only offered with ``crack_choices``.
@@ -6613,7 +6656,22 @@ class MainWindow(QMainWindow):
         form.addRow("Reinforcement:", steel)
         form.addRow("Edge distance, top [m]:", top)
         form.addRow("Edge distance, bottom [m]:", bottom)
-        if ask_alpha:
+        annexes = QComboBox(dialog)
+        annexes.setObjectName("annex")
+        for key, name in ANNEXES.items():
+            annexes.addItem(name if key != "EN" else "None, recommended values", key)
+        annexes.setCurrentIndex(annexes.findData(annex))
+        if extension is not None and extension.annex:
+            form.addRow("National Annex:", annexes)
+
+            def set_alpha() -> None:
+                alpha_cc.setValue(0.85 if annexes.currentData() == "DE" else 1.0)
+
+            annexes.currentIndexChanged.connect(set_alpha)
+            set_alpha()
+        else:
+            annexes.hide()
+        if extension is not None and extension.id != "condim":
             form.addRow("alpha_cc:", alpha_cc)
         else:
             alpha_cc.setParent(dialog)
@@ -6640,7 +6698,11 @@ class MainWindow(QMainWindow):
             factor.value(),
             alpha_cc.value(),
         )
-        return design, None if cracks is None else cracks.crack_input()
+        return (
+            design,
+            None if cracks is None else cracks.crack_input(),
+            annexes.currentData(),
+        )
 
     def _confirm_discard(self) -> bool:
         if not self.script_editor.document().isModified():

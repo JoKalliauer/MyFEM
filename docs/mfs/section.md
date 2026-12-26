@@ -13,6 +13,7 @@ Last Changes:
 2026-12-23 22:43 CET: Claude Opus 5.6: Documented rolled profiles
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 )
 
 # `section`
@@ -104,7 +105,7 @@ section S2 profile=IPE300 A_Vz=0.00211
 ```
 
 Other options replace single values, but `A`, `I_yy`, and `I_zz` must fit the profile. The
-[design of steel](design.md#steel-en-1993-1-1) needs the profile for its dimensions. The
+design of steel by an [extension](design.md#settings-for-extensions) needs the profile for its dimensions. The
 section dialog of the GUI offers the same profiles.
 
 * MyFEM calculates them from the nominal dimensions of EN 10365, including the fillets.

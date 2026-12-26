@@ -4,36 +4,32 @@
 Last Changes:
 2026-12-25 21:36 CET: Claude Opus 5.6: Documents the stresses, deflections, and design members
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 )
 
 # `design`
 
-Sets the limits of the design checks. **Analysis > Design checks (EC3, EC5)** calculates
-the model, shows the checks sorted by their utilization, and writes changed limits into
-the script. It checks
+Sets the limits of the design checks. **Analysis > Stresses and deflections** calculates the
+model, shows the checks sorted by their utilization, and writes changed limits into the
+script. It checks
 
-* [steel](#steel-en-1993-1-1) by EN 1993-1-1 and [timber](#timber-en-1995-1-1) by
-  EN 1995-1-1: cross sections, and the stability of members,
 * elastic [normal stresses](#normal-stresses) of all beams,
 * [deflections](#deflections).
 
+The design by EN 1992 to EN 1995 is not part of MyFEM. [Extensions](../../README.md#extensions)
+that are available upon request do it, one for each material. MyFEM keeps their settings with
+the model:
+
 ```text
-design options [deflection=300] [service=COMBINATION,COMBINATION] [gamma_M0=1.0] [gamma_M1=1.0] [gamma_M=1.3] [service_class=1] [durations=CASE:short,CASE:medium]
-design member path=BEAM,BEAM [deflection=250] [L_y=6] [L_z=3] [L_LT=3] [M_cr=5E5]
+design options [deflection=300] [service=COMBINATION,COMBINATION] [annex=DE] [gamma_M0=1.0] [gamma_M1=1.0] [gamma_M=1.3] [service_class=1] [durations=CASE:short,CASE:medium]
+design member path=BEAM,BEAM [deflection=250] [L_y=6] [L_z=3] [L_LT=3] [M_cr=5E5] [slab_b=2.5 slab_h=0.12 slab_f_ck=25E6 studs=40 stud_d=0.019 stud_h=0.1]
 ```
 
 | Option | Meaning | Default |
 |---|---|---|
 | `deflection` | the largest deflection is the length divided by this number | `300` |
 | `service` | load combinations for deflections | the characteristic ones `CH`, `CH1`, ...; otherwise all without a factor above 1; otherwise all |
-| `gamma_M0`, `gamma_M1` | partial factors of steel for cross sections and for stability | `1.0` |
-| `gamma_M` | partial factor of timber | `1.3` for solid timber, `1.25` for glulam |
-| `service_class` | service class of timber, `1` to `3` | `1` |
-| `durations` | load duration of each load case for timber: `permanent`, `long`, `medium`, `short`, or `instantaneous` | `permanent` |
 | `path` | beams of a member, separated by commas | see [members](#members) |
-| `L_y`, `L_z` | buckling length in m for bending about the local axis y or z | see [buckling lengths](#buckling-lengths) |
-| `L_LT` | distance in m between lateral supports of the compressed side | length of the member |
-| `M_cr` | critical moment in Nm for lateral-torsional buckling of steel | calculated |
 
 `design options` may appear once. The options of `design member` replace those of the
 whole model for this member.
@@ -51,83 +47,37 @@ design member path=B1,B2,B3
 
 The beams must form a straight chain.
 
-## Buckling lengths
+## Settings for extensions
 
-MyFEM takes the first of these that it finds:
+MyFEM itself does not use these options.
 
-1. `L_y` and `L_z` of `design member`,
-2. the [buckling lengths](analysis.md#buckling-lengths) of the buckling analysis
-   (`analysis buckling=N`) for the same load combination,
-3. the length of the member, or twice this length if one end is free.
+| Option | Meaning | Default |
+|---|---|---|
+| `annex` | National Annex: `EN` (none, recommended values), `DE` (Germany), or `AT` (Austria) | `EN` |
+| `gamma_M0`, `gamma_M1` | partial factors of steel for cross sections and for stability | those of the annex |
+| `gamma_M` | partial factor of timber | that of the annex |
+| `service_class` | service class of timber, `1` to `3` | `1` |
+| `durations` | load duration of each load case for timber: `permanent`, `long`, `medium`, `short`, or `instantaneous` | `permanent` |
+| `L_y`, `L_z` | buckling length in m for bending about the local axis y or z | that of the [buckling analysis](analysis.md#buckling-lengths), otherwise the length of the member, or twice this length if one end is free |
+| `L_LT` | distance in m between lateral supports of the compressed side | length of the member |
+| `M_cr` | critical moment in Nm for lateral-torsional buckling of steel | calculated |
 
-**The length of the member is unsafe for frames that can sway.** Request a buckling analysis
-or give the lengths for them. The table names the source of each length. In 2D models, the
-third rule assumes that the ends of the members are held out of the plane.
+**The length of the member is unsafe as buckling length for frames that can sway.** Request a
+buckling analysis or give the lengths for them.
 
-The buckling analysis does not assume this: without lateral supports, a plane frame falls over
-sideways, and the buckling lengths out of the plane are long. If bracing holds the nodes, add
-supports such as `support N2 DX=false DY=true DZ=false RX=false RY=false RZ=false`, or
-give `L_z`. A weakly compressed beam can also get a long buckling length, because it buckles
-together with others; this is on the safe side.
+A steel beam with a concrete slab on its upper side needs all of these options of
+`design member`:
 
-## Steel (EN 1993-1-1)
-
-Steel is every material with `f_y` and `E` between 190 and 220 GPa. The sections need a
-rolled [profile](section.md#rolled-profiles), such as `profile=HEB300`, or the solid
-shape `rectangle` or `circle`.
-
-| Check | Method |
+| Option | Meaning |
 |---|---|
-| Class of the section | table 5.2, for `N`, `My`, and `Mz` increased together up to the resistance; 5.5.2 (9) for cross sections |
-| `N`, `My`, `Mz` | linear sum (6.2) of 6.2.1 (7), plastic for the classes 1 and 2, elastic for 3 |
-| `Vy`, `Vz` | plastic shear resistance, 6.2.6, with `eta = 1.0` |
-| Bending with high shear | above half of the shear resistance, `f_y` is reduced for the whole section, 6.2.8 |
-| Buckling | flexural and torsional buckling, 6.3.1, with the curves of table 6.2 |
-| Lateral-torsional buckling | general case 6.3.2.2 |
-| `N` with bending | (6.61) and (6.62) with annex B and all `C_m = 1` |
+| `slab_b`, `slab_h` | width of the slab for this beam, and its height above the ribs, in m |
+| `slab_f_ck` | characteristic strength of the concrete in Pa |
+| `studs` | number of headed studs, evenly spread along the whole member |
+| `stud_d`, `stud_h` | diameter and height of the studs in m |
 
-* Several of these choices are on the safe side: the linear sum, `C_m = 1`, and the largest
-  forces of a member as if they acted at the same place. A more detailed check can
-  give a lower utilization.
-* `M_cr` is the smaller value of a uniform moment and of a uniform load on the top flange
-  (`C1 = 1.127`, `C2 = 0.454`), with both ends held laterally and against twist. Loads above
-  the top flange give lower values: use `M_cr`.
-* A member with a free end needs `M_cr` as soon as it bends about its strong axis. The
-  [buckling analysis](analysis.md#buckling-loads-and-shapes) can calculate it.
-* `f_y` is not reduced for thick flanges. The curves are those for steel up to S420, which is
-  on the safe side for S460.
-
-Not covered, and listed as not checked: class 4, shear buckling of the web, other
-sections, sections that vary along the beam or the member, and the stability of bent
-solid sections. Torsion is only mentioned. Net sections, connections, and concentrated
-forces on the web are not checked.
-
-## Timber (EN 1995-1-1)
-
-Timber is every material with the option [`timber`](material.md#timber). The section needs
-the shape `rectangle` or `circle`. The grain runs along the beam.
-
-| Check | Equations |
-|---|---|
-| Tension or compression, with bending | (6.1), (6.2), (6.11), (6.12), (6.17) to (6.20) |
-| Shear, with `k_cr = 0.67` | (6.13) |
-| Columns and beams in compression | (6.23), (6.24) |
-| Lateral-torsional buckling | (6.33), (6.35) |
-
-* `k_mod` follows from `service_class` and from the shortest load of the combination,
-  table 3.1. Without `durations`, all loads count as permanent, which is on the safe side.
-* Also add a combination of the permanent loads alone. Its lower `k_mod` can decide.
-* The effective length for lateral-torsional buckling is `L_LT + 2 h`, which includes
-  loads on the top. (6.32) is used for solid timber and glulam.
-* (6.33) and (6.35) have no term for bending about the weak axis; MyFEM adds it.
-* `k_h` and `k_sys` are 1, on the safe side.
-* Not checked: torsion (only mentioned), compression across the grain at supports,
-  notches, holes, curved or tapered beams, connections, and vibration of floors.
-
-National Annexes can require other values than the recommended ones, for example
-`gamma_M1 = 1.1`, or another `gamma_M` or `k_cr`. The design for fire is not covered. With
-[envelopes](envelope.md), the extreme values of all internal forces are combined, and the
-longest load of the envelope decides `k_mod`.
+Optional are `slab_rib` (height of the ribs of a profiled sheet in m, default `0`), `stud_f_u`
+(tensile strength of the studs in Pa, default `450E6`), and `stud_k` (reduction factor of the
+studs for ribs).
 
 ## Normal stresses
 

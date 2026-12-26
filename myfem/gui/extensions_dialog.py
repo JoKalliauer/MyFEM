@@ -9,6 +9,7 @@
 # 2026-12-25 03:28 CET: Claude Opus 5.6: Lists the fonts below the extension Fonts
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Shows the programs that extensions use
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Dialog with the optional parts of MyFEM: free fonts and other programs."""
 
@@ -107,13 +108,13 @@ class ExtensionsDialog(QDialog):
         layout.addWidget(note)
         self._programs = dict(programs or {})
         self._fields: dict[str, tuple[QLineEdit, str]] = {}
-        box = QGroupBox("Programs", self)
+        box = QGroupBox("Design and programs", self)
         layout.addWidget(box)
         self._program_form = QFormLayout(box)
         self._folder_field = QLineEdit(extensions, box)
         self._folder_field.setObjectName("extensions_folder")
         self._folder_field.setToolTip(
-            "Folder MyFEM-extensions. Its extensions control programs on Windows."
+            "Folder MyFEM-extensions, with design by Eurocodes and programs on Windows."
         )
         self._folder_field.editingFinished.connect(self._list_programs)
         self._program_form.addRow(
@@ -165,6 +166,10 @@ class ExtensionsDialog(QDialog):
             self._program_form.removeRow(1)
         text = self._folder_field.text().strip()
         for extension in find_extensions(Path(text)) if text else []:
+            if not extension.program:
+                state = QLabel("Ready, needs no other program.")
+                self._program_form.addRow(f"{extension.name}:", state)
+                continue
             field = QLineEdit(self._programs.get(extension.id) or extension.program)
             field.setObjectName(f"program_{extension.id}")
             field.setToolTip(f"Empty restores the usual place: {extension.program}")
@@ -190,7 +195,7 @@ class ExtensionsDialog(QDialog):
                 )
                 row.layout().addWidget(button)
             self._program_form.addRow(f"{extension.name}:", row)
-        if not self._fields:
+        if self._program_form.rowCount() == 1:
             self._program_form.addRow(
                 QLabel("No extension for this computer was found in the folder.")
             )

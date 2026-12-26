@@ -8,6 +8,7 @@
 # 2026-12-23 22:39 CET: Claude Opus 5.6: Adds rolled steel profiles and common materials
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Rolled I-profiles, timber, and common materials for the section and material dialogs.
 
@@ -17,8 +18,6 @@ about 3 %; see the tests.
 """
 
 import math
-
-from myfem.ec5 import KINDS, Timber
 
 # Depth h, width b, web t_w, flange t_f, and fillet radius r in mm.
 _DIMENSIONS = {
@@ -230,8 +229,8 @@ def validate_timber(material: dict[str, object]) -> None:
         return
     if missing := [key for key in ("timber", *TIMBER_STRENGTHS) if key not in given]:
         raise ValueError(f"{kind}: timber also needs {', '.join(missing)}")
-    if material["timber"] not in KINDS:
-        raise ValueError(f"{kind}: timber must be {' or '.join(KINDS)}")
+    if material["timber"] not in TIMBER_KINDS:
+        raise ValueError(f"{kind}: timber must be {' or '.join(TIMBER_KINDS)}")
     if "f_y" in material:
         raise ValueError(f"{kind} cannot have f_y and be timber")
     for key in TIMBER_STRENGTHS:
@@ -243,11 +242,6 @@ def validate_timber(material: dict[str, object]) -> None:
             or value <= 0
         ):
             raise ValueError(f"{kind}: {key} must be positive")
-
-
-def timber_strengths(material: dict[str, object]) -> Timber:
-    """Return the characteristic strengths of a timber material."""
-    return Timber(material["timber"], *(material[key] for key in TIMBER_STRENGTHS))
 
 
 def _steel(strength: float) -> dict[str, float]:
@@ -281,6 +275,7 @@ def _timber(kind: str, stiffness: tuple, strengths: tuple, weight: float) -> dic
     }
 
 
+TIMBER_KINDS = ("solid", "glulam")
 TIMBER_STRENGTHS = ("f_m_k", "f_t_k", "f_c_k", "f_v_k", "E_05")
 # Solid timber: EN 338:2016. Glued laminated timber: EN 14080:2013. The strengths are
 # those for bending, tension and compression along the grain, and shear. The weights are

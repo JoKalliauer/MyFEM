@@ -8,6 +8,7 @@
 # 2026-12-25 18:17 CET: Claude Opus 5.6: Checks the solver setting, extensions, and design places
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 # 2026-12-25 20:41 CET: Claude Opus 5.6: Chooses the solver only in the settings, no longer in the menu Analysis
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Extensions that use other programs, tested with small scripts instead of them."""
 
@@ -26,16 +27,18 @@ from PySide6.QtWidgets import (
 )
 
 from myfem.beam_results import read_beam_results
+from myfem.checks import Check, read_checks, write_checks
 from myfem.condim_export import Forces, concrete_grade, place_members
 from myfem.config import UserConfig, load_user_config, save_user_config
-from myfem.crack_width import CrackInput
 from myfem.extensions import find_extensions
+from myfem.gui.checks_dialog import ChecksDialog
 from myfem.gui.extension_run import ExtensionError, run_extension
 from myfem.gui.extensions_dialog import ExtensionsDialog
 from myfem.gui.main_window import MainWindow, _crack_choices
 from myfem.gui.reinforcement_dialog import CrackBox, ReinforcementDialog
 from myfem.pynite_export import generate_and_run
 from myfem.reinforcement import (
+    CrackInput,
     Design,
     Required,
     design_places,
@@ -75,6 +78,22 @@ _FAILS = """import argparse, json, sys
 from pathlib import Path
 Path(__file__).with_name("got.json").write_text(json.dumps(sys.argv[1:]))
 argparse.ArgumentParser().error("no license")
+"""
+# Fails for service class 3, like an extension that finds a wrong input.
+_CHECKS = """import json, sys
+from myfem.checks import Check, write_checks
+from pathlib import Path
+Path(__file__).with_name("got.json").write_text(json.dumps(sys.argv[1:]))
+design = json.loads(Path(sys.argv[1]).read_text()).get("design", {})
+assert Path(sys.argv[sys.argv.index("--results") + 1]).is_file()
+if design.get("service_class") == 3:
+    sys.exit("too wet")
+annex = design.get("annex", "EN")
+write_checks(
+    Path(sys.argv[sys.argv.index("--output") + 1]),
+    [Check("EC9 section", "B1", "SLS", 3.0, "M", "f", 0.5, annex)],
+    [f"Annex {annex}."],
+)
 """
 
 
@@ -250,7 +269,7 @@ def test_reinforcement_from_the_extensions_menu(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = tmp_path / "extensions"
-    _extension(folder, "inca2", "reinforcement", _DESIGN)
+    _extension(folder, "inca2", "reinforcement", _DESIGN, "cracks = true\n")
     _extension(folder, "condim", "reinforcement", _FAILS)
     window = _window(tmp_path, monkeypatch, programs={"inca2": "D:/INCA2.exe"})
     titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
@@ -363,4 +382,98 @@ def test_missing_script_and_program_fields(
     saved = load_user_config(tmp_path / "config.toml")
     assert saved.programs == {"iq100": "D:\\iq100.exe"}
     assert saved.extensions_folder == str(folder)
+    _close(window)
+
+
+def _without_program(
+    folder: Path, name: str, kind: str, script: str, more: str
+) -> None:
+    _extension(folder, name, kind, script, more)
+    path = folder / name / "extension.toml"
+    text = path.read_text(encoding="utf-8").replace("program = 'C:\\usual.exe'\n", "")
+    path.write_text(text, encoding="utf-8")
+
+
+def test_checks_file(tmp_path: Path) -> None:
+    path = tmp_path / "checks.json"
+    checks = [Check("EC9", "B1", "U", 1.5, "N", "R", 0.8, "§"), Check("EC9", "B2")]
+    write_checks(path, checks, ["Note"])
+    assert read_checks(path) == (checks, ["Note"])
+    for text in ("{}", "[]", '{"checks": [{"x": 1}], "notes": []}', "no"):
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="invalid"):
+            read_checks(path)
+
+
+def test_design_checks_of_an_extension(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "extensions"
+    options = 'material = "timber"\nannex = true\n'
+    _without_program(folder, "ec9", "checks", _CHECKS, options)
+    window = _window(tmp_path, monkeypatch)
+    (extension,) = find_extensions(folder)
+    assert (extension.program, extension.material) == ("", "timber")
+    menus = {a.text(): a.menu() for a in window.programs_menu.actions() if a.menu()}
+    assert [a.text() for a in menus["EC9"].actions()] == ["Design &checks..."]
+    problems: list[str] = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: problems.append(a[-1]))
+    seen = []
+
+    def use(dialog: ChecksDialog) -> int:
+        seen.append((dialog.table.rowCount(), dialog.note.text()))
+        dialog.annex.setCurrentIndex(dialog.annex.findData("DE"))
+        seen.append((dialog.table.rowCount(), dialog.note.text()))
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", use)
+    menus["EC9"].actions()[0].trigger()
+    assert not problems
+    assert [rows for rows, _ in seen] == [1, 1]
+    assert "Annex EN." in seen[0][1] and "Annex DE." in seen[1][1]
+    assert window.script_editor.toPlainText().endswith("design options annex=DE")
+    got = json.loads((folder / "ec9" / "got.json").read_text())
+    assert "--program" not in got
+    # An error of the extension is shown, and there is no dialog.
+    seen.clear()
+    window.script_editor.appendPlainText("")
+    text = window.script_editor.toPlainText().strip() + " service_class=3"
+    window.script_editor.setPlainText(text)
+    assert not window.show_design_checks(extension)
+    assert "too wet" in problems[0] and not seen
+    _close(window)
+
+
+def test_reinforcement_with_an_annex_and_without_a_program(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "extensions"
+    script = _DESIGN.replace(
+        'cracks = Path(sys.argv[sys.argv.index("--cracks") + 1])\n'
+        'Path(__file__).with_name("cracks.json").write_text(cracks.read_text())\n',
+        'Path(__file__).with_name("design.json").write_text(json.dumps(design))\n'
+        'Path(__file__).with_name("model.json").write_text(Path(sys.argv[1]).read_text())\n',
+    )
+    assert "cracks" not in script
+    _without_program(folder, "ec8", "reinforcement", script, "annex = true\n")
+    window = _window(tmp_path, monkeypatch)
+
+    def choose(dialog: QDialog) -> QDialog.DialogCode:
+        if (annex := dialog.findChild(QComboBox, "annex")) is not None:
+            assert annex.currentData() == "EN"
+            annex.setCurrentIndex(annex.findData("DE"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", choose)
+    problems: list[str] = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a: problems.append(a[-1]))
+    (extension,) = find_extensions(folder)
+    assert window.determine_reinforcement(extension), problems
+    place = folder / "ec8"
+    assert "--program" not in json.loads((place / "got.json").read_text())
+    assert json.loads((place / "design.json").read_text())["alpha_cc"] == 0.85
+    assert json.loads((place / "model.json").read_text())["design"] == {"annex": "DE"}
+    assert window.script_editor.toPlainText().endswith("design options annex=DE")
+    dialog = ExtensionsDialog(None, tmp_path, str(folder))
+    assert dialog.findChild(QLineEdit, "program_ec8") is None
     _close(window)

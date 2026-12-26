@@ -8,8 +8,12 @@
 # 2026-12-25 21:33 CET: Claude Opus 5.6: Checks the command design and joins beams to members
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
-"""Settings of the design checks, and the members that they look at.
+"""Settings of the checks, and the members that they look at.
+
+The checks by the Eurocodes are extensions, see ``myfem/extensions.py``. Their settings
+belong to the model, so they are read and validated here.
 
 The JSON field ``design`` holds the settings of the whole model and, in ``members``,
 those of single members. A member is a straight chain of beams, such as a girder that is
@@ -21,7 +25,6 @@ import shlex
 from dataclasses import dataclass
 
 from myfem.connections import ENDS, beam_ends
-from myfem.ec5 import DURATIONS
 from myfem.envelopes import beam_chain
 
 DEFLECTION_LIMIT = 300.0
@@ -29,7 +32,15 @@ NUMBER_OPTIONS = (
     *("deflection", "gamma_M0", "gamma_M1", "gamma_M"),
     "service_class",
 )
-MEMBER_OPTIONS = ("deflection", "L_y", "L_z", "L_LT", "M_cr")
+# Load durations of timber, from the longest to the shortest
+DURATIONS = ("permanent", "long", "medium", "short", "instantaneous")
+# National Annexes: none (the recommended values), Germany, and Austria
+ANNEXES = {"EN": "none", "DE": "Germany", "AT": "Austria"}
+_SLAB = ("slab_b", "slab_h", "slab_f_ck", "studs", "stud_d", "stud_h")
+MEMBER_OPTIONS = (
+    *("deflection", "L_y", "L_z", "L_LT", "M_cr"),
+    *(*_SLAB, "slab_rib", "stud_f_u", "stud_k"),
+)
 _STRAIGHT = 1 - 1e-6
 
 
@@ -65,7 +76,7 @@ def validate_design(data: dict[str, object]) -> dict[str, object]:
     design = data.get("design", {})
     if not isinstance(design, dict):
         raise TypeError("Model design must be an object")
-    known = {*NUMBER_OPTIONS, "service", "durations", "members"}
+    known = {*NUMBER_OPTIONS, "annex", "service", "durations", "members"}
     if unknown := set(design) - known:
         raise ValueError(f"Unknown design setting {min(unknown)!r}")
     _check_numbers(design, NUMBER_OPTIONS)
@@ -78,6 +89,10 @@ def validate_design(data: dict[str, object]) -> dict[str, object]:
             raise ValueError(f"Unknown load combination {name!r} in design service=")
     if design.get("service_class", 1) not in (1, 2, 3):
         raise ValueError("The design setting service_class must be 1, 2, or 3")
+    if design.get("annex", "EN") not in ANNEXES:
+        raise ValueError(
+            f"The design setting annex must be one of {', '.join(ANNEXES)}"
+        )
     durations = design.get("durations", {})
     if not isinstance(durations, dict):
         raise TypeError("The design setting durations must be an object")
@@ -101,6 +116,12 @@ def validate_design(data: dict[str, object]) -> dict[str, object]:
         if unknown := set(member) - {"path", *MEMBER_OPTIONS}:
             raise ValueError(f"Unknown setting {min(unknown)!r} of a design member")
         _check_numbers(member, MEMBER_OPTIONS)
+        if any(key.startswith(("slab", "stud")) for key in member) and (
+            missing := [key for key in _SLAB if key not in member]
+        ):
+            raise ValueError(
+                f"A design member with a slab also needs {', '.join(missing)}"
+            )
         path = member["path"]
         beam_chain(beams, path)
         if repeated := used.intersection(path):
@@ -136,6 +157,8 @@ def with_design_options(text: str, design: dict[str, object]) -> str:
 def option_tokens(design: dict[str, object]) -> list[str]:
     """Return the settings of the whole model as options of ``design options``."""
     tokens = [f"{key}={design[key]:.12g}" for key in NUMBER_OPTIONS if key in design]
+    if "annex" in design:
+        tokens.append(f"annex={design['annex']}")
     if design.get("service"):
         tokens.append(f"service={','.join(design['service'])}")
     if durations := design.get("durations"):

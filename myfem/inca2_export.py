@@ -11,6 +11,7 @@
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Marks concrete, so that INCA2 can design, and takes bars
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Write cross sections with their extreme internal forces as INCA2 files.
 
@@ -39,7 +40,6 @@ from myfem.condim_export import (
     member_name,
     varying_beams,
 )
-from myfem.crack_width import mean_strengths
 from myfem.section_shapes import Point, bar_points, shape_centroid, shape_outlines
 
 _MAX_POINTS = 99  # per polygon; INCA2 rejects 100
@@ -248,6 +248,13 @@ def _load_cases(states: list[Forces]) -> tuple[LoadCase, ...]:
             forces = tuple(round(v, 2) + 0.0 for v in (state.N, state.My, state.Mz))
             names.setdefault(forces, []).append(name)
     return tuple(LoadCase(", ".join(name), *key) for key, name in names.items())
+
+
+def mean_strengths(f_ck: float) -> tuple[float, float]:
+    """Return the mean tensile strength and modulus of concrete in N/mm², table 3.1."""
+    f_cm = f_ck + 8
+    tension = 0.3 * f_ck ** (2 / 3) if f_ck <= 50 else 2.12 * math.log(1 + f_cm / 10)
+    return tension, 22_000 * (f_cm / 10) ** 0.3
 
 
 def _concrete(grade: str, alpha_cc: float) -> tuple[tuple[float, float], bytes]:

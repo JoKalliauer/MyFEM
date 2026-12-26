@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-22 23:58 CET: Claude Opus 5.6: Tests the INCA2 export
 # 2026-12-23 00:50 CET: Claude Opus 5.6: Tests .inc files with forces and bars
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Test the export of cross sections and forces to INCA2.
 
@@ -25,12 +26,21 @@ from myfem.beam_results import CombinationResult
 from myfem.condim_export import ConcreteDesign
 from myfem.gui.main_window import MainWindow
 from myfem.gui.section_shape import SectionShapeEditor
-from myfem.inca2_export import Bar, file_names, inca2_file, prepare_sections
+from myfem.inca2_export import (
+    Bar,
+    Inca2Section,
+    LoadCase,
+    file_names,
+    inca2_file,
+    mean_strengths,
+    prepare_sections,
+)
 from myfem.script import compile_commands, model_to_commands
 from myfem.section_shapes import shape_properties
 
 _CONCRETE = "material C30/37 E=33E9 G=13.75E9 nu=0.2 rho=25000\n"
 _NODES = "node A x=0 z=0\nnode B x=4 z=0\n"
+_RECTANGLE = {"type": "rectangle", "b": 0.3, "h": 0.5}
 _CIRCLE = "section K shape=circle d=0.5 bars=12 bar_d=0.02 bar_distance=0.05\n"
 _L = "section L shape=rectangles rectangles=0.1,0.5,0.05,0.25;0.3,0.1,0.25,0.45\n"
 _FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
@@ -329,3 +339,18 @@ def test_concrete_is_marked_and_bars_have_groups() -> None:
     assert struct.pack("<3di", 0.0, -0.3, 2.0, 2) in data
     # The corners and two groups of bars
     assert struct.pack("<i3di", 3, 0, 0, 0, -1) in data
+
+
+def test_inca2_file_with_the_materials_of_a_crack() -> None:
+    case = (LoadCase("", 0, 135, 0),)
+    item = Inca2Section("R", "C30/37", "B1", _RECTANGLE, "C30/37", 0, 0, case)
+    design = ConcreteDesign(load_factor=1.0)
+    data = inca2_file(item, design, (Bar(0, 0.2, 10.0),), cracked=True)
+    concrete = data.index(b"C30/37, cracked") + 40
+    assert data[concrete] == 1
+    curves = struct.unpack_from("<16d", data, concrete + 6)
+    assert curves[0] / curves[1] * 1000 == pytest.approx(mean_strengths(30)[1] * 1000)
+    assert curves[10] == 0  # no tension
+    steel = data.index(b"BSt 550, elastic") + 40
+    curves = struct.unpack_from("<16d", data, steel + 6)
+    assert curves[10] / curves[11] == pytest.approx(200e6 / 1000)

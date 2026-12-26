@@ -9,6 +9,7 @@ Last Changes:
 2026-12-23 22:43 CET: Claude Opus 5.6: Documents the catalogue
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
+2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 )
 
 # `material`
@@ -30,7 +31,7 @@ The first four properties are required for an explicitly named material. Duplica
 | `rho` | N/m³ (weight per volume) | yes | none |
 | `alpha` (thermal expansion) | 1/K | for temperature loads | none |
 | `f_y` (yield strength) | Pa | for the plastic hinge analysis and [stresses](design.md#normal-stresses) | none |
-| `timber` and its strengths | | for the [design of timber](design.md#timber-en-1995-1-1) | none |
+| `timber` and its strengths | | for the design of timber by an [extension](design.md#settings-for-extensions) | none |
 
 If a beam selects `default`, MyFEM uses an explicitly named `default` material if present. Otherwise, it uses the first named material declared in the script. If no material is declared, MyFEM generates the fallback material automatically. Adding further named materials does not change which material acts as the implicit default.
 

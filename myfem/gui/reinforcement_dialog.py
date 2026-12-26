@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-25 18:14 CET: Claude Opus 5.6: Shows the reinforcement that a design program determined
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
+# 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 
 """Window with the required reinforcement along the beams."""
 
@@ -30,8 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from myfem.crack_width import CrackInput
-from myfem.reinforcement import Design, Required
+from myfem.reinforcement import CrackInput, Design, Required
 
 _BARS, _STIRRUPS = QColor("#2f7ed8"), QColor("#d8762f")
 _CRACKS = QColor("#b0413e")
