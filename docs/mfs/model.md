@@ -9,6 +9,7 @@ Last Changes:
 2026-12-22 01:56 CET: Claude Opus 5.6: Documents the support dialog of 2D models
 2026-12-22 02:11 CET: Claude Opus 5.6: 2D is the default
 2026-12-25 02:52 CET: Claude Opus 5.6: Documents model RuckZuck
+2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 )
 
 # `model`
@@ -21,6 +22,7 @@ model 2D xy x=right y=up
 model 3D xz x=right z=down
 model 3D xy x=right y=up
 model RuckZuck
+model IQ100
 ```
 
 The declaration is optional; the default is `model 2D xz x=right z=down`. The GUI
@@ -44,6 +46,7 @@ view, `z` in the x-y view) points towards the viewer.
 | `model 3D xz x=right z=down` | alternative | none |
 | `model 3D xy x=right y=up` | alternative | none |
 | `model RuckZuck` | alternative | none |
+| `model IQ100` | alternative | none |
 
 Both projections define all three node coordinates. Canvas-created x-z nodes
 start with `y=0`; canvas-created x-y nodes start with `z=0`. The off-plane
@@ -65,3 +68,22 @@ The signs of `V` and `M` are the same as in every MyFEM model; `V` is called `Q`
 RuckZuck. Upper and lower case do not matter in `RuckZuck`. A command
 [`convention axial=compression`](convention.md) still changes the sign of `N`. MyFEM does
 not read `.rzf` files.
+
+## IQ100
+
+`model IQ100` shows a model as the plane frame program IQ 100 does. It means
+`model 2D xy x=right y=up`, and for this model it replaces the preferences of the GUI:
+
+| Setting | With `model IQ100` |
+|---|---|
+| axial force `N` | tension is positive; positive values are drawn opposite the reference fiber |
+| shear force, called `Q` | sign of IQ 100; positive values are drawn opposite the reference fiber |
+| bending moment `M` | positive if it stretches the reference fiber, drawn on that side |
+| result buttons | `N`, `Q`, `M` |
+
+Only the diagrams in the GUI have the signs of IQ 100. The result file keeps the signs of
+[MyFEM](../conventions.md#internal-forces-and-influence-lines): for a beam from left to right,
+`Q = -Vy` and `M = Mz`. Loads and supports are also entered with the directions of MyFEM:
+in IQ 100, a positive vertical load points down and a positive moment turns clockwise, but in
+MyFEM a load `FY` points up and `MZ` turns counterclockwise. Upper and lower case do not
+matter in `IQ100`. Imported `.esw` files use `model 2D xz x=right z=down`.

@@ -8,11 +8,13 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Tests the grid, the axis names, and ending a tool
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Tests zooming out, panning, selecting nodes, and the title
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Tests the places of texts, envelopes, and model RuckZuck
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 
 """Tests of the grid, the axes, the view, and selecting on the canvas."""
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QWheelEvent
@@ -26,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from myfem.config import UserConfig, load_user_config, save_user_config
+from myfem.distributed_loads import beam_axes
 from myfem.gui.main_window import MainWindow
 from myfem.script import compile_commands, model_to_commands
 
@@ -460,3 +463,45 @@ def test_the_pointer_icon_ends_every_tool(window: MainWindow) -> None:
             False,
             False,
         ]
+
+
+def test_iq100_model_survives_json() -> None:
+    model = compile_commands("model IQ100\nnode A x=0 y=0")
+    assert model["view_plane"] == "xy"
+    assert model["conventions"] == {"axial": "tension", "signs": "IQ100"}
+    commands = model_to_commands(model)
+    assert "model IQ100" in commands.splitlines()
+    assert compile_commands(commands)["conventions"] == model["conventions"]
+    model["view_plane"] = "xz"
+    with pytest.raises(ValueError, match="needs the x-y plane"):
+        model_to_commands(model)
+
+
+@pytest.mark.parametrize(("x", "y"), [(3, 0), (-3, 0), (0, 3), (0, -3), (2, 1)])
+def test_iq100_signs_do_not_depend_on_the_local_axes(
+    window: MainWindow, x: float, y: float
+) -> None:
+    window.script_editor.setPlainText(
+        f"model IQ100\nnode A x=0 y=0\nnode B x={x} y={y}\nbeam 1 A B"
+    )
+    canvas = window.canvas_2d
+    assert window.result_buttons["V"].text() == "Q"
+    assert window._result_actions["V"].isVisible()
+    axes = beam_axes(compile_commands(window.script_editor.toPlainText()))["1"]
+    canvas.set_beam_diagrams({}, {"1": dict(zip("xyz", axes, strict=True))}, {})
+    # The reference fiber lies to the right of the beam direction.
+    towards = np.sign(y * axes[1][0] - x * axes[1][1])
+    # Positive moments stretch the reference fiber and are drawn there; Mz stretches -y.
+    assert canvas._shown_sign("1", "Mz") == -towards
+    assert canvas._diagram_side("1", "Mz") * canvas._shown_sign("1", "Mz") == 1
+    # On the face at the beam end, positive shear forces point to the reference fiber.
+    assert canvas._shown_sign("1", "Vy") == towards
+    assert canvas._diagram_side("1", "Vy") * canvas._shown_sign("1", "Vy") == -1
+    assert canvas._shown_sign("1", "N") == 1
+    assert canvas._diagram_side("1", "N") == -1
+    window.script_editor.setPlainText(
+        "model 2D xy x=right y=up\nnode A x=0 y=0\nnode B x=3 y=0\nbeam 1 A B"
+    )
+    assert window.result_buttons["V"].text() == "V"
+    assert canvas._shown_sign("1", "Vy") == 1
+    assert canvas._diagram_side("1", "N") == 1

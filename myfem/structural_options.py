@@ -24,6 +24,7 @@
 # 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 # 2026-12-25 22:00 CET: Claude Opus 5.6: Calculates natural frequencies
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 
 """Shared validation of optional structural model fields.
 
@@ -387,13 +388,19 @@ def validate_thermal_expansion(material: dict[str, object]) -> None:
 def validate_conventions(data: dict[str, object]) -> None:
     """Check the optional sign and drawing conventions of a model."""
     conventions = data.get("conventions", {"axial": "tension"})
-    if not isinstance(conventions, dict) or set(conventions) - {"shear_drawing"} != {
-        "axial"
-    }:
+    if not isinstance(conventions, dict) or set(conventions) not in (
+        {"axial"},
+        {"axial", "shear_drawing"},
+        {"axial", "signs"},
+    ):
         raise TypeError(
             "Model conventions must be an object with the field 'axial' and "
-            "optionally 'shear_drawing'"
+            "optionally 'shear_drawing' or 'signs'"
         )
+    if conventions.get("signs", "IQ100") != "IQ100":
+        raise ValueError("The convention signs must be 'IQ100' if it is given")
+    if "signs" in conventions and data.get("view_plane", "xz") != "xy":
+        raise ValueError("The convention signs needs the x-y plane")
     if conventions.get("shear_drawing", "axes") != "axes":
         raise ValueError("The convention shear_drawing must be 'axes' if it is given")
     if "shear_drawing" in conventions and data.get("view_plane", "xz") != "xz":

@@ -57,6 +57,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 11:33 CET: Claude Opus 5.6: Documented the STIFF export and import
 2026-12-26 12:03 CET: Claude Opus 5.6: Documents construction stages and links a comparison with other programs
 2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
+2026-12-26 15:48 CET: Claude Opus 5.6: Mentions model IQ100 and the IQ 100 import of temperature
 -->
 
 # MyFEM
@@ -224,7 +225,7 @@ Deleting a node also removes connected beams, their loads, nodal loads, and any
 support at the node.
 
 On the first save of a new GUI model, the `.mfs` file receives version/date
-comments and, unless it is declared, `model 2D xz x=right z=down` at the top (`3D` if the model leaves the plane). [`model RuckZuck`](./docs/mfs/model.md#ruckzuck) takes over the settings of that program. This metadata is not
+comments and, unless it is declared, `model 2D xz x=right z=down` at the top (`3D` if the model leaves the plane). [`model RuckZuck`](./docs/mfs/model.md#ruckzuck) and [`model IQ100`](./docs/mfs/model.md#iq100) take over the settings of these programs. This metadata is not
 added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
 
@@ -617,7 +618,9 @@ differs and writes it as comments at the top of the script.
 
 * Imported are nodes, beams with `E`, `A`, `I`, and shear stiffness, hinges, supports with
   springs and prescribed displacements, all loads on nodes and beams, constant bedding across
-  beams and against rotation, and, with first-order theory, temperature and jumps along a beam.
+  beams and against rotation, temperature, and jumps along a beam. With second-order theory,
+  temperature and jumps make the model use the [analytical solver](./docs/mfs/analysis.md#analytical-solver);
+  they are left out, with a note, if a cross section also varies.
 * Every load combination keeps its factors. Loads of the type **eventuell** act or are absent, and
   loads of the type **Wechsellast** act in both directions. MyFEM finds the extreme values of any
   number of such loads with an [`envelope`](./docs/mfs/envelope.md). With second-order theory, it
@@ -681,9 +684,7 @@ Not imported are tendons, initial rotations `psi0`, jumps between two nodes, pla
 influence lines, and results. A jump that stands for a construction stage can be modelled again with
 [`stage`](./docs/mfs/stage.md). Files of STIFF light have another layout and are rejected.
 
-Nine test frames gave the same reactions in STIFF and with the analytical solver of MyFEM. With
-second-order theory, PyNite uses the axial forces of first-order theory; in an example of STIFF, its
-largest moment was 2 % larger. Choose `solver=analytic` for a comparison.
+Nine test frames gave the same reactions in STIFF and with the analytical solver of MyFEM.
 
 ## Tests
 

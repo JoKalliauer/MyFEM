@@ -78,6 +78,7 @@
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 11:33 CET: Claude Opus 5.6: Imports and exports STIFF files
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -977,7 +978,8 @@ class MainWindow(QMainWindow):
     def __init__(self, config_path: Path | None = None) -> None:
         super().__init__()
         self.current_script: Path | None = None
-        self._like_ruckzuck = False
+        # The program whose way to show results the model has chosen
+        self._shown_like: str | None = None
         self._new_model = True
         self._beam_start_node: str | None = None
         self._calculated_script_signature: str | None = None
@@ -1190,9 +1192,11 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_model(model)
-        like_ruckzuck = "shear_drawing" in model.get("conventions", {})
-        if like_ruckzuck != self._like_ruckzuck:
-            self._like_ruckzuck = like_ruckzuck
+        conventions = model.get("conventions", {})
+        shown_like = "RuckZuck" if "shear_drawing" in conventions else None
+        shown_like = conventions.get("signs", shown_like)
+        if shown_like != self._shown_like:
+            self._shown_like = shown_like
             self._apply_result_preferences()
         self._show_background(model)
         self.second_order_action.setChecked(analysis_order(model) == 2)
@@ -1570,7 +1574,8 @@ class MainWindow(QMainWindow):
 
     def _apply_result_preferences(self) -> None:
         """Show the buttons and draw the shear forces as chosen in the settings."""
-        dimension = "2D" if self._like_ruckzuck else self._user_config.result_dimension
+        dimension = "2D" if self._shown_like else self._user_config.result_dimension
+        self.result_buttons["V"].setText("Q" if self._shown_like == "IQ100" else "V")
         for name, action in self._result_actions.items():
             action.setVisible(
                 name in ("N", "u") or (name in ("V", "M")) == (dimension == "2D")
@@ -1578,9 +1583,10 @@ class MainWindow(QMainWindow):
         active = self._active_result_diagram
         if active is not None and not self._result_actions[active].isVisible():
             self._set_result_diagram(active)
-        self.canvas_2d.set_shear_drawing(
-            "axes" if self._like_ruckzuck else self._user_config.shear_drawing
+        drawing = {"RuckZuck": "axes", "IQ100": "forces"}.get(
+            self._shown_like, self._user_config.shear_drawing
         )
+        self.canvas_2d.set_shear_drawing(drawing, self._shown_like == "IQ100")
 
     def _set_combination_results(self, results: dict[str, CombinationResult]) -> None:
         """List all load combinations and show the previously chosen one again."""
@@ -1625,7 +1631,7 @@ class MainWindow(QMainWindow):
 
     def _hidden_forces_note(self) -> str:
         """Name internal forces that the 2D buttons do not show."""
-        if self._user_config.result_dimension == "3D" and not self._like_ruckzuck:
+        if self._user_config.result_dimension == "3D" and not self._shown_like:
             return ""
         shown = {self._diagram_component(name) for name in ("N", "V", "M")}
         hidden = sorted(
@@ -2719,7 +2725,7 @@ class MainWindow(QMainWindow):
             tokens = shlex.split(line, comments=True)
             if tokens[:1] == ["model"]:
                 planar = [token.lower() for token in tokens[1:2]]
-                return plane if planar in (["2d"], ["ruckzuck"]) else None
+                return plane if planar in (["2d"], ["ruckzuck"], ["iq100"]) else None
         return plane if is_planar(model, plane) else None
 
     def _resolve_duplicate_model_definitions(self, text: str) -> str | None:

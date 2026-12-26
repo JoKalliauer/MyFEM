@@ -20,6 +20,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-25 03:17 CET: Claude Opus 5.6: Mentions hinged nodes
 2026-12-25 08:09 CET: Claude Opus 5.6: Corrects local y of beams that run right-to-left in the x-y plane
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 -->
 
 # 2D coordinate and beam-orientation convention
@@ -140,6 +141,7 @@ message names internal forces that are not shown.
   moves the line in its own direction. The alternative draws them along the local
   axis (TU Graz), so a positive `Vz` is drawn towards +z.
   [`model RuckZuck`](mfs/model.md#ruckzuck) always uses the alternative.
+* [`model IQ100`](mfs/model.md#iq100) shows the diagrams with the signs and sides of IQ 100.
 * `N` and `T` are drawn towards the reference fiber if positive.
 * All beams of a model share one scale, set by the largest value of the diagram. In
   trusses and frames with short beams, the diagrams are lower, so that they do not mix.

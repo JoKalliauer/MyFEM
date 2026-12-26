@@ -41,6 +41,7 @@
 # 2026-12-25 03:17 CET: Claude Opus 5.6: Draws hinged nodes as open circles
 # 2026-12-25 07:50 CET: Claude Opus 5.6: Selects crossed beams with a frame from right to left
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -337,6 +338,7 @@ class ModelCanvas2D(QGraphicsView):
         self._result_diagram: str | None = None
         self._beam_axes: dict[str, dict[str, tuple[float, float, float]]] = {}
         self._shear_drawing: Literal["axes", "forces"] = "forces"
+        self._like_iq100 = False
         self._buckling_shape: BucklingShape | None = None
         self._shape_is_influence_line = False
         self._shape_hinges: list[tuple[str, float]] | None = None
@@ -855,9 +857,15 @@ class ModelCanvas2D(QGraphicsView):
         """The displayed plane of the current model."""
         return self._view_plane
 
-    def set_shear_drawing(self, shear_drawing: Literal["axes", "forces"]) -> None:
-        """Draw positive shear along the local axis, or follow the forces."""
+    def set_shear_drawing(
+        self, shear_drawing: Literal["axes", "forces"], like_iq100: bool = False
+    ) -> None:
+        """Draw positive shear along the local axis, or follow the forces.
+
+        ``like_iq100`` shows all diagrams with the signs and sides of IQ 100.
+        """
         self._shear_drawing = shear_drawing
+        self._like_iq100 = like_iq100
         self._redraw_model()
 
     def _diagram_side(self, beam_id: str, name: str) -> int:
@@ -866,7 +874,7 @@ class ModelCanvas2D(QGraphicsView):
         Moments are drawn on the tension side: My stretches +z, and Mz -y.
         """
         if name in ("N", "T"):
-            return 1
+            return -1 if self._like_iq100 and name == "N" else 1
         axis, side = ("z", 1) if name in ("Vz", "My") else ("y", 1)
         if name == "Mz" or (name in ("Vy", "Vz") and self._shear_drawing == "forces"):
             side = -1
@@ -878,6 +886,17 @@ class ModelCanvas2D(QGraphicsView):
         along = -(end.y() - start.y()) * vector[0] + (end.x() - start.x()) * vertical
         # An axis normal to the canvas has no visible side.
         return side if along >= -1e-6 else -side
+
+    def _shown_sign(self, beam_id: str, name: str) -> int:
+        """Return the sign with which values are written.
+
+        IQ 100 draws positive moments towards the reference fiber, and positive axial
+        and shear forces on the other side. The local axes do not matter there.
+        """
+        if not self._like_iq100 or name not in ("Vy", "Vz", "My", "Mz"):
+            return 1
+        side = self._diagram_side(beam_id, name)
+        return side if name in ("My", "Mz") else -side
 
     def set_result_diagram(self, diagram: str | None) -> None:
         """Select an internal force, or ``u`` for the deflection line."""
@@ -1348,6 +1367,7 @@ class ModelCanvas2D(QGraphicsView):
                     shown[highest] = (samples[highest][0], exact[0])
                 if not (upper and envelope):
                     shown[lowest] = (samples[lowest][0], exact[1])
+        sign = self._shown_sign(beam_id, str(self._result_diagram))
         written: list[tuple[float, float]] = []
         for index in chosen:
             position, value = shown[index]
@@ -1364,7 +1384,7 @@ class ModelCanvas2D(QGraphicsView):
             self._draw_value(
                 tip,
                 outside - tip,
-                f"{value:.2f}",
+                f"{value * sign:.2f}",
                 _DIAGRAM_COLOR,
                 2 - abs(value) / largest,
             )

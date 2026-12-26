@@ -50,6 +50,7 @@
 # 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages
+# 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -1112,6 +1113,11 @@ class CommandScript:
             conventions = self._data.setdefault("conventions", {"axial": "tension"})
             conventions["shear_drawing"] = "axes"
             self._view_plane = "xz"
+        elif len(args) == 1 and args[0].lower() == "iq100":
+            # The settings of the program IQ 100: the diagrams have its signs and sides.
+            conventions = self._data.setdefault("conventions", {"axial": "tension"})
+            conventions["signs"] = "IQ100"
+            self._view_plane = "xy"
         elif args in (
             ["2D", "xz", "x=right", "z=down"],
             ["3D", "xz", "x=right", "z=down"],
@@ -1126,7 +1132,7 @@ class CommandScript:
             raise ValueError(
                 "model syntax: model 2D xz x=right z=down, "
                 "model 2D xy x=right y=up, model 3D xz x=right z=down, "
-                "model 3D xy x=right y=up, or model RuckZuck"
+                "model 3D xy x=right y=up, model RuckZuck, or model IQ100"
             )
         self._data["view_plane"] = self._view_plane
         self._model_declared = True
@@ -2002,6 +2008,8 @@ def model_to_commands(data: object) -> str:
     conventions = data.get("conventions", {})
     if "shear_drawing" in conventions:
         lines = ["model RuckZuck"]
+    elif "signs" in conventions:
+        lines = ["model IQ100"]
     for material in records("materials"):
         if material.get("auto_generated"):
             continue
@@ -2203,7 +2211,7 @@ def model_to_commands(data: object) -> str:
         )
         lines.append(_script_line(tokens, ""))
     if conventions and (
-        "shear_drawing" not in conventions or conventions["axial"] != "tension"
+        set(conventions) == {"axial"} or conventions["axial"] != "tension"
     ):
         lines.append(f"convention axial={conventions['axial']}")
     for item in validate_influence_lines(data):
