@@ -10,6 +10,7 @@ Last Changes:
 2026-12-25 05:25 CET: Claude Opus 5.6: Adds cross sections that vary along a beam
 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
 2026-12-26 20:03 CET: Claude Opus 5.6: Explains beam ends that slide across the axis in second-order theory
+2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
 )
 
 # `beam`
@@ -166,6 +167,12 @@ beam B2 N2 N3 section=footing bedding_Dz=2E7 bedding_Ry=5E6
 * With a bedding against rotation, the shear force is not the slope of the moment:
   the moment of the bedding adds to it. MyFEM prints the force that acts on the
   cross section. IQ 100 prints the slope of the moment.
+* `bedding_Rx`, `bedding_Ry`, and `bedding_Rz` act on the rotation φ of the **cross section**, not
+  on the slope w' of the beam axis. Both only differ in beams with
+  [shear deformation](section.md#shear-deformation), where w' = φ + γ with the shear strain γ. φ fits
+  a bedding that holds the whole cross section; w' fits one that is attached along the axis or a
+  flange. IQ 100 uses w'. In one of its examples (GA = 20 MN, EI = 12 MNm², L = 6 m), the
+  largest difference of the moments was 2.2 kNm, 1 % of the largest moment.
 * **The bedding also pulls.** If the pressure changes its sign, soil would lift
   off there, and the results are not valid for it.
 * Support reactions do not contain the bedding. A rigid support carries the

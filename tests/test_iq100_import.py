@@ -15,6 +15,7 @@
 # 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
+# 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
 
 """Test the import of plane frames from IQ 100.
 
@@ -381,6 +382,18 @@ def test_factors_of_prescribed_displacements_are_named() -> None:
     data = _with_combinations(_export(script), {"1": loads})
     _, notes = iq100_commands(data, "a.esw")
     assert any("FACTORS OF PRESCRIBED DISPLACEMENTS" in note for note in notes)
+
+
+def test_exported_bedding_is_imported_and_its_difference_is_named() -> None:
+    script = f"{_BEAM}{_CLAMPED}{_PUSH}".replace(
+        "beam AB A B", "beam AB A B bedding_Dz=2E6 bedding_Ry=4E6"
+    )
+    text, notes = iq100_commands(_export(script), "a.esw")
+    assert "bedding_Dy=2000000 bedding_Rz=4000000" in text
+    assert not any("slope of the axis" in note for note in notes)
+    script = script.replace("I_T=1E-6", "I_T=1E-6 A_Vz=2E-3")
+    _, notes = iq100_commands(_export(script), "a.esw")
+    assert any("slope of the axis" in note for note in notes)
 
 
 def test_jump_along_a_beam_agrees_with_iq100(tmp_path: Path) -> None:

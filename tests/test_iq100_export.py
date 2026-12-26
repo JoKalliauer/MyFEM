@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-23 00:55 CET: Claude Opus 5.6: Tests the IQ 100 export
+# 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
 
 """Test the export of plane frames to IQ 100.
 
@@ -180,6 +181,26 @@ def test_springs_displacements_and_hinges() -> None:
     assert last["amounts"] == pytest.approx([-0.01, -0.02, 3000])
 
 
+@pytest.mark.parametrize(
+    ("end", "bedding", "expected"),
+    [
+        ("x=8 z=-3", "bedding_DZ=2E6 bedding_Dz=1E6 bedding_Ry=4E6", (3000, 4000)),
+        ("x=4 z=1", "bedding_DX=2E6", (2000, 0)),
+        ("x=8 z=0", "bedding_Dz=1E6 bedding_Dy=5E6 bedding_DY=5E6", (1000, 0)),
+    ],
+)
+def test_bedding_in_the_plane(
+    end: str, bedding: str, expected: tuple[float, float]
+) -> None:
+    file = _export(
+        f"{_CANTILEVER}node C {end}\nbeam BC B C material=S section=Q {bedding}\n"
+        "load node B direction=FX value=1000 case=default\n"
+    )
+    first, second = (beam["rest"] for beam in file["beams"])
+    assert first == [0] * 16
+    assert (second[2], second[4]) == pytest.approx(expected)
+
+
 def test_x_y_plane_uses_its_own_section_values() -> None:
     file = _export(
         f"model 2D xy x=right y=up\n{_MATERIAL}"
@@ -221,6 +242,8 @@ def test_second_order_uses_the_axial_forces_of_myfem() -> None:
         ("load node B direction=FY value=1 case=default", "load FY on 'B'"),
         ("node C x=5 y=1 z=0\nbeam BC B C", "nodes with different y"),
         ("node C x=5 z=0\nbeam BC B C tension_only=true", "tension_only of beam 'BC'"),
+        ("node C x=5 z=0\nbeam BC B C bedding_DZ=1", "bedding_DZ of beam 'BC'"),
+        ("node C x=4 z=0\nbeam BC B C bedding_Dx=1", "bedding_Dx of beam 'BC'"),
         ("node C x=5 z=0\nbeam BC B C release_end=Dx", "release Dx of beam 'BC'"),
         ("node C x=5 z=0\nbeam BC B C release_end=Dz", "release Dz of beam 'BC'"),
         (

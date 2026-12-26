@@ -15,6 +15,7 @@
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
+# 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -172,6 +173,7 @@ def iq100_file(
             row += [len(own), *range(len(total) + 1, len(total) + len(own) + 1)]
             total += own
         rest = [0] * _BEAM_END
+        rest[2], rest[4], _ = _bedding(beam, nodes[start], nodes[end], plane)
         if second_order:
             rest[8] = _axial_force(model, result, beam["id"])
         values += row + rest
@@ -210,9 +212,14 @@ def _reject_unsupported(
         found.append(f"nodes with different {plane.normal} (IQ 100 is plane)")
     for beam in model["beams"]:
         name = f"beam {beam['id']!r}"
-        for key in ("tension_only", "compression_only", "bedding", "section_end"):
+        for key in ("tension_only", "compression_only", "section_end"):
             if beam.get(key):
                 found.append(f"{key} of {name}")
+        ends = (nodes[beam[key]] for key in ("node_start", "node_end"))
+        found += [
+            f"{key} of {name} (IQ 100 has bedding only across beams and against rotation)"
+            for key in _bedding(beam, *ends, plane)[2]
+        ]
         released = {*beam.get("releases_start", []), *beam.get("releases_end", [])}
         for release in sorted(released & {"Dx", plane.shear_release}):
             found.append(f"release {release} of {name}")
@@ -238,6 +245,32 @@ def _reject_unsupported(
         raise ValueError(
             "The IQ 100 export does not support:\n" + "\n".join(dict.fromkeys(found))
         )
+
+
+def _bedding(
+    beam: dict[str, object],
+    start: dict[str, object],
+    end: dict[str, object],
+    plane: _Plane,
+) -> tuple[float, float, list[str]]:
+    """Return the bedding across a beam and against rotation in kN and m.
+
+    The list names beddings that also act along the beam. Those out of the plane have no
+    influence, so they are left out.
+    """
+    across = {f"D{plane.up}"}
+    length = math.hypot(end["x"] - start["x"], end[plane.up] - start[plane.up])
+    if abs(end[plane.up] - start[plane.up]) <= _TOLERANCE * length:
+        across.add(f"D{plane.up.upper()}")
+    elif abs(end["x"] - start["x"]) <= _TOLERANCE * length:
+        across.add("DX")
+    in_plane = {"Dx", "DX", f"D{plane.up}", f"D{plane.up.upper()}"}
+    values = beam.get("bedding", {})
+    return (
+        sum(value for key, value in values.items() if key in across) / 1e3,
+        values.get(plane.release, 0.0) / 1e3,
+        [f"bedding_{key}" for key in values if key in in_plane - across],
+    )
 
 
 def _places(

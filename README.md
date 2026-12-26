@@ -63,6 +63,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
+2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
 -->
 
 # MyFEM
@@ -607,6 +608,9 @@ in the x-z or x-y plane.
 * Exported are nodes, beams with `E`, `A`, and the moment of inertia of the plane, hinges,
   supports with springs and prescribed displacements, nodal, point, and distributed loads,
   and self-weight. Beams with a shear area get their shear stiffness.
+* Bedding across a beam and against its rotation in the plane is exported; bedding out of the plane
+  has no influence and is left out. In beams with shear deformation, bedding against rotation
+  [acts differently in IQ 100](./docs/mfs/beam.md#elastic-bedding).
 * The loads already contain the factors of the combination. **Lastkombinationen** is empty.
 * With `analysis order=2`, the beams use second-order theory. IQ 100 needs their axial forces
   for this, so MyFEM calculates first and writes the mean value of each beam. These forces do
@@ -615,7 +619,7 @@ in the x-z or x-y plane.
 * Frames with negative coordinates are moved, because the sheet of IQ 100 starts at 0.
 
 MyFEM refuses to export what would be lost: loads out of the plane, inclined supports, other
-releases than hinges, beams that act in tension or compression only, bedding, temperature,
+releases than hinges, beams that act in tension or compression only, bedding along a beam, temperature,
 prestress, jumps and kinks in beams, springs between nodes or at beam ends, offsets, imperfections, and construction stages.
 
 The layout of the files is not documented by IQ 100. In a test frame, both programs gave the
@@ -661,7 +665,9 @@ In the examples of IQ 100, both programs gave the same first-order results, unle
 had reported something as not imported. With second-order theory, IQ 100 uses
 the axial forces N Ⅱ of the file, while MyFEM calculates them. If N Ⅱ does not fit the loads, the
 moments differ, in some examples by more than 10 %. After the axial forces of MyFEM were entered in
-IQ 100, the results agreed within the printed accuracy, except 1 % in a beam with bedding. A
+IQ 100, the results agreed within the printed accuracy, except 1 % in a beam with shear deformation and bedding
+against rotation, which [acts on the slope of the axis](./docs/mfs/beam.md#elastic-bedding) in IQ 100 and on the
+rotation of the cross section in MyFEM. A
 suspension bridge could not be checked this way, because IQ 100 found no solution with these forces.
 
 ## STIFF export

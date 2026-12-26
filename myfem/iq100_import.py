@@ -15,6 +15,7 @@
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Imports temperature with second-order theory for the analytical solver
 # 2026-12-26 16:22 CET: Claude Opus 5.6: Imports IQ 100 files as model IQ100 in the x-y plane
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
+# 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
 
 """Turn plane frames of IQ 100 (.esw) into MyFEM commands.
 
@@ -568,6 +569,12 @@ class _Writer:
                     f"NOT IMPORTED: THE BEDDING of beam {beam.name}, because it varies "
                     "along the beam."
                 )
+        if beam.shear and "bedding_Rz" in options:
+            self.notes.append(
+                f"Beam {beam.name} has bedding against rotation and shear deformation. In "
+                "MyFEM, this bedding holds the rotation of the cross section; in IQ 100, "
+                "the slope of the axis. The results differ."
+            )
         return options
 
     def _support(self, number: int, node: Node) -> list[str]:
