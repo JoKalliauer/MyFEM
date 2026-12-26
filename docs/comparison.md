@@ -4,7 +4,7 @@
 Last Changes:
 2026-12-26 12:00 CET: Claude Opus 5.6: Compares MyFEM with nine other programs
 2026-12-26 14:08 CET: Claude Opus 5.6: Adds PyNite, code_aster, and CalculiX; ATENA runs on Windows only
-2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames first
+2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
 )
 
 # Comparison with other programs
@@ -14,6 +14,10 @@ Draw nodes and beams with the mouse, add supports and loads, press **Calculate**
 the deflection, and the reactions in the drawing. There is no mesh to make, and only the deflection
 needs a material and a cross section; without them, MyFEM assumes the same one for all beams.
 New models are 2D, so the dialogs show only what matters in the plane.
+
+It can calculate in two ways: with finite elements (PyNite), or analytically. The
+[analytical solver](mfs/analysis.md#analytical-solver) solves the differential equations of the beams
+exactly and writes the formulas of N, V, M, and the deflection, such as `My = 30*s - 5*s^2`.
 
 A table of functions does not show how easy a program is. The large programs below can do far more
 than MyFEM, but for a plane frame most of that is in the way. RuckZuck and IQ 100 are also simple
@@ -44,6 +48,7 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 | Spatial frames | ✓ | – | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Plates and solids | – | – | – | – | (✓) ² | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Input as a text script | ✓ | – | – | – | ✓ | (✓) ³ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Analytical calculation with formulas as output | ✓ | ? | ? | ? | – | ? | ? | ? | ? | ? | ? | ? | ? |
 | Second-order theory | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Large deformations | – | ? | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Buckling loads | ✓ | ? | ? | ✓ | – | E | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ✓ |
@@ -71,9 +76,9 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 ## What stands out
 
 * **MyFEM**: a very simple GUI for plane frames, and the only one here that is open source and runs on
-  Linux, too. Spatial frames work in the same GUI. It also has two separate solvers (PyNite and an
-  analytical one) that check each other, writes the combinations of EN 1990, and exports to six other
-  programs: RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
+  Linux, too. Spatial frames work in the same GUI. An analytical solver writes the formulas
+  of the internal forces and checks the results of PyNite. MyFEM also writes the combinations of
+  EN 1990 and exports to six other programs: RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
 * **RuckZuck**: cables with sag in a small and quick plane frame program.
 * **IQ 100**: harmonic vibration in a plane frame program.
 * **STIFF**: teaching in Excel; the calculation can be followed in the cells, with a diagram of the
