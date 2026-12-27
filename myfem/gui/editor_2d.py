@@ -22,12 +22,13 @@
 # 2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other, with a preview of the
 #   next one
 # 2026-12-27 11:20 CET: Claude Opus 5.6: Zooms to a window, and chooses places for supports
+# 2026-12-27 15:45 CET: Claude Opus 5.6: Shows the whole structure despite many texts at one place
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
 import itertools
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -99,6 +100,7 @@ _ZOOM_FACTOR = 1.15
 _MIN_ZOOM = 0.2
 _MAX_ZOOM = 20.0
 _MAX_FIT = 10.0
+_LEAST_SHARE = 0.25  # of the view that the structure takes, despite many texts
 _LARGEST_DIAGRAMS = 2.5  # Diagrams grow up to this zoom.
 _LOAD_COLOR = "#1976d2"
 _LOAD_ARROW_LENGTH = 24.0
@@ -877,18 +879,34 @@ class ModelCanvas2D(QGraphicsView):
         self._redraw_model()
 
     def zoom_to_model(self) -> None:
-        """Show the whole model with its loads and results."""
-        # Symbols keep their size, so the bounds depend on the zoom.
-        for _ in range(8):
-            area = QRectF()
-            for item in self._scene.items():
-                if item.isVisible() and item.data(0) not in (
-                    "grid",
-                    "axes",
-                    "background",
-                ):
-                    area = area.united(item.sceneBoundingRect())
-            if area.isEmpty():
+        """Show the whole model with its loads and results.
+
+        If many texts would leave little room for the structure, show only that whole.
+        """
+        self._zoom_to(self._drawn_area)
+        nodes = self._node_area()
+        size, scale = self.viewport().size(), self.transform().m11()
+        share = max(nodes.width() / size.width(), nodes.height() / size.height())
+        if nodes.size().isNull() or share * scale > _LEAST_SHARE:
+            return
+        if self.zoom < _MAX_FIT * 0.999:
+            self._zoom_to(self._node_area)
+
+    def _drawn_area(self) -> QRectF:
+        area = QRectF()
+        for item in self._scene.items():
+            if item.isVisible() and item.data(0) not in ("grid", "axes", "background"):
+                area = area.united(item.sceneBoundingRect())
+        return area
+
+    def _node_area(self) -> QRectF:
+        return QPolygonF(list(self._node_positions.values())).boundingRect()
+
+    def _zoom_to(self, find_area: Callable[[], QRectF]) -> None:
+        """Show an area of the scene; symbols in it may keep their size."""
+        for _ in range(8):  # The bounds of the symbols depend on the zoom.
+            area = find_area()
+            if area.isEmpty() and area.size().isNull():
                 self._set_view(1.0, QPointF(0, 0))
                 return
             size, scale = self.viewport().size(), self.transform().m11()

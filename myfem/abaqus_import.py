@@ -8,6 +8,7 @@
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Turns beams and trusses of Abaqus into commands
 # 2026-12-27 15:14 CET: Claude Opus 5.6: Finds loads that vary along elements with three nodes
 # 2026-12-27 15:22 CET: Claude Opus 5.6: Reads included files, and keeps nodes in the plane
+# 2026-12-27 15:45 CET: Claude Opus 5.6: Turns loads that grow step by step into one load case
 
 """Turn input files (.inp) of Abaqus with beams and trusses into MyFEM commands.
 
@@ -53,6 +54,8 @@ _SHEAR = {
 _OUT_OF_PLANE = 100
 # So many elements whose loads lie on a line stand for a load that varies.
 _FEWEST_STEPS = 8
+# So many different values in the steps make one load case with factors.
+_FEWEST_FACTORS = 3
 _VIEWS = {
     "xy": ("2D xy x=right y=up", 2, (1, 2, 6)),
     "xz": ("2D xz x=right z=down", 1, (1, 3, 5)),
@@ -873,7 +876,7 @@ class _Importer:
 
     def commands(self) -> list[str]:
         """Return the commands of the whole model."""
-        self.cases: dict[frozenset[int], str] = {}
+        self.cases: dict[tuple[float, ...], str] = {}  # factors of the steps
         self.case_names = _Names()
         names = _Names()
         self.steps = [names.new(step.name) for step in self.file.steps]
@@ -888,9 +891,14 @@ class _Importer:
         loads = self._load_lines()
         combinations = []
         for index, step in enumerate(self.steps):
-            acting = [name for steps, name in self.cases.items() if index in steps]
-            factors = " ".join(f"{name}=1" for name in acting or [step])
-            combinations.append(f"combination {step} {factors}")
+            acting = [
+                f"{name}={_value(factors[index])}"
+                for factors, name in self.cases.items()
+                if factors[index]
+            ]
+            combinations.append(
+                f"combination {step} {' '.join(acting or [f'{step}=1'])}"
+            )
         return [
             f"model {self._view()}",
             *properties,
@@ -1000,17 +1008,24 @@ class _Importer:
         ]
 
     def _acting(self, values: list[float]) -> Iterable[tuple[str, float]]:
-        """Yield the load case and the value; equal steps share a load case."""
-        for value in dict.fromkeys(values):
-            if not value:
-                continue
-            steps = frozenset(i for i, other in enumerate(values) if other == value)
-            if steps not in self.cases:
-                wish = "_".join(self.steps[i] for i in sorted(steps))
-                self.cases[steps] = self.case_names.new(
+        """Yield the load case and the value; equal steps share a load case.
+
+        A load that grows step by step gets one load case with factors.
+        """
+        different = [value for value in dict.fromkeys(values) if value]
+        grows = len(different) >= _FEWEST_FACTORS
+        for value in different[:1] if grows else different:
+            factors = tuple(
+                float(f"{other / value:.10g}") if grows else float(other == value)
+                for other in values
+            )
+            if factors not in self.cases:
+                steps = [self.steps[i] for i, factor in enumerate(factors) if factor]
+                wish = "_".join(steps)
+                self.cases[factors] = self.case_names.new(
                     wish if len(steps) == 1 or len(wish) < 30 else "common"
                 )
-            yield self.cases[steps], value
+            yield self.cases[factors], value
 
     def _load_lines(self) -> list[str]:
         lines = []

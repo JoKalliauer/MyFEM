@@ -530,6 +530,19 @@ def test_import_of_included_file(tmp_path) -> None:
         abaqus_commands(_ARCH, "arch.inp", tmp_path)
 
 
+def test_loads_that_grow_become_one_load_case(tmp_path) -> None:
+    (tmp_path / "arch.inpData").write_text(_ARCH_DATA, encoding="utf-8")
+    steps = "".join(
+        f"*Step, name=S{i}, nlgeom=YES\n*Static\n*Cload\nTop, 2, {-2000 * i}.\n*End Step\n"
+        for i in range(1, 5)
+    )
+    text = abaqus_commands(_ARCH.splitlines()[0] + "\n" + steps, "a.inp", tmp_path)[0]
+    assert text.count("\nload ") == 1
+    assert "load node Top direction=FY value=-2000 case=S1_S2_S3_S4\n" in text
+    assert "combination S1 S1_S2_S3_S4=1\n" in text
+    assert "combination S3 S1_S2_S3_S4=3\n" in text
+
+
 def test_import_warns_about_other_units_and_skipped_steps() -> None:
     data = _ASSEMBLY.replace("2.1e11", "210000.") + (
         "*Step, name=Modes, perturbation\n*Frequency\n5\n*End Step\n"
@@ -566,6 +579,29 @@ def test_abaqus_in_the_gui(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     text = window.script_editor.toPlainText()
     assert "load node B direction=FZ value=1350 case=C" in text
     assert window.current_script is None
+
+    # The view shows the whole model after the import, wherever it lies.
+    far = _BEAM.replace("x=0 z=0", "x=500 z=90").replace("x=6 z=0", "x=560 z=90")
+    path.write_text(_export(far + _LOADED), encoding="utf-8")
+    window.show()
+    window.script_editor.document().setModified(False)
+    assert window.open_script_path(path), messages
+    canvas = window.canvas_2d
+    shown = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
+    assert len(canvas._node_positions) == 2
+    assert all(shown.contains(place) for place in canvas._node_positions.values())
+    # Many texts at one node must not push the structure out of the view.
+    many = "".join(
+        f"load node B direction=FZ value={i} case=L{i}\n" for i in range(1, 200)
+    )
+    window.script_editor.setPlainText(_PROPERTIES + far + many + _COMBINATIONS)
+    canvas.zoom_to_model()
+    shown = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
+    first, last = canvas._node_positions.values()
+    assert shown.contains(first)
+    assert shown.contains(last)
+    assert abs(last.x() - first.x()) > shown.width() / 2
+    window.script_editor.setPlainText(text := script)
 
     window.script_editor.document().setModified(False)
     path.write_text("other", encoding="utf-8")

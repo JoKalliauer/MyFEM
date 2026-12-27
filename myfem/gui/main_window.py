@@ -6282,6 +6282,7 @@ class MainWindow(QMainWindow):
             self.script_editor.setPlainText(text)
             self.script_editor.document().setModified(False)
             self._new_model = False
+            self.canvas_2d.zoom_to_model()
             self._record_recent_file(path)
             self.statusBar().showMessage(f"Imported {path}", 3000)
             return True
@@ -6931,6 +6932,7 @@ class MainWindow(QMainWindow):
         self._new_model = True
         self.script_editor.setPlainText(text)
         self.script_editor.document().setModified(True)
+        self.canvas_2d.zoom_to_model()
         notes = [
             *notes,
             f"Compare the results with {program} before you use the model.",

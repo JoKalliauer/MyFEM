@@ -724,8 +724,8 @@ two distant nodes. Envelopes, buckling, and natural frequencies are left out, wi
 
 ## Abaqus import
 
-**File > Import > Abaqus** or **File > Open** reads an `.inp` file as a new model. MyFEM shows what differs
-and writes it as comments at the top of the script.
+**File > Import > Abaqus** or **File > Open** reads an `.inp` file as a new model and shows the whole model. MyFEM
+tells what differs and writes it as comments at the top of the script.
 
 * **The file must use SI units** (N, m, kg, s, K). Abaqus files name no units, so MyFEM cannot check them. It
   only warns if `E` is so small that the file probably uses mm and N/mm².
@@ -740,6 +740,8 @@ and writes it as comments at the top of the script.
   offsets.
 * Each static step becomes a load combination, with the loads that stay from the steps before it. `NLGEOM`
   becomes `analysis order=3`, or `order=2` with springs between nodes or offsets.
+* A load with three or more different values in the steps becomes one load case, and the combinations contain the
+  factors.
 * Files that `*INCLUDE` names are read from the folder of the input file. Steps that only write matrices
   (`*MATRIX GENERATE`) are skipped.
 * If everything lies in the x-y or x-z plane, the model is 2D. With `NLGEOM`, nodes that the file holds out of the
