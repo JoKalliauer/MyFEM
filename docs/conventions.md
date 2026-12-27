@@ -14,14 +14,22 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-26 16:31 CET: Claude Opus 5.6: Adds model IQ100 and third-order theory; connects beams only at their ends
 2026-12-26 20:03 CET: Claude Opus 5.6: Explains the direction of V in second-order theory; adds jumps and kinks in beams
 2026-12-26 22:03 CET: Claude Opus 5.6: Draws sliding supports as a triangle or block with a parallel line
+2026-12-27 10:35 CET: Claude Opus 5.6: Describes the x-y plane, too
 -->
 
-# 2D coordinate and beam-orientation convention
+# Coordinate and sign conventions
 
 ## Global axes
 
-The 2D model lies in the global x-z plane with `y = 0`. Positive x points right
-and positive z points down. The canvas uses the same directions.
+All models are spatial. The canvas shows one of two planes, chosen by the
+[`model`](mfs/model.md) command:
+
+| Plane | Right | Vertical | Third axis, towards the viewer |
+|---|---|---|---|
+| x-z (default) | x | z down | y |
+| x-y | x | y up | z |
+
+A 2D model lies in this plane, with `y = 0` or `z = 0`.
 
 ## Beam reference fiber
 
@@ -30,9 +38,11 @@ the positive reference-fiber direction is the normalized vector
 `(-delta_z, delta_x)`, where `delta_x` and `delta_z` are the end coordinates
 minus the start coordinates. The canvas indicates this reference fiber with
 three short, thin gray dashes parallel to and offset from the beam centerline.
+In the x-y plane, it is drawn on the same side on the screen: below a beam directed
+left-to-right, which is negative y.
 
 Therefore, a beam directed left-to-right has its reference fiber below it
-(positive z). A beam directed bottom-to-top has its reference fiber to the
+(positive z in the x-z plane). A beam directed bottom-to-top has its reference fiber to the
 right (positive x). Reversing the beam's start and end nodes reverses the
 reference-fiber direction.
 
@@ -60,10 +70,11 @@ Values refer to the true beam length. With `reference=projected`, they refer to
 ## 2D supports
 
 The canvas displays the in-plane restraint degrees of freedom: `DX`, `DZ`, and
-`RY`. It uses a hatched triangle for a pin (`DX` and `DZ` restrained, `RY` free) and a
+`RY` in the x-z view, and `DX`, `DY`, and `RZ` in the x-y view. It uses a hatched triangle for a
+pin (both translations restrained, the rotation free) and a
 hatched block for a fixed support. If the support can move in one direction, a line parallel to
 that direction takes the place of the hatching. Other in-plane combinations are marked directly at the node.
-Out-of-plane restraints (`DY`, `RX`, and `RZ`) are not shown in the 2D view.
+The other three restraints are not shown.
 The symbols of [inclined supports](mfs/support.md#inclined-supports) turn with their
 axes: counterclockwise for a positive `rotate_RY` in the x-z view and a positive
 `rotate_RZ` in the x-y view.

@@ -9,6 +9,7 @@
 2026-12-25 22:00 CET: Claude Opus 5.6: Adds springs, offset beam ends, stress checks, and natural frequencies
 2026-12-26 12:03 CET: Claude Opus 5.6: Adds construction stages; moves the design to extensions, with National Annexes
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds third-order theory, and jumps and kinks in beams
+2026-12-27 10:35 CET: Claude Opus 5.6: Calculates with the chosen solver
 -->
 
 # MyFEM `.mfs` Command Manual
@@ -62,7 +63,7 @@ load distributed B1 direction=FZ value_start=10000 value_end=10000
 ```
 
 The GUI saves and opens these scripts; Calculate compiles `.mfs` to `.json`,
-runs PyNite, and writes `.out`. Use `model 2D xy x=right y=up` for the x-y
+runs the [chosen solver](analysis.md), by default PyNite, and writes `.out`. Use `model 2D xy x=right y=up` for the x-y
 plane, and `model 3D ...` for spatial models.
 The load manual documents nodal forces and moments, beam point forces and
 moments, and distributed beam forces.

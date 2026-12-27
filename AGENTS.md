@@ -10,6 +10,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 04:11 CET: Claude Opus 5.6: Forbids decompiling and disassembling other programs
 2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
 2026-12-27 00:32 CET: Claude Opus 5.6: Describes the header comments of Markdown files
+2026-12-27 10:35 CET: Claude Opus 5.6: Describes the real architecture and layout: the script is the model; drops steps that are done
 -->
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -20,7 +21,7 @@ This file is read at the start of every session. Follow it unless the human main
 
 MyFEM is open-source 3D structural beam analysis with a desktop GUI, intended to make structural analysis freely accessible, transparent and easy to reproduce. Solvers: PyNiteFEA (default), the analytical solver of MyFEM, and IQ100 through an extension that is available upon request.
 
-Target platforms: **Linux, Windows (native) and WSL (WSLg).** Everything must work on all three. Mac might be a future plan, but should not be officially be tested against.
+Target platforms: **Linux, Windows (native) and WSL (WSLg).** Everything must work on all three. GitHub also builds `.dmg` files for macOS, but macOS is not officially tested.
 
 ## 2. Language
 
@@ -32,18 +33,16 @@ Target platforms: **Linux, Windows (native) and WSL (WSLg).** Everything must wo
 | Task | Library |
 |---|---|
 | GUI | PySide6 (Qt Widgets) |
-| 2D editor | `QGraphicsView` / `QGraphicsScene` |
+| 2D editor and diagrams (N/V/M etc.) | `QGraphicsView` / `QGraphicsScene` |
 | 3D view (later) | PyVista + pyvistaqt |
-| Plots (N/V/M etc.) | Matplotlib (`FigureCanvasQTAgg`); drawing diagrams in the scene may follow later |
 | Solvers | PyNiteFEA, analytical (MyFEM), IQ100 (extension, upon request) |
 | Model files | JSON (`.mfs` command source) |
 | Configuration | see section 9 |
-| Tables | Qt Model/View |
-| Undo/redo | `QUndoStack` / `QUndoCommand` |
+| Undo/redo | undo of the script editor (`QPlainTextEdit`) |
 | Tests | pytest |
 | Lint/format | ruff |
 | Environment | uv (`pyproject.toml` + `uv.lock`) |
-| Deployment (later) | `pyside6-deploy` |
+| Deployment | PyInstaller, see `packaging/README.md` |
 
 Do **not** add other GUI toolkits (PyQt, wxPython, Tk, GTK, Dear PyGui, Electron/Tauri, browser/web frontends, Streamlit/Gradio/Kivy). Do not add new dependencies without asking; justify any proposal in one sentence.
 
@@ -59,28 +58,32 @@ Do **not** add other GUI toolkits (PyQt, wxPython, Tk, GTK, Dear PyGui, Electron
 ## 5. Architecture
 
 ```
-GUI (PySide6)  ->  commands (QUndoCommand)  ->  Model (pure Python)  ->  Solver wrapper  ->  Results
+GUI (PySide6)  ->  .mfs script  ->  JSON model  ->  solver  ->  .out file  ->  GUI
 ```
 
-1. **The model and solver layers never import Qt.** (`myfem/model`, `myfem/solver`, `myfem/io`). They must be testable with plain pytest and no display.
-2. A thin **Qt adapter layer** wraps the pure-Python model (Qt item models, change signals).
-3. **All model changes go through `QUndoCommand` subclasses** (`AddNode`, `MoveNode`, `AddBeam`, `DeleteBeam`, ...). Views and tools must never mutate the model directly. This guarantees consistent undo/redo and keeps 2D and 3D views in sync.
-4. Views react to model-change signals and redraw. Views do not talk to each other.
-5. **Tools** (select, node, beam, ...) are small state machines separate from the view widgets. "Beam from node A to node B" uses the same tool logic in 2D and 3D; only the source of click events differs.
-6. The solver wrapper is the only place that knows PyNite's API and its axis conventions (see section 7).
+1. **Only `myfem/gui/` imports Qt.** All other modules must be testable with plain pytest and no display, and must not import `myfem.gui`.
+2. **The `.mfs` script is the model.** The GUI changes only the text of the script; `myfem/script.py` compiles it to the JSON model. So undo and redo are those of the script editor. Make each user action one undo step.
+3. After each change of the script, the canvas gets the newly compiled model and redraws. The canvas never changes the model; it only sends signals such as `node_position_clicked`.
+4. Only `myfem/pynite_export.py`, the scripts that it generates, and `myfem/stiffness.py` know PyNite's API and its axis conventions (see section 7).
 
-Suggested layout:
+Layout:
 
 ```
 myfem/
-  model/      # dataclasses, validation, no Qt
-  io/         # JSON load/save, schema, version migration
-  solver/     # PyNite wrapper, unit/axis conversion
-  gui/        # PySide6 only: adapters, commands, tools, views, dialogs
-  cli.py      # headless run: load JSON, solve, print/plot
+  script.py             # compiles .mfs to JSON
+  structural_options.py # validation of the optional model fields
+  versioning.py         # version of MyFEM and of the model format
+  pynite_export.py      # PyNite, writes and runs the .py file
+  analytic.py           # analytical solver
+  large_deformation.py  # third-order theory
+  *_results.py          # read the .out file
+  *_export.py, *_import.py  # files of other programs
+  gui/                  # PySide6 only: window, canvas, dialogs
+converter/              # SOFiSTiK export, a project of its own
+packaging/              # installable programs
+docs/                   # manuals of .mfs and JSON, conventions
 tests/
-  reference/  # reference cases with known analytical solutions
-examples/
+  reference/            # reference cases with known analytical solutions
 ```
 
 ## 6. Interaction concept
@@ -89,14 +92,14 @@ examples/
 |---|---|
 | Create node | click in the selected x-z or x-y projection (grid snapping); edit x, y, and z in a dialog |
 | Move node | edit coordinates in a dialog |
-| Create beam | click or drag from node to node |
+| Create beam | click node after node; a thin line previews the next beam, a right-click starts at another place |
 | Selection | click a node or beam |
 | Technology | QGraphicsView |
 
 * The canvas projects the 3D model onto either x-z (x right, z down) or x-y (x right, y up).
 * Canvas-created x-z nodes start with `y = 0`; x-y nodes start with `z = 0`. The off-plane coordinate remains editable.
 * Supports expose all six degrees of freedom. Nodal and beam point loads expose all three global force and moment axes; distributed beam loads expose the three global force axes, optionally per projected length (snow), and the local axes perpendicular to the beam (wind). For 2D models, dialogs offer only the local axis in the plane.
-* In the future GUI, pressing **F1** while the "Recorded commands" editor is active must show context-sensitive help for the `.mfs` command on the current line or at the cursor. The help may be displayed in the GUI language selected by the user. If no command is active, show the `.mfs` command overview. Do not replace the canvas with this help.
+* **F1** shows the manual page of the `.mfs` command on the current line of the script or in the command field, otherwise the command overview. It opens in a window of its own and does not replace the canvas.
 
 ## 7. Units, axes, conventions
 
@@ -119,7 +122,7 @@ examples/
 * Use stable string IDs for nodes and beams, not list indices.
 * Write deterministic output (sorted keys, fixed indentation) so files diff cleanly in Git.
 * `.mfs` is the line-oriented, human-readable MyFEM command script. Parse it as MyFEM commands; never execute it as Python. The script compiler generates the corresponding JSON model.
-* The GUI's **Calculate** action saves the `.mfs`, generates same-basename `.json` and `.py` files, runs PyNite, and saves solver output as same-basename `.out`.
+* The GUI's **Calculate** action saves the `.mfs`, generates same-basename `.json` and `.py` files, runs the chosen solver (PyNite by default), and saves its output as same-basename `.out`.
 * Keep the generated `.py` runnable with the project's PyNite environment. Report calculation failures clearly; do not present partial output as a successful result.
 
 ## 9. Configuration
@@ -140,14 +143,7 @@ Configuration (user preferences, not model data) uses **TOML** read with `tomlli
 
 ## 11. Working style
 
-* Work in **small vertical slices**; one logical change per commit, tests green before the next step. Suggested order:
-  1. JSON load, solve with PyNite, print results (tested against reference cases)
-  2. Matplotlib output for N/V/M
-  3. Empty PySide6 window with a QGraphicsView
-  4. Create/move nodes in 2D
-  5. Beams, then supports and loads
-  6. Tables and undo/redo
-  7. Extend spatial result visualization and editing workflows
+* Work in **small vertical slices**; one logical change per commit, tests green before the next step.
 * Do not refactor unrelated code. Do not rename or move files without being asked.
 * Prefer simple, readable code with type hints. Keep functions short, docstrings for public API.
 * If a requirement is ambiguous (sign convention, unit, behavior), ask instead of guessing.

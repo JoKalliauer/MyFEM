@@ -9,6 +9,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-07 19:30 CET: Claude: Documents the complete model export
 2026-12-14 12:00 CET: Claude: Names the German AQUA section record QUER
 2026-12-23 00:50 CET: Claude Opus 5.6: Documents reinforced circles
+2026-12-27 10:35 CET: Claude Opus 5.6: Lists what the converter rejects, such as self-weight
 -->
 
 # MyFEM SOFiSTiK Converter
@@ -52,7 +53,11 @@ Conventions:
   length and in local beam axes are converted.
 * A point load inside a beam splits that beam into several `STAB` elements at
   an inserted node and is applied as a nodal load.
-* Self-weight is not applied, matching the PyNite export.
+* The converter rejects models with options that it cannot export: self-weight loads, beam
+  releases, beams in tension or compression only, bedding, varying cross sections, springs,
+  offsets, prescribed displacements, inclined supports, temperature, prestress, jumps, load
+  heights, imperfections, influence lines, construction stages, envelopes, trains, and
+  second-order, buckling, and plastic hinge analysis.
 * The shear areas `A_Vy` and `A_Vz` become `AY` and `AZ`. Sections without them
   are rigid in shear (`AY 0 AZ 0`).
 * A circle with bars becomes `QC` with their total area (`ASA`), diameter, number, and edge

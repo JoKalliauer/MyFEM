@@ -10,6 +10,7 @@
 2026-12-25 21:36 CET: Claude Opus 5.6: Checks normal stresses and deflections
 2026-12-25 22:23 CET: Claude Opus 5.6: Designs steel by EN 1993-1-1 and timber by EN 1995-1-1
 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+2026-12-27 10:35 CET: Claude Opus 5.6: Corrects G in the example, which was 1000 times too large
 -->
 
 # `material`
@@ -17,7 +18,7 @@
 Defines an elastic material.
 
 ```text
-material ID E=210E9 G=80770e9 nu=0.3 rho=78500 [alpha=1.2E-5] [f_y=235E6]
+material ID E=210E9 G=80.77E9 nu=0.3 rho=78500 [alpha=1.2E-5] [f_y=235E6]
 material ID E=11E9 G=0.69E9 nu=0.3 rho=4200 timber=solid f_m_k=24E6 f_t_k=14.5E6 f_c_k=21E6 f_v_k=4E6 E_05=7.4E9
 ```
 

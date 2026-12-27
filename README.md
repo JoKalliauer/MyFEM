@@ -13,7 +13,8 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 22:00 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request; documented envelopes, extensions, springs, and natural frequencies
 2026-12-26 20:37 CET: Claude Opus 5.6: Puts the simple GUI for plane frames first; links a comparison with other programs; documented model IQ100, STIFF files, and third-order theory
 2026-12-26 23:56 CET: Claude Opus 5.6: Adds the code signing policy; calculates live like IQ 100 only in the plane if IQ 100 is chosen
-2026-12-27 01:30 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
+2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
+2026-12-27 10:35 CET: Claude Opus 5.6: Corrects the version rule and the Ubuntu installer; there is no YAML format
 -->
 
 # MyFEM
@@ -53,7 +54,7 @@ There exists a [German Scratchpad](https://github.com/JoKalliauer/MyFEM/blob/mai
           +--------+--------+
           |                 |
        GUI (Qt)         file-format
-          |              JSON/YAML
+          |               .mfs/JSON
           |                 |
           +--------+--------+
                    |
@@ -320,9 +321,8 @@ diagrams `N`, `Vy`, `Vz`, `T`, `My`, `Mz`, and sets how signs are shown. See the
 
 New JSON models use a string `format_version` with base `0.3`, a 3D `dimension`
 of `3`, a `view_plane` of `xz` or `xy`, and a top-level `beams` collection.
-The GUI/package version and format version share this base,
-but their date suffixes can differ. The canonical date suffix supports year,
-month, day, hour, and minute precision. Package metadata uses equivalent PEP 440 dotted numeric components.
+MyFEM and the model format have the same version, including its date suffix.
+The canonical date suffix supports year, month, day, hour, and minute precision. Package metadata uses equivalent PEP 440 dotted numeric components.
 
 ## Ubuntu file association for `.mfs`
 
@@ -339,8 +339,8 @@ Run the installer again if MyFEM shows a generic icon in the dock or for `.mfs` 
 entries installed before 2026-12-23 do not know the icon. Then restart MyFEM.
 
 The installer stores a desktop entry under
-`~/.local/share/applications/myfem.desktop` and starts
-`/home/jkalliau/Dokumente/GitHub/MyFEM/run_myfem.sh` with the selected file.
+`~/.local/share/applications/myfem.desktop` and starts `run_myfem.sh` of this repository
+with the selected file. Run the installer again after moving the repository.
 Afterward, Ubuntu can open `*.mfs` files with MyFEM from Files or the
 applications menu. You can also verify or change the association:
 
