@@ -13,6 +13,7 @@
 #   loads for second-order theory
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Stores the solver and the programs of extensions
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Adds a setting for the number of elements
+# 2026-12-27 16:15 CET: Claude Opus 5.6: Adds a setting to calculate only the last load combination
 
 """Load and save MyFEM user configuration."""
 
@@ -56,6 +57,8 @@ class UserConfig:
     solver: Literal["pynite", "analytic", "iq100"] = "pynite"
     # Factor for the number of elements per beam in PyNite: 1, 2, or 4.
     refinement: int = 1
+    # Calculate only the last load combination of the script, which is faster.
+    last_combination_only: bool = False
     # Folder with the extensions; empty looks next to the folder of MyFEM.
     extensions_folder: str = ""
     # Programs that the extensions use, by the id of the extension.
@@ -119,6 +122,8 @@ def load_user_config(path: Path) -> UserConfig:
         second_order_loads=variable,
         solver=solver if solver in ("analytic", "iq100") else "pynite",
         refinement=refinement,
+        last_combination_only=data.get("analysis", {}).get("last_combination_only")
+        is True,
         extensions_folder=folder if isinstance(folder, str) else "",
         programs={key: v for key, v in programs.items() if isinstance(v, str)},
         hidden_parts=[item for item in hidden if isinstance(item, str)],
@@ -145,6 +150,7 @@ def save_user_config(path: Path, config: UserConfig) -> bool:
         f"second_order_loads = {config.second_order_loads}",
         f"solver = {json.dumps(config.solver)}",
         f"refinement = {config.refinement}",
+        f"last_combination_only = {json.dumps(config.last_combination_only)}",
         "",
         "[extensions]",
         f"folder = {json.dumps(config.extensions_folder, ensure_ascii=False)}",

@@ -22,6 +22,7 @@
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Selects governing load combinations; adds jumps, kinks, and
 #   the number of elements; shows three decimals
 # 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
+# 2026-12-27 16:15 CET: Claude Opus 5.6: Can calculate only the last load combination
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -4845,17 +4846,40 @@ def _output_log_expression(python_path: Path, log_path: Path) -> str:
     return f"Path({str(log_absolute)!r})"
 
 
+def with_last_combination(data: dict[str, object]) -> dict[str, object]:
+    """Return the model with only its last load combination.
+
+    Envelopes and construction stages stay, because they are no load combinations.
+    """
+    return {**data, "load_combinations": data.get("load_combinations", [])[-1:]}
+
+
+def last_combination_note(data: dict[str, object]) -> list[str]:
+    """Say which load combinations ``with_last_combination`` leaves out, if any."""
+    combinations = data.get("load_combinations", [])
+    if len(combinations) < 2:
+        return []
+    return [
+        (
+            f"Only the last of {len(combinations)} load combinations is calculated: "
+            f"{combinations[-1]['id']}. Others can be more unfavourable."
+        )
+    ]
+
+
 def generate_python_script(
     model_path: Path,
     python_path: Path,
     log_path: Path,
     solver: str = "pynite",
     refinement: int = 1,
+    last_only: bool = False,
 ) -> None:
     """Write a standalone PyNite Python script for a MyFEM JSON model.
 
     ``solver`` is used if the model does not name one. ``refinement`` multiplies the
-    number of elements of PyNite; the analytical solver has none.
+    number of elements of PyNite; the analytical solver has none. ``last_only``
+    leaves out all load combinations but the last one, and says so in the result log.
     """
     if refinement not in REFINEMENTS:
         raise ValueError(f"The refinement must be one of {REFINEMENTS}")
@@ -4870,6 +4894,9 @@ def generate_python_script(
     data, combination_comment = _strip_combination_metadata(data)
     warnings = section_warnings(data) + hinge_warnings(data) + envelope_warnings(data)
     warnings += stage_warnings(data)
+    if last_only:
+        warnings += last_combination_note(data)
+        data = with_last_combination(data)
     warnings += touching_node_warnings(data)
     data = with_stage_models(data)
     data = with_held_plane(with_node_hinges(with_true_lengths(data)))
@@ -4906,12 +4933,15 @@ def generate_and_run(
     log_path: Path,
     solver: str = "pynite",
     refinement: int = 1,
+    last_only: bool = False,
 ) -> None:
     """Generate a standalone PyNite script and run it to write the result log.
 
-    ``solver`` and ``refinement`` are those of ``generate_python_script``.
+    The other options are those of ``generate_python_script``.
     """
-    generate_python_script(model_path, python_path, log_path, solver, refinement)
+    generate_python_script(
+        model_path, python_path, log_path, solver, refinement, last_only
+    )
     result = subprocess.run([sys.executable, str(python_path)], check=False)
     if result.returncode != 0:
         prefix = "CALCULATION FAILED: "

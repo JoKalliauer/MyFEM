@@ -29,6 +29,8 @@
 #   unsaved scripts after a crash, zooms to a window, and opens a calculator
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Exports to Abaqus, plane models with plane elements, and
 #   imports its input files
+# 2026-12-27 16:15 CET: Claude Opus 5.6: Can calculate only the last load combination, and shows the whole
+#   model after opening a file
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -203,6 +205,8 @@ from myfem.pynite_export import (
     CalculationError,
     generate_and_run,
     generate_python_script,
+    last_combination_note,
+    with_last_combination,
 )
 from myfem.reinforcement import CrackInput, read_design
 from myfem.relevant import MAX_VARIABLE_LOADS, relevant_script
@@ -1042,6 +1046,8 @@ class MainWindow(QMainWindow):
         self._beam_start_node: str | None = None
         self._calculated_script_signature: str | None = None
         # Script of the result file; live calculations do not change that file.
+        # Whether the results lack load combinations, because of the preferences
+        self._only_last = False
         self._output_signature: tuple[Path | None, str] | None = None
         self._active_result_diagram: str | None = None
         self._has_influence_lines = False
@@ -1377,6 +1383,7 @@ class MainWindow(QMainWindow):
                 output_path,
                 solver,
                 self._user_config.refinement,
+                self._user_config.last_combination_only,
             )
         except OSError, TypeError, ValueError:
             if replaces_iq100:
@@ -1385,6 +1392,7 @@ class MainWindow(QMainWindow):
 
         process = QProcess(self)
         process.setProperty("signature", signature)
+        process.setProperty("last_only", self._user_config.last_combination_only)
         process.setProperty("output_path", str(output_path))
         process.setProperty("replaces_iq100", replaces_iq100)
         process.finished.connect(self._live_calculation_finished)
@@ -1446,6 +1454,8 @@ class MainWindow(QMainWindow):
                 "Live calculation output was incomplete.", 5000
             )
             return
+        partial = last_combination_note(model) if process.property("last_only") else []
+        self._only_last = bool(partial)
         self._set_combination_results(results)
         self._calculated_script_signature = signature
         self._set_buckling_results(
@@ -1461,7 +1471,7 @@ class MainWindow(QMainWindow):
         if warnings:
             self.statusBar().showMessage("Warning: " + " ".join(warnings))
         else:
-            note = self._hidden_forces_note()
+            note = " ".join([*partial, self._hidden_forces_note()])
             if self._live_in_plane:
                 note += " Like IQ 100, without buckling out of the plane."
             elif has_held_plane(model):
@@ -1717,6 +1727,11 @@ class MainWindow(QMainWindow):
         )
         self.canvas_2d.set_shear_drawing(drawing, self._shown_like == "IQ100")
 
+    def _lacks_results(self) -> bool:
+        """Return whether results of some load combinations are missing or old."""
+        text = self.script_editor.toPlainText()
+        return self._only_last or self._calculated_script_signature != text
+
     def _set_combination_results(self, results: dict[str, CombinationResult]) -> None:
         """List all load combinations and show the previously chosen one again."""
         self._results = dict(results)
@@ -1728,7 +1743,7 @@ class MainWindow(QMainWindow):
         if len(results) > 1:
             self._results[_ENVELOPE] = envelope(results)
             box.addItem("Envelope (max/min)", _ENVELOPE)
-        self._combination_box_action.setVisible(len(results) > 1)
+        self._combination_box_action.setVisible(len(results) > 1 or self._only_last)
         self._combination_choice = chosen
         self._show_combination(max(box.findData(chosen), 0))
 
@@ -2715,7 +2730,18 @@ class MainWindow(QMainWindow):
             "a varying cross section or bedding, second-order theory, and buckling, but "
             "take longer. The analytical solver has no elements."
         )
+        combinations = QComboBox(dialog)
+        combinations.setObjectName("last_combination_only")
+        combinations.addItem("Calculate all", False)
+        combinations.addItem("Calculate only the last one", True)
+        combinations.setCurrentIndex(int(self._user_config.last_combination_only))
+        combinations.setToolTip(
+            "The last combination of the script alone is faster, for example if a file "
+            "has many load steps. Others can be more unfavourable. Design checks, and "
+            "exports that need results, still calculate all."
+        )
         form.addRow("Solver:", solver)
+        form.addRow("Load combinations:", combinations)
         form.addRow("Elements of PyNite:", refinement)
         form.addRow("Script font:", font_row)
         form.addRow("Grid:", grid_step)
@@ -2753,10 +2779,16 @@ class MainWindow(QMainWindow):
         self._user_config.script_font_size = 0 if size == program_size else size
         self._apply_script_font()
         self._user_config.second_order_loads = variable.value()
-        solver_changed = (solver.currentData(), refinement.currentData()) != (
+        solver_changed = (
+            solver.currentData(),
+            refinement.currentData(),
+            combinations.currentData(),
+        ) != (
             self._user_config.solver,
             self._user_config.refinement,
+            self._user_config.last_combination_only,
         )
+        self._user_config.last_combination_only = combinations.currentData()
         self._user_config.solver = solver.currentData()
         self._user_config.refinement = refinement.currentData()
         self._user_config.angle_unit = angle_unit.currentData()
@@ -6403,7 +6435,8 @@ class MainWindow(QMainWindow):
             )
         )
 
-    def calculate(self) -> bool:
+    def calculate(self, *, whole: bool = False) -> bool:
+        """Calculate the model; ``whole`` needs all load combinations."""
         if not self.save_script() or self.current_script is None:
             return False
 
@@ -6412,11 +6445,13 @@ class MainWindow(QMainWindow):
         python_path = script_path.with_suffix(".py")
         output_path = script_path.with_suffix(".out")
         self.statusBar().showMessage("Calculating...")
+        last_only = self._user_config.last_combination_only and not whole
         try:
             model_data = json.loads(model_path.read_text(encoding="utf-8"))
+            partial = last_combination_note(model_data) if last_only else []
             solver = self._solver_of(model_data)
             if solver == "iq100":
-                if not self._run_iq100(model_path, python_path, output_path):
+                if not self._run_iq100(model_path, python_path, output_path, last_only):
                     self.statusBar().showMessage("Calculation canceled.", 5000)
                     return False
             else:
@@ -6426,6 +6461,7 @@ class MainWindow(QMainWindow):
                     output_path,
                     solver,
                     self._user_config.refinement,
+                    last_only,
                 )
         except CalculationError as error:
             motions = read_motions(output_path)
@@ -6458,9 +6494,12 @@ class MainWindow(QMainWindow):
                 str(error),
             )
             return False
+        self._only_last = bool(partial)
         self._set_combination_results(results)
         self._calculated_script_signature = self.script_editor.toPlainText()
-        self._output_signature = (script_path, self._calculated_script_signature)
+        self._output_signature = (
+            None if partial else (script_path, self._calculated_script_signature)
+        )
         self._set_buckling_results(
             buckling, influence, plastic=plastic, vibration=vibration
         )
@@ -6474,13 +6513,15 @@ class MainWindow(QMainWindow):
         if warnings:
             QMessageBox.warning(self, "Check the results", "\n\n".join(warnings))
         self.statusBar().showMessage(
-            f"{self._hidden_forces_note()} "
+            f"{' '.join([*partial, self._hidden_forces_note()])} "
             f"Calculation complete. Results saved to {output_path}".lstrip(),
             8000,
         )
         return True
 
-    def _run_iq100(self, model_path: Path, python_path: Path, output: Path) -> bool:
+    def _run_iq100(
+        self, model_path: Path, python_path: Path, output: Path, last_only: bool
+    ) -> bool:
         """Let the extension calculate; return False if the user cancels it."""
         extension = next((e for e in self._extensions() if e.id == IQ100), None)
         if extension is None:
@@ -6492,25 +6533,33 @@ class MainWindow(QMainWindow):
         # A failed calculation shall not leave old results.
         output.unlink(missing_ok=True)
         # The script for PyNite does not depend on IQ 100 and allows a comparison.
-        generate_python_script(model_path, python_path, output)
-        return run_extension(
-            self,
-            extension,
-            [
-                str(model_path),
-                "--output",
-                str(output),
-                "--iq100",
-                self._program(extension),
-            ],
-            "IQ 100 calculates without showing its window...",
-        )
+        generate_python_script(model_path, python_path, output, last_only=last_only)
+        with tempfile.TemporaryDirectory(
+            prefix="myfem-iq100-", ignore_cleanup_errors=True
+        ) as folder:
+            if last_only:
+                model = json.loads(model_path.read_text(encoding="utf-8"))
+                model_path = Path(folder, model_path.name)
+                text = json.dumps(with_last_combination(model))
+                model_path.write_text(text, encoding="utf-8")
+            return run_extension(
+                self,
+                extension,
+                [
+                    str(model_path),
+                    "--output",
+                    str(output),
+                    "--iq100",
+                    self._program(extension),
+                ],
+                "IQ 100 calculates without showing its window...",
+            )
 
     def determine_reinforcement(self, extension: Extension) -> bool:
         """Let another program design the concrete beams at a few places."""
         title = f"Could not determine the reinforcement with {extension.name}"
         script = (self.current_script, self.script_editor.toPlainText())
-        if self._output_signature != script and not self.calculate():
+        if self._output_signature != script and not self.calculate(whole=True):
             return False
         output_path = self.current_script.with_suffix(".out")
         try:
@@ -6591,7 +6640,7 @@ class MainWindow(QMainWindow):
     def show_checks(self) -> bool:
         """Compare stresses and deflections with their limits."""
         script = (self.current_script, self.script_editor.toPlainText())
-        if self._output_signature != script and not self.calculate():
+        if self._output_signature != script and not self.calculate(whole=True):
             return False
         text = self.script_editor.toPlainText()
         try:
@@ -6623,7 +6672,7 @@ class MainWindow(QMainWindow):
         """Let an extension check the beams of its material, and show the results."""
         title = f"Could not check with {extension.name}"
         script = (self.current_script, self.script_editor.toPlainText())
-        if self._output_signature != script and not self.calculate():
+        if self._output_signature != script and not self.calculate(whole=True):
             return False
         text = self.script_editor.toPlainText()
         output_path = self.current_script.with_suffix(".out")
@@ -6723,10 +6772,7 @@ class MainWindow(QMainWindow):
     def export_condim(self) -> bool:
         """Export the extreme forces of all concrete sections for ConDim."""
         title = "Could not export to ConDim"
-        if (
-            self._calculated_script_signature != self.script_editor.toPlainText()
-            and not self.calculate()
-        ):
+        if self._lacks_results() and not self.calculate(whole=True):
             return False
         try:
             model = compile_commands(self.script_editor.toPlainText())
@@ -6794,10 +6840,7 @@ class MainWindow(QMainWindow):
     def export_inca2(self) -> bool:
         """Export each cross section with its extreme forces as an INCA2 file."""
         title = "Could not export to INCA2"
-        if (
-            self._calculated_script_signature != self.script_editor.toPlainText()
-            and not self.calculate()
-        ):
+        if self._lacks_results() and not self.calculate(whole=True):
             return False
         try:
             model = compile_commands(self.script_editor.toPlainText())
@@ -6950,11 +6993,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, title, str(error))
             return False
         # Second-order theory of IQ 100 starts from the axial forces of MyFEM.
-        if (
-            second_order
-            and self._calculated_script_signature != self.script_editor.toPlainText()
-            and not self.calculate()
-        ):
+        if second_order and self._lacks_results() and not self.calculate(whole=True):
             return False
         combinations = model["load_combinations"]
         if not combinations:
@@ -7052,8 +7091,8 @@ class MainWindow(QMainWindow):
         """Write a model for second-order theory with the relevant combinations."""
         title = "Could not export the relevant combinations"
         text = self.script_editor.toPlainText()
-        if self._calculated_script_signature != text:
-            if not self.calculate():
+        if self._lacks_results():
+            if not self.calculate(whole=True):
                 return False
             text = self.script_editor.toPlainText()
         try:

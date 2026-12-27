@@ -227,6 +227,10 @@ Beams can also [deform in shear](./docs/mfs/section.md#shear-deformation).
 **Settings > Preferences > Solver** sets the solver of all models that do not name one. The
 analytical solver calculates [exactly and with formulas](./docs/mfs/analysis.md#analytical-solver).
 **Settings > Preferences > Elements of PyNite** [refines the calculation](./docs/mfs/analysis.md#number-of-elements).
+**Settings > Preferences > Load combinations** can calculate only the last load combination of the script, which
+is faster for a file with many load steps. By default, MyFEM calculates all. Others can be more unfavourable, so
+MyFEM names the one that it calculated, and design checks and exports that need results still calculate all.
+Envelopes and construction stages are always calculated.
 **Analysis > Influence lines** shows the [effect of a moving load](./docs/mfs/influence.md),
 and **Analysis > Stiffness matrix** shows the stiffness matrix of a beam. If the
 structure is a [mechanism](./docs/mfs/analysis.md#mechanisms), Calculate draws how it can move.

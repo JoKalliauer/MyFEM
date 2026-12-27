@@ -3055,6 +3055,55 @@ def test_result_preferences_switch_buttons_signs_and_shear_side(
     _close(reopened)
 
 
+@pytest.mark.parametrize("solver", ["pynite", "analytic"])
+def test_only_the_last_combination_is_calculated_on_request(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, solver: str
+) -> None:
+    window = MainWindow(tmp_path / "config.toml")
+    window.script_editor.setPlainText(
+        "material S E=210E9 G=80E9 nu=0.3 rho=0\nsection Q shape=rectangle b=0.1 h=0.2\n"
+        "node A x=0 z=0\nnode B x=4 z=0\nbeam AB A B\n"
+        "support A DX=true DZ=true RY=true\nload node B direction=FZ value=1000 case=G\n"
+        "combination first G=1\ncombination second G=2\ncombination last G=3\n"
+        f"analysis solver={solver}\n"
+    )
+    window._new_model = False
+    window.current_script = tmp_path / "steps.mfs"
+    output = tmp_path / "steps.out"
+    assert window.calculate()
+    assert [*window._results][:3] == ["first", "second", "last"]
+    whole = window._results["last"]
+
+    def choose(dialog: QDialog) -> QDialog.DialogCode:
+        box = dialog.findChild(QComboBox, "last_combination_only")
+        assert box.currentData() is False
+        box.setCurrentIndex(box.findData(True))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", choose)
+    window.show_preferences()
+    assert window.calculate()
+    assert [*window._results] == ["last"]
+    assert window._results["last"] == whole
+    assert "Only the last of 3" in window.statusBar().currentMessage()
+    assert "Only the last of 3" in output.read_text(encoding="utf-8")
+    assert window._combination_box_action.isVisible()
+    # The model file stays complete.
+    model = json.loads(output.with_suffix(".json").read_text(encoding="utf-8"))
+    assert len(model["load_combinations"]) == 3
+
+    # Checks and exports need all combinations.
+    assert window._lacks_results()
+    assert window._output_signature is None
+    assert window.calculate(whole=True)
+    assert [*window._results][:3] == ["first", "second", "last"]
+    assert not window._lacks_results()
+    _close(window)
+    reopened = MainWindow(tmp_path / "config.toml")
+    assert reopened._user_config.last_combination_only
+    _close(reopened)
+
+
 @pytest.mark.parametrize(("start", "end"), ((0, 6), (6, 0)))
 def test_moments_in_the_xy_view_are_drawn_on_the_tension_side(
     qapp: QApplication, tmp_path: Path, start: int, end: int
