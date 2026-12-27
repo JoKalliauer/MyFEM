@@ -30,6 +30,7 @@ Ursprünglich „Nice-to-have but out-of-scope“:
 1. [x] Eigener Solver
 1. [x] IQ100 als analystischen Solver (nicht numerisch) implementieren [Inputdaten übergeben, solver laufen lassen, Ergebnisse betrachten]
 1. [x] Dateikonvertierung von Program X in Program Y (von opensouce-textbasierten), seperates Programm: abgeschlossen mit den vorhandenen Formaten, mehr ist nicht sinnvoll umsetzbar
+1. [x] Abaqus-Dateien (`.inp`) exportieren und importieren: Stäbe, Fachwerke und Federn in SI-Einheiten, mit Abaqus Learning Edition 2025 verglichen
 
 Ursprünglich „weitere Schritte mit Status ‚stalled‘“ (eigener Solver und IQ100 stehen schon oben):
 
