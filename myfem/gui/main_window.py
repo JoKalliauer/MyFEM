@@ -27,7 +27,8 @@
 # 2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
 # 2026-12-27 11:20 CET: Claude Opus 5.6: Chooses the nodes of supports on the canvas, restores
 #   unsaved scripts after a crash, zooms to a window, and opens a calculator
-# 2026-12-27 14:50 CET: Claude Opus 5.6: Exports to Abaqus and imports its input files
+# 2026-12-27 14:50 CET: Claude Opus 5.6: Exports to Abaqus, plane models with plane elements, and
+#   imports its input files
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -7087,9 +7088,8 @@ class MainWindow(QMainWindow):
         """Export the model as one Abaqus file with a step for each combination."""
         title = "Could not export to Abaqus"
         try:
-            data, notes = abaqus_text(
-                compile_commands(self.script_editor.toPlainText())
-            )
+            model = compile_commands(self.script_editor.toPlainText())
+            data, notes = abaqus_text(model, self._plane_if_2d(model) is not None)
         except (KeyError, TypeError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
             return False

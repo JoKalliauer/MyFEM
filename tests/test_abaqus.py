@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Tests the export to Abaqus and the import
+# 2026-12-27 15:14 CET: Claude Opus 5.6: Tests plane elements, and quadratic ones for shear
 
 """Test the exchange of frames with Abaqus.
 
@@ -62,13 +63,21 @@ def _solved(model: dict) -> list:
     return [solve(prepared, item["cases"]) for item in model["load_combinations"]]
 
 
-def _same_results(first: dict, second: dict) -> None:
+def _turned(values: tuple) -> list[float]:
+    """Return x-z values of MyFEM in the x-y plane of plane elements: y = -z."""
+    x, y, z, about_x, about_y, about_z = values
+    return [x, -z, y, about_x, -about_z, about_y]
+
+
+def _same_results(first: dict, second: dict, turned: bool = False) -> None:
     """Compare the displacements of all named nodes."""
     for one, two in zip(_solved(first), _solved(second), strict=True):
         moves = [
             np.array([frame.displacement(node["id"]) for node in first["nodes"]])
             for frame in (one, two)
         ]
+        if turned:
+            moves[0] = np.array([_turned(values) for values in moves[0]])
         size = np.abs(moves[0]).max()
         assert np.abs(moves[0] - moves[1]).max() < 1e-3 * size
 
@@ -93,8 +102,8 @@ _CASES = {
         "section W A=5E-3 I_yy=2E-4 I_zz=5E-5 I_T=3E-6 A_Vz=2E-4\n"
         + _FRAME.replace("beam BC B C", "beam BC B C section=W"),
         {
-            "A": [-17550.0, 0.0, -18150.6, 0.0, 67076.6, 0.0],
-            "E": [0.0, 0.0, 600.6, 0.0, 0.0, 0.0],
+            "A": [-17550.0, 0.0, -18152.0, 0.0, 67087.7, 0.0],
+            "E": [0.0, 0.0, 602.0, 0.0, 0.0, 0.0],
         },
     ),
     "shear with a constant load": (
@@ -107,9 +116,9 @@ _CASES = {
             "load distributed 1 value_start=9000 value_end=9000 case=G\n"
         ),
         {
-            "A": [0.0, 0.0, -20713.7, 0.0, 11159.5, 0.0],
-            "B": [0.0, 0.0, -16810.4, 0.0, 0.0, 0.0],
-            "D": [0.0, 0.0, 1074.1, 0.0, 1677.0, 0.0],
+            "A": [0.0, 0.0, -20715.4, 0.0, 11167.1, 0.0],
+            "B": [0.0, 0.0, -16809.5, 0.0, 0.0, 0.0],
+            "D": [0.0, 0.0, 1074.9, 0.0, 1678.6, 0.0],
         },
     ),
     "space": (
@@ -161,6 +170,47 @@ def test_export_and_import_agree_with_abaqus(name: str) -> None:
     _same_results(model, imported)
 
 
+@pytest.mark.parametrize("name", [name for name in _CASES if name != "space"])
+def test_plane_elements_agree_with_abaqus(name: str) -> None:
+    """Abaqus gave the same reactions for plane as for spatial elements."""
+    commands, expected = _CASES[name]
+    text, notes = abaqus_text(_model(commands), flat=True)
+    assert "TYPE=B2" in text
+    assert "TYPE=B3" not in text
+    assert any("-z of MyFEM" in note for note in notes)
+    imported = compile_commands(abaqus_commands(text, "a.inp")[0])
+    assert imported["view_plane"] == "xy"
+    frame = _solved(imported)[0]
+    size = 1e-3 * max(np.abs(values).max() for values in expected.values())
+    for node, values in expected.items():
+        assert np.array(frame.reaction(node)) == pytest.approx(
+            _turned(values), abs=size
+        )
+    _same_results(_model(commands), imported, turned=True)
+
+
+def test_plane_elements_in_xy_and_for_spatial_models() -> None:
+    plane = (
+        "model IQ100\nmaterial S E=210E9 G=80E9 nu=0.3 rho=78500\n"
+        "section Q A=5E-3 I_yy=2E-4 I_zz=5E-5 I_T=3E-6 A_Vz=2E-3\n"
+        "node A x=0 y=0\nnode B x=0 y=4\nbeam AB A B\n"
+        "support A DX=true DY=true RZ=true\nload node B direction=FX value=1000 case=G\n"
+        "combination C G=1\n"
+    )
+    text, notes = abaqus_text(compile_commands(plane), flat=True)
+    # A_Vz acts out of the plane, and I_zz is the inertia in the plane.
+    assert "TYPE=B23, ELSET=AB" in text
+    assert "0.005, 5e-05, 0., 0.0002, 3e-06\n0., 0., -1.\n" in text
+    assert "2, 0., 4.\n" in text
+    assert not notes
+    text = abaqus_text(compile_commands(plane.replace("A_Vz", "A_Vy")), flat=True)[0]
+    assert "TYPE=B22, ELSET=AB" in text
+
+    text, notes = abaqus_text(_model(_CASES["space"][0]), flat=True)
+    assert "TYPE=B33" in text
+    assert any("leaves its plane" in note for note in notes)
+
+
 def test_imported_names_and_plane_stay() -> None:
     text, notes = abaqus_commands(_export(_FRAME), "frame.inp")
     assert "model 2D xz x=right z=down\n" in text
@@ -173,10 +223,10 @@ def test_imported_names_and_plane_stay() -> None:
 
 @pytest.mark.parametrize(
     ("shear", "load", "kind", "count"),
-    [("", 1000, "B33", 10), ("", 2000, "B33", 40), (" A_Vz=2E-3", 1000, "B31", 40)],
+    [("", 1000, "B33", 10), ("", 2000, "B33", 40), (" A_Vz=2E-3", 1000, "B32", 10)],
 )
 def test_number_of_elements(shear: str, load: int, kind: str, count: int) -> None:
-    """Loads that vary and shear deformation need more elements."""
+    """Loads that vary need more elements, shear deformation only another type."""
     commands = f"{_PROPERTIES.rstrip()}{shear}\n{_BEAM}{_COMBINATIONS}"
     commands += f"load distributed AB value_start=1000 value_end={load} case=G\n"
     lines = abaqus_text(compile_commands(commands))[0].splitlines()
@@ -440,8 +490,15 @@ def test_abaqus_in_the_gui(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "beam.inp"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), ""))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
-    window.script_editor.setPlainText(_PROPERTIES + _BEAM + _LOADED + _COMBINATIONS)
-    assert window.export_abaqus(), messages
+    script = _PROPERTIES + _BEAM + _LOADED + _COMBINATIONS
+    for model, kind in (
+        ("model RuckZuck\n", "B23"),
+        ("model 2D xz x=right z=down\n", "B23"),
+        ("model 3D xz x=right z=down\n", "B33"),
+    ):
+        window.script_editor.setPlainText(model + script)
+        assert window.export_abaqus(), messages
+        assert f"TYPE={kind}" in path.read_text(encoding="ascii")
     assert "N, m, kg" in messages[-1]
     window.script_editor.document().setModified(False)
     assert window.import_abaqus(), messages

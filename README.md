@@ -16,7 +16,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
 2026-12-27 10:35 CET: Claude Opus 5.6: Corrects the version rule and the Ubuntu installer; there is no YAML format
 2026-12-27 11:20 CET: Claude Opus 5.6: Documents choosing supports on the canvas, zooming to a window, the calculator, and restoring after a crash
-2026-12-27 14:50 CET: Claude Opus 5.6: Documents the exchange of files with Abaqus
+2026-12-27 15:14 CET: Claude Opus 5.6: Documents the exchange of files with Abaqus
 -->
 
 # MyFEM
@@ -698,12 +698,20 @@ contain the factors.
 * Exported are nodes, beams with all section values, hinges, [offsets](./docs/mfs/beam.md#offsets-eccentric-connections),
   varying sections, bedding along `X`, `Y`, `Z` and across the beam, supports with springs, prescribed
   displacements, and inclination, springs between nodes, all forces and moments, and self-weight.
-* Coordinates and directions stay the same. In the x-z view of MyFEM, z points down, so Abaqus may show the model
-  upside down.
-* A beam becomes 10 spatial elements of the type B33 (Euler-Bernoulli), also in a 2D model. If its section has a shear
-  area, it becomes 40 elements of the type B31 (Timoshenko); with 10, moments differed by 1 % in a test, with 40 by
-  0.07 %. A beam also gets 40 elements if its load or section varies, because both are constant within an element of
-  Abaqus. Point loads and the ends of partial loads always get a node.
+* The declaration of the [model](./docs/mfs/model.md) chooses the elements. Without a declaration, a model that
+  stays in its plane counts as 2D.
+
+  | Model | Without shear area (Euler-Bernoulli) | With shear area (Timoshenko) |
+  |---|---|---|
+  | `model 2D`, `model RuckZuck`, `model IQ100` | B23 | B22 |
+  | `model 3D` | B33 | B32 |
+
+* Plane elements of Abaqus always lie in x-y. An x-z model is therefore turned: `y` of Abaqus is `-z` of MyFEM, and
+  moments about `z` are those about `y`. If you import the file again, the model stays in x-y. 3D models keep their
+  coordinates, so Abaqus may show an x-z model upside down.
+* A 2D model that leaves its plane, for example by a load `FY` in x-z, gets spatial elements, with a note.
+* A beam becomes 10 elements, or 40 if its load or section varies, because both are constant within an element of
+  Abaqus. Point loads and the ends of partial loads always get a node. B22 and B32 also have a node in the middle.
 * `order=1` gives linear steps. `order=2` and `order=3` both use large deformations (`NLGEOM`).
 * Each node and beam is a set with its name. Names that start with a digit get `ID-` in front, because Abaqus needs
   a letter.

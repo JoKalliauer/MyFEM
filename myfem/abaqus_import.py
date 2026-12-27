@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Turns beams and trusses of Abaqus into commands
+# 2026-12-27 15:14 CET: Claude Opus 5.6: Finds loads that vary along elements with three nodes
 
 """Turn input files (.inp) of Abaqus with beams and trusses into MyFEM commands.
 
@@ -17,6 +18,7 @@ import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import groupby
 
 from myfem.abaqus_export import GRAVITY
 from myfem.abaqus_reader import (
@@ -1030,9 +1032,10 @@ class _Importer:
         for direction in directions:
             pieces: dict[str, list[tuple[float, float, float]]] = {}
             place = 0.0
-            for part in chain:
-                end = place + part.length
-                values = self.on_parts.get((part.element, direction), [])
+            # The two halves of an element with three nodes have the same load.
+            for element, parts in groupby(chain, lambda part: part.element):
+                end = place + sum(part.length for part in parts)
+                values = self.on_parts.get((element, direction), [])
                 for case, value in self._acting(values):
                     pieces.setdefault(case, []).append((place, end, value))
                 place = end
