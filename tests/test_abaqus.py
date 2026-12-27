@@ -97,6 +97,21 @@ _CASES = {
             "E": [0.0, 0.0, 600.6, 0.0, 0.0, 0.0],
         },
     ),
+    "shear with a constant load": (
+        (
+            "section W A=5E-3 I_yy=2E-4 I_zz=5E-5 I_T=3E-6 A_Vz=2E-3\n"
+            "node A x=0 z=0\nnode B x=3 z=0\nnode D x=8 z=0\n"
+            "beam 1 A B section=W\nbeam 2 B D section=W\n"
+            "support A DX=true DZ=true RY=true\nsupport B DX=false DZ=true RY=false\n"
+            "support D DX=true DZ=true RY=true\n"
+            "load distributed 1 value_start=9000 value_end=9000 case=G\n"
+        ),
+        {
+            "A": [0.0, 0.0, -20713.7, 0.0, 11159.5, 0.0],
+            "B": [0.0, 0.0, -16810.4, 0.0, 0.0, 0.0],
+            "D": [0.0, 0.0, 1074.1, 0.0, 1677.0, 0.0],
+        },
+    ),
     "space": (
         (
             "model 3D xz x=right z=down\nnode A x=0 y=0 z=0\nnode B x=0 y=0 z=-3\n"
@@ -154,6 +169,20 @@ def test_imported_names_and_plane_stay() -> None:
     assert "value_start=6750 value_end=12150 position_start=1 position_end=4" in text
     assert len(notes) == 1
     assert "SI units" in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("shear", "load", "kind", "count"),
+    [("", 1000, "B33", 10), ("", 2000, "B33", 40), (" A_Vz=2E-3", 1000, "B31", 40)],
+)
+def test_number_of_elements(shear: str, load: int, kind: str, count: int) -> None:
+    """Loads that vary and shear deformation need more elements."""
+    commands = f"{_PROPERTIES.rstrip()}{shear}\n{_BEAM}{_COMBINATIONS}"
+    commands += f"load distributed AB value_start=1000 value_end={load} case=G\n"
+    lines = abaqus_text(compile_commands(commands))[0].splitlines()
+    start = lines.index(f"*ELEMENT, TYPE={kind}, ELSET=AB") + 1
+    end = next(i for i in range(start, len(lines)) if lines[i].startswith("*"))
+    assert end - start == count
 
 
 def test_labels_of_abaqus() -> None:

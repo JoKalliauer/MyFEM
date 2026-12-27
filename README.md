@@ -700,8 +700,10 @@ contain the factors.
   displacements, and inclination, springs between nodes, all forces and moments, and self-weight.
 * Coordinates and directions stay the same. In the x-z view of MyFEM, z points down, so Abaqus may show the model
   upside down.
-* A beam becomes 10 elements of the type B33, or B31 if its section has a shear area. It gets 40 elements if
-  its load or section varies, because both are constant within an element of Abaqus.
+* A beam becomes 10 spatial elements of the type B33 (Euler-Bernoulli), also in a 2D model. If its section has a shear
+  area, it becomes 40 elements of the type B31 (Timoshenko); with 10, moments differed by 1 % in a test, with 40 by
+  0.07 %. A beam also gets 40 elements if its load or section varies, because both are constant within an element of
+  Abaqus. Point loads and the ends of partial loads always get a node.
 * `order=1` gives linear steps. `order=2` and `order=3` both use large deformations (`NLGEOM`).
 * Each node and beam is a set with its name. Names that start with a digit get `ID-` in front, because Abaqus needs
   a letter.
@@ -741,6 +743,9 @@ with a note.
 In more than 20 test models, Abaqus (Learning Edition 2025) and MyFEM gave the same reactions within
 0.1 % if the elements of Abaqus were small enough. With only two elements per beam, Abaqus itself
 differed by up to 27 % from its result with 40. Files for CalculiX were not tested.
+With large deformations, very small axial forces that only arise from the deflection of a restrained beam can differ,
+in one test 71 N in MyFEM and 85 N in Abaqus, beside a load of 270 kN. A separate solution of the
+exact beam equations gave the value of MyFEM.
 
 ## Tests
 

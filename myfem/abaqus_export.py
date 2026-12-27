@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Writes input files (.inp) for Abaqus
+# 2026-12-27 15:01 CET: Claude Opus 5.6: Divides beams with shear deformation into 40 elements
 
 """Write a model as an input file (.inp) for Abaqus/Standard, in SI units.
 
@@ -30,9 +31,9 @@ _FORCES = ("FX", "FY", "FZ", "MX", "MY", "MZ")
 _RELEASES = {"Ry": "M1", "Rz": "M2", "Rx": "T"}
 _FOUNDATIONS = {"DX": "FX", "DY": "FY", "DZ": "FZ", "Dy": "F1", "Dz": "F2"}
 _TOLERANCE = 1e-9
-# Elements per beam, and for loads or sections that vary: Abaqus has them constant
-# in each element.
-_ELEMENTS, _VARYING = 10, 40
+# Elements per beam. Loads or sections that vary are constant in each element of
+# Abaqus, and B31 for shear deformation is only linear, so these beams need more.
+_ELEMENTS, _FINE = 10, 40
 # A beam that is rigid in shear in one of two directions
 _RIGID_IN_SHEAR = 1e4
 
@@ -185,12 +186,14 @@ class _Writer:
         length = math.dist(start, stop)
         self.axes[name] = local_axes(start, stop)
         own = [load for load in self.model["loads"] if load.get("beam") == name]
+        given = [self.sections[item] for item in section_names(beam)]
+        soft = _shear(given[0]) or _shear(given[-1])
         varying = "section_end" in beam or any(
             load["type"] == "beam_distributed"
             and load["value_start"] != load["value_end"]
             for load in own
         )
-        places = _places(own, length, _VARYING if varying else _ELEMENTS)
+        places = _places(own, length, _FINE if varying or soft else _ELEMENTS)
         chain = [ends[0]]
         for place in places[1:-1]:
             share = place / length
@@ -202,8 +205,7 @@ class _Writer:
         chain.append(ends[1])
         self.joints[name] = list(zip(places, chain, strict=True))
         first = self.count + 1
-        given = [self.sections[item] for item in section_names(beam)]
-        kind = "B31" if _shear(given[0]) or _shear(given[-1]) else "B33"
+        kind = "B31" if soft else "B33"
         self.elements.append(f"*ELEMENT, TYPE={kind}, ELSET={self.labels[name]}")
         self.parts[name] = []
         for (begin, end), nodes in zip(pairwise(places), pairwise(chain), strict=True):
