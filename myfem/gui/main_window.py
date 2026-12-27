@@ -25,6 +25,8 @@
 # 2026-12-27 00:19 CET: Claude Opus 5.6: Calculates live like IQ 100 only in the plane, and holds
 #   model IQ100 out of its plane with every solver
 # 2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
+# 2026-12-27 11:20 CET: Claude Opus 5.6: Chooses the nodes of supports on the canvas, restores
+#   unsaved scripts after a crash, zooms to a window, and opens a calculator
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -116,6 +118,7 @@ from myfem.buckling_results import (
     read_plastic_results,
     read_vibrations,
 )
+from myfem.calculator import find_calculator
 from myfem.catalogue import (
     MATERIALS,
     PROFILE_NAMES,
@@ -163,9 +166,21 @@ from myfem.gui.extensions_dialog import (
     script_font_family,
 )
 from myfem.gui.generator_dialog import GeneratorDialog
-from myfem.gui.icons import ICON_SIZE, material_icon, pointer_icon, section_icon
+from myfem.gui.icons import (
+    ICON_SIZE,
+    calculator_icon,
+    material_icon,
+    pointer_icon,
+    section_icon,
+)
 from myfem.gui.number_field import FormulaSpinBox
 from myfem.gui.printing import print_model
+from myfem.gui.recovery import (
+    RecoveryFile,
+    UnsavedScript,
+    delete_copy,
+    read_copy,
+)
 from myfem.gui.reinforcement_dialog import CrackBox, ReinforcementDialog
 from myfem.gui.section_shape import SectionShapeEditor
 from myfem.inca2_export import (
@@ -284,7 +299,9 @@ _GUI_INSTRUCTIONS = (
     "Preferences sets a fixed grid.\n\n"
     "Left-click the Node or Beam toolbar icon, then click the canvas to create "
     "objects graphically. The Beam tool connects node after node, and a thin line shows "
-    "the next beam; right-click on the canvas to start at another place. Right-click either icon to enter coordinates or "
+    "the next beam; right-click on the canvas to start at another place. "
+    "The Support tool asks for the support after you click a node or an empty place; "
+    "Ctrl+click or drag a frame for several nodes. Right-click an icon to enter coordinates or "
     "beam endpoints in a dialog.\n\n"
     "Three gray dashes indicate the reference fiber (+local z). Click a node, "
     "beam, or support to select it; double-click to edit. Right-click a node "
@@ -397,6 +414,7 @@ def _load_icon(filename: str, directory: Path = _ICON_DIRECTORY) -> QIcon:
     return QIcon(str(icon_path))
 
 
+_ToolMode = Literal["select", "node", "beam", "support"]
 _FACTORED = " (with a factor above 1)"
 
 
@@ -649,6 +667,23 @@ def _next_identifier(prefix: str, identifiers: list[str]) -> str:
     while f"{prefix}{number}" in existing:
         number += 1
     return f"{prefix}{number}"
+
+
+def _node_command(node_id: str, x: float, coordinate: float, plane: str) -> str:
+    """Return the command of a node in the view plane."""
+    y, z = (0.0, coordinate) if plane == "xz" else (coordinate, 0.0)
+    return (
+        f"node {_script_token(node_id)} x={_format_number(x)} "
+        f"y={_format_number(y)} z={_format_number(z)}"
+    )
+
+
+def _split_question(node_id: str, beams: list[str]) -> str:
+    label = "beam" if len(beams) == 1 else "beams"
+    return (
+        f"Node {node_id} lies on {label} {', '.join(beams)}. "
+        f"Split {label} at this node?"
+    )
 
 
 def _counted(nodes: int, beams: int) -> str:
@@ -920,6 +955,77 @@ class _SupportFields:
         return " ".join(options)
 
 
+_SELECT_NODES = 2  # Result of a dialog, besides Accepted and Rejected
+
+
+class _AddSupportDialog(QDialog):
+    """Ask for the restraints of supports, and offer to choose their nodes again."""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        model: dict[str, object],
+        nodes: list[str],
+        plane: str | None,
+        angle_unit: str,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("add_support_dialog")
+        self.setWindowTitle("Add support")
+        self._supports = {support["node"]: support for support in model["supports"]}
+        self._all_nodes = _record_ids(model, "nodes")
+        self._node = QComboBox()
+        self._node.setObjectName("support_node")
+        self._node.currentIndexChanged.connect(self._show_replaced)
+        select = QPushButton("Select")
+        select.setObjectName("support_select")
+        select.setAutoDefault(False)
+        select.setToolTip("Choose one or more nodes on the canvas")
+        select.clicked.connect(lambda: self.done(_SELECT_NODES))
+        row = QHBoxLayout()
+        row.addWidget(self._node, 1)
+        row.addWidget(select)
+        form = QFormLayout(self)
+        form.addRow("Node", row)
+        self._replaced = QLabel()
+        self._replaced.setObjectName("support_replaced")
+        self._replaced.setWordWrap(True)
+        form.addRow(self._replaced)
+        free = "RY" if model.get("view_plane", "xz") == "xz" else "RZ"
+        usual = {dof: dof != free for dof in GLOBAL_DOFS}
+        existing = (self._supports[name] for name in nodes if name in self._supports)
+        self.fields = _SupportFields(
+            form, "support", next(existing, usual), plane, angle_unit
+        )
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def set_nodes(self, nodes: list[str], new_nodes: set[str]) -> None:
+        """Choose nodes; the list also offers every single node of the model."""
+        self._node.clear()
+        if len(nodes) != 1 or nodes[0] in new_nodes:
+            names = (f"{name} (new)" if name in new_nodes else name for name in nodes)
+            self._node.addItem(", ".join(names), nodes)
+        for name in self._all_nodes:
+            self._node.addItem(name, [name])
+            if nodes == [name]:
+                self._node.setCurrentIndex(self._node.count() - 1)
+
+    def nodes(self) -> list[str]:
+        """Return the chosen nodes."""
+        return list(self._node.currentData() or [])
+
+    def _show_replaced(self) -> None:
+        names = [name for name in self.nodes() if name in self._supports]
+        self._replaced.setText(f"Replaces the support at {', '.join(names)}.")
+        self._replaced.setVisible(bool(names))
+
+
 class MainWindow(QMainWindow):
     """Edit a MyFEM command log and generate its model JSON."""
 
@@ -960,6 +1066,18 @@ class MainWindow(QMainWindow):
             else Path.home() / ".config" / "MyFEM" / "config.toml"
         )
         self._user_config = load_user_config(self._config_path)
+        # Places of the supports that are being added, by node; some nodes are new.
+        self._support_places: dict[str, tuple[float, float]] = {}
+        self._new_support_nodes: set[str] = set()
+        self._collecting_supports = False
+        # Dialog that waits for the choice of its nodes, and the tool after it
+        self._waiting_support_dialog: _AddSupportDialog | None = None
+        self._mode_after_support: _ToolMode = "support"
+        self._recovery = RecoveryFile(self._config_path.parent / "recovery")
+        self._recovery_timer = QTimer(self)
+        self._recovery_timer.setSingleShot(True)
+        self._recovery_timer.setInterval(500)
+        self._recovery_timer.timeout.connect(self._write_recovery)
         self.resize(900, 600)
 
         self.script_editor = QPlainTextEdit()
@@ -974,11 +1092,18 @@ class MainWindow(QMainWindow):
             self.setWindowModified
         )
         self.script_editor.textChanged.connect(self._refresh_model_canvas)
+        self.script_editor.textChanged.connect(self._note_unsaved_script)
+        self.script_editor.document().modificationChanged.connect(
+            self._note_unsaved_script
+        )
 
         self.canvas_2d = ModelCanvas2D()
         self.canvas_2d.node_position_clicked.connect(self._add_canvas_node)
         self.canvas_2d.node_selected.connect(self._canvas_node_selected)
         self.canvas_2d.beam_chain_ended.connect(self._end_beam_chain)
+        self.canvas_2d.support_place_clicked.connect(self._choose_support_place)
+        self.canvas_2d.support_nodes_framed.connect(self._choose_support_nodes)
+        self.canvas_2d.support_places_chosen.connect(self._finish_support_choice)
         self.canvas_2d.object_selected.connect(self._canvas_object_selected)
         self.canvas_2d.point_measured.connect(self._measure_point)
         self.canvas_2d.several_selected.connect(
@@ -992,7 +1117,7 @@ class MainWindow(QMainWindow):
         self.canvas_2d.message_requested.connect(
             lambda message: self.statusBar().showMessage(message, 5000)
         )
-        self._right_click_dialog_modes: dict[QObject, Literal["node", "beam"]] = {}
+        self._right_click_dialog_modes: dict[QObject, _ToolMode] = {}
 
         self.command_input = QLineEdit()
         self.command_input.setPlaceholderText("Enter a command, e.g. node N1 x=0 z=0")
@@ -1063,7 +1188,7 @@ class MainWindow(QMainWindow):
         self._refresh_model_canvas()
         self.select_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         self.select_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-        self.select_shortcut.activated.connect(lambda: self._set_canvas_mode("select"))
+        self.select_shortcut.activated.connect(self._cancel_tool)
 
     @property
     def current_script(self) -> Path | None:
@@ -1076,7 +1201,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{path.name if path else 'New model'}[*] - MyFEM")
 
     def _install_right_click_dialog(
-        self, widget: QWidget | None, mode: Literal["node", "beam"]
+        self, widget: QWidget | None, mode: _ToolMode
     ) -> None:
         if widget is None:
             raise RuntimeError(f"Could not find the {mode} input control")
@@ -1091,20 +1216,34 @@ class MainWindow(QMainWindow):
             and isinstance(event, QMouseEvent)
             and event.button() == Qt.MouseButton.RightButton
         ):
-            if mode == "node":
-                self.add_node()
-            else:
-                self.add_beam()
+            {
+                "node": self.add_node,
+                "beam": self.add_beam,
+                "support": self.add_support,
+            }[mode]()
             event.accept()
             return True
         return super().eventFilter(watched, event)
 
-    def _set_canvas_mode(self, mode: Literal["select", "node", "beam"]) -> None:
+    def _show_active_tool(self) -> None:
+        for name, action in getattr(self, "_tool_actions", {}).items():
+            action.setChecked(name == self.canvas_2d.mode)
+
+    def _cancel_tool(self) -> None:
+        """End zooming to a window, or else the active tool."""
+        if self.canvas_2d.zooming:
+            self.canvas_2d.set_zooming(False)
+            self.statusBar().clearMessage()
+        else:
+            self._set_canvas_mode("select")
+
+    def _set_canvas_mode(self, mode: _ToolMode) -> None:
         self._beam_start_node = None
         self.canvas_2d.set_pending_node(None)
+        self._clear_support_choice()
+        self.canvas_2d.set_zooming(False)
         self.canvas_2d.set_mode(mode)
-        for name, action in getattr(self, "_tool_actions", {}).items():
-            action.setChecked(name == mode)
+        self._show_active_tool()
         messages = {
             "select": "Select mode: click a node, beam, or support; double-click to edit.",
             "node": (
@@ -1117,14 +1256,20 @@ class MainWindow(QMainWindow):
                 "at another place. "
                 "Esc or the mouse pointer icon ends it."
             ),
+            "support": (
+                "Support mode: click a node, or an empty place for a new node. "
+                "Ctrl+click or drag a frame for several nodes. "
+                "Esc or the mouse pointer icon ends it."
+            ),
         }
         self.statusBar().showMessage(messages[mode])
 
-    def _toggle_canvas_mode(self, mode: Literal["node", "beam"]) -> None:
+    def _toggle_canvas_mode(self, mode: _ToolMode) -> None:
         """Start a tool, or end it if it is already active."""
         self._set_canvas_mode("select" if self.canvas_2d.mode == mode else mode)
 
     def _refresh_model_canvas(self) -> None:
+        self._clear_support_choice()  # Its nodes may be gone.
         self._calculated_script_signature = None
         self._active_result_diagram = None
         for button in getattr(self, "result_buttons", {}).values():
@@ -1327,12 +1472,7 @@ class MainWindow(QMainWindow):
             return
 
         node_id = _next_identifier("N", _record_ids(model, "nodes"))
-        plane = model.get("view_plane", "xz")
-        y, z = (0.0, coordinate) if plane == "xz" else (coordinate, 0.0)
-        command = (
-            f"node {_script_token(node_id)} x={_format_number(x)} "
-            f"y={_format_number(y)} z={_format_number(z)}"
-        )
+        command = _node_command(node_id, x, coordinate, model["view_plane"])
         if self.canvas_2d.mode == "beam":
             if self._append_model_command(command, "Could not add beam endpoint"):
                 self._canvas_node_selected(node_id)
@@ -1384,11 +1524,7 @@ class MainWindow(QMainWindow):
 
         beam_label = "beam" if len(beam_ids) == 1 else "beams"
         beam_list = ", ".join(beam_ids)
-        question = (
-            f"Node {node_id} lies on {beam_label} {beam_list}. "
-            f"Split {beam_label} at this node?"
-        )
-        if not self._confirm_beam_split(question):
+        if not self._confirm_beam_split(_split_question(node_id, beam_ids)):
             self._append_model_command(command, "Could not add node")
             return
 
@@ -1874,6 +2010,12 @@ class MainWindow(QMainWindow):
             support_action.triggered.connect(
                 lambda _checked=False: self.add_support(node_id)
             )
+        if len(nodes) > 1:
+            supports_action = menu.addAction(f"Support at {len(nodes)} nodes")
+            supports_action.setObjectName("supports_context_action")
+            supports_action.triggered.connect(
+                lambda _checked=False: self.add_support(nodes)
+            )
         self._execute_context_menu(menu, position)
 
     def _execute_context_menu(self, menu: QMenu, position: QPoint) -> None:
@@ -2026,6 +2168,12 @@ class MainWindow(QMainWindow):
         self.zoom_action = self.view_menu.addAction("&Zoom to model")
         self.zoom_action.setShortcut(QKeySequence("Ctrl+0"))
         self.zoom_action.triggered.connect(self.canvas_2d.zoom_to_model)
+        self.zoom_window_action = self.view_menu.addAction(
+            _load_icon("zoomWindow_icon_RFEM5.png", _RFEM5_ICONS), "Zoom &window"
+        )
+        self.zoom_window_action.setIconVisibleInMenu(False)
+        self.zoom_window_action.setToolTip("Drag a frame around the part to enlarge")
+        self.zoom_window_action.triggered.connect(self._zoom_to_window)
         self.show_all_action = self.view_menu.addAction("Show &everything")
         self.show_all_action.triggered.connect(self._show_all_parts)
         self.view_menu.addSeparator()
@@ -2262,14 +2410,6 @@ class MainWindow(QMainWindow):
             "right-click: enter endpoints"
         )
         self.add_beam_action.triggered.connect(lambda: self._toggle_canvas_mode("beam"))
-        self._tool_actions = {
-            "select": self.select_action,
-            "node": self.add_node_action,
-            "beam": self.add_beam_action,
-        }
-        for action in self._tool_actions.values():
-            action.setCheckable(True)
-        self.select_action.setChecked(True)
         self._install_right_click_dialog(
             self.file_toolbar.widgetForAction(self.add_beam_action), "beam"
         )
@@ -2277,8 +2417,23 @@ class MainWindow(QMainWindow):
         self.add_support_action = self.file_toolbar.addAction(
             _load_icon("Support_icon_RFEM6.png"), "Add support"
         )
-        self.add_support_action.setToolTip("Add a support at a node")
-        self.add_support_action.triggered.connect(lambda: self.add_support())
+        self.add_support_action.setToolTip(
+            "Left-click: choose nodes or empty places for supports on the canvas; "
+            "right-click: choose the node in a dialog"
+        )
+        self.add_support_action.triggered.connect(self._start_support_tool)
+        self._install_right_click_dialog(
+            self.file_toolbar.widgetForAction(self.add_support_action), "support"
+        )
+        self._tool_actions = {
+            "select": self.select_action,
+            "node": self.add_node_action,
+            "beam": self.add_beam_action,
+            "support": self.add_support_action,
+        }
+        for action in self._tool_actions.values():
+            action.setCheckable(True)
+        self.select_action.setChecked(True)
 
         self.add_load_action = self.file_toolbar.addAction(
             _load_icon("nodeLoad_icon_RFEM5.png", _RFEM5_ICONS), "Add load"
@@ -2313,6 +2468,13 @@ class MainWindow(QMainWindow):
             "Save .mfs and .json, generate .py, run PyNite, and write .out"
         )
         self.calculate_action.triggered.connect(self.calculate)
+
+        self.file_toolbar.addAction(self.zoom_window_action)
+        self.calculator_action = self.file_toolbar.addAction(
+            calculator_icon(), "Calculator"
+        )
+        self.calculator_action.triggered.connect(self.open_calculator)
+        self._find_calculator()
 
         self.file_toolbar.addSeparator()
         self._result_actions = {
@@ -2375,9 +2537,11 @@ class MainWindow(QMainWindow):
             self._font_folder,
             config.extensions_folder or str(default_folder(_PROJECT_ROOT)),
             config.programs,
+            self._config_path.parent,
         )
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         self._apply_script_font()
+        self._find_calculator()
         if not accepted:
             return
         folder = dialog.extensions_folder()
@@ -2386,6 +2550,36 @@ class MainWindow(QMainWindow):
         config.programs = dialog.programs()
         self._fill_programs_menu()
         self._save_preferences()
+
+    def _find_calculator(self) -> None:
+        """Offer the best calculator of this computer, if there is one."""
+        self._calculator = find_calculator(self._config_path.parent)
+        self.calculator_action.setEnabled(self._calculator is not None)
+        self.calculator_action.setToolTip(
+            f"Open the calculator {self._calculator.name}"
+            if self._calculator
+            else "No calculator found; Settings > Extensions installs Qalculate!"
+        )
+
+    def open_calculator(self) -> None:
+        """Start the calculator, which goes on without MyFEM."""
+        if self._calculator is None:
+            return
+        program, *arguments = self._calculator.command
+        started = QProcess.startDetached(program, arguments, str(Path.home()))
+        if not started[0]:
+            QMessageBox.warning(
+                self, "Could not open the calculator", f"Could not start {program}."
+            )
+
+    def _zoom_to_window(self) -> None:
+        self.canvas_2d.set_zooming(not self.canvas_2d.zooming)
+        if self.canvas_2d.zooming:
+            self.statusBar().showMessage(
+                "Drag a frame around the part to enlarge. Esc or a right-click cancels."
+            )
+        else:
+            self.statusBar().clearMessage()
 
     def _save_preferences(self) -> None:
         if not save_user_config(self._config_path, self._user_config):
@@ -4633,65 +4827,195 @@ class MainWindow(QMainWindow):
         ) + beam_options.command_options()
         self._append_model_command(command, "Could not add beam")
 
-    def add_support(self, node_id: str | None = None) -> None:
+    def _start_support_tool(self) -> None:
+        """Add supports at the selected nodes, or let the user choose places."""
+        nodes, _ = self.canvas_2d.selected_nodes_and_beams()
+        if self.canvas_2d.mode == "select" and nodes:
+            self._show_active_tool()  # The click has checked the icon.
+            self.add_support(nodes)
+        else:
+            self._toggle_canvas_mode("support")
+
+    def add_support(self, nodes: str | list[str] | None = None) -> None:
+        """Open the dialog for supports at nodes, by default the selected ones."""
         model = self._model_for_dialog()
         if model is None:
             return
-        node_ids = _record_ids(model, "nodes")
-        if not node_ids:
-            QMessageBox.information(self, "Add support", "Create a node first.")
+        if isinstance(nodes, str):
+            nodes = [nodes]
+        nodes = (
+            nodes
+            or self.canvas_2d.selected_nodes_and_beams()[0]
+            or _record_ids(model, "nodes")[:1]
+        )
+        if not nodes:
+            self._set_canvas_mode("support")  # A click creates the first node.
             return
+        mode = self.canvas_2d.mode
+        self._mode_after_support = "support" if mode == "support" else "select"
+        self._support_places = self.canvas_2d.places_of(nodes)
+        self._new_support_nodes = set()
+        self._show_support_dialog(self._new_support_dialog(model, nodes))
 
-        node = QComboBox()
-        node.setObjectName("support_node")
-        node.addItems(node_ids)
-        if node_id is not None:
-            node.setCurrentText(node_id)
-        plane = model.get("view_plane", "xz")
-        restraint_defaults = (
-            {"DX": True, "DY": True, "DZ": True, "RX": True, "RY": False, "RZ": True}
-            if plane == "xz"
-            else {
-                "DX": True,
-                "DY": True,
-                "DZ": True,
-                "RX": True,
-                "RY": True,
-                "RZ": False,
-            }
+    def _new_support_dialog(
+        self, model: dict[str, object], nodes: list[str]
+    ) -> _AddSupportDialog:
+        return _AddSupportDialog(
+            self, model, nodes, self._plane_if_2d(model), self._user_config.angle_unit
         )
-        dialog = QDialog(self)
-        dialog.setObjectName("add_support_dialog")
-        dialog.setWindowTitle("Add support")
-        form = QFormLayout(dialog)
-        form.addRow("Node", node)
-        fields = _SupportFields(
-            form,
-            "support",
-            restraint_defaults,
-            self._plane_if_2d(model),
-            self._user_config.angle_unit,
-        )
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
-            dialog,
-        )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+
+    def _show_support_dialog(self, dialog: _AddSupportDialog) -> None:
+        """Ask for the restraints; the dialog can send the user back to the canvas."""
+        places, new_nodes = dict(self._support_places), set(self._new_support_nodes)
+        after = self._mode_after_support
+        dialog.set_nodes(list(places), new_nodes)
+        result = dialog.exec()
+        if result == _SELECT_NODES:
+            self._set_canvas_mode("support")
+            self._mode_after_support = after
+            self._waiting_support_dialog = dialog
+            self._support_places, self._new_support_nodes = places, new_nodes
+            self._show_support_places()
             return
-
-        if fields.is_free():
-            self.statusBar().showMessage(
-                "No support added because all restraints are free.", 5000
+        if result == QDialog.DialogCode.Accepted:
+            nodes = dialog.nodes()
+            new_places = {name: places[name] for name in nodes if name in new_nodes}
+            options = (
+                None if dialog.fields.is_free() else dialog.fields.command_options()
             )
-            return
+            self._write_supports(nodes, new_places, options)
+        dialog.deleteLater()
+        if after == self.canvas_2d.mode:
+            self._clear_support_choice()
+        else:
+            self._set_canvas_mode(after)
 
-        command = (
-            f"support {_script_token(node.currentText())} {fields.command_options()}"
+    def _write_supports(
+        self,
+        nodes: list[str],
+        new_places: dict[str, tuple[float, float]],
+        options: str | None,
+    ) -> None:
+        """Write supports and their new nodes in one undo step, replacing old supports.
+
+        Without ``options``, all restraints are free, so there is no support.
+        """
+        source = text = self.script_editor.toPlainText().rstrip()
+        try:
+            model = compile_commands(text)
+            supported = {support["node"] for support in model["supports"]}
+            if options is None and not supported.intersection(nodes):
+                self.statusBar().showMessage(
+                    "No support added because all restraints are free.", 5000
+                )
+                return
+            for node_id, (x, coordinate) in new_places.items():
+                command = _node_command(node_id, x, coordinate, model["view_plane"])
+                beams = beams_at_point(text, x, coordinate, model["view_plane"])
+                if beams and self._confirm_beam_split(_split_question(node_id, beams)):
+                    text = split_beams_at_node(text, command, beams)
+                else:
+                    text = f"{text}\n{command}".lstrip("\n")
+            for node_id in nodes:
+                if node_id in supported:
+                    text = delete_support_from_script(text, node_id).rstrip()
+                if options is not None:
+                    text += f"\nsupport {_script_token(node_id)} {options}"
+            compile_commands(text)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not add support", str(error))
+            return
+        if text != source:
+            self._replace_script_text(text)
+        self.statusBar().showMessage(
+            f"Support at {', '.join(nodes)} "
+            f"{'removed; all restraints are free' if options is None else 'recorded'}.",
+            5000,
         )
-        self._append_model_command(command, "Could not add support")
+
+    def _clear_support_choice(self) -> None:
+        self._support_places = {}
+        self._new_support_nodes = set()
+        self._collecting_supports = False
+        self._mode_after_support = "support"
+        if self._waiting_support_dialog is not None:
+            self._waiting_support_dialog.deleteLater()
+            self._waiting_support_dialog = None
+        self.canvas_2d.set_support_places([])
+
+    def _show_support_places(self) -> None:
+        places = self._support_places
+        self.canvas_2d.set_support_places(list(places.values()))
+        chosen = f"Chosen: {', '.join(places)}. " if places else ""
+        self.statusBar().showMessage(
+            f"{chosen}Click a node or an empty place, Ctrl+click for several; "
+            "right-click or Enter continues with the chosen ones."
+        )
+
+    def _choose_support_place(
+        self, node_id: str, x: float, coordinate: float, more: bool
+    ) -> None:
+        """Take a clicked node, or a new node at an empty place."""
+        if not node_id:
+            same = (
+                name
+                for name in self._new_support_nodes
+                if self._support_places[name] == (x, coordinate)
+            )
+            node_id = next(same, "")
+        if not node_id:
+            try:
+                model = compile_commands(self.script_editor.toPlainText())
+            except (TypeError, ValueError) as error:
+                self.statusBar().showMessage(f"Cannot add support: {error}", 5000)
+                return
+            node_id = _next_identifier(
+                "N", [*_record_ids(model, "nodes"), *self._support_places]
+            )
+            self._new_support_nodes.add(node_id)
+        if more and node_id in self._support_places:
+            del self._support_places[node_id]
+            self._new_support_nodes.discard(node_id)
+            self._collecting_supports = True
+            self._show_support_places()
+            return
+        self._take_support_places({node_id: (x, coordinate)}, more)
+
+    def _choose_support_nodes(self, nodes: list[str], more: bool) -> None:
+        """Take the nodes in a frame."""
+        if nodes:
+            self._take_support_places(self.canvas_2d.places_of(nodes), more)
+        else:
+            self.statusBar().showMessage("There is no node in the frame.", 5000)
+
+    def _take_support_places(
+        self, places: dict[str, tuple[float, float]], more: bool
+    ) -> None:
+        if not more and not self._collecting_supports:
+            self._support_places = {}
+        self._support_places.update(places)
+        self._new_support_nodes.intersection_update(self._support_places)
+        if more:
+            self._collecting_supports = True
+            self._show_support_places()
+        else:
+            self._finish_support_choice()
+
+    def _finish_support_choice(self) -> None:
+        """Open the dialog for the chosen nodes."""
+        model = self._model_for_dialog()
+        if model is None or not self._support_places:
+            return
+        self._collecting_supports = False
+        self.canvas_2d.set_support_places(list(self._support_places.values()))
+        nodes = list(self._support_places)
+        dialog, self._waiting_support_dialog = self._waiting_support_dialog, None
+        supported = {support["node"] for support in model["supports"]}
+        if dialog is None and len(nodes) == 1 and nodes[0] in supported:
+            self.edit_support(nodes[0])
+            self._clear_support_choice()
+            return
+        self._show_support_dialog(dialog or self._new_support_dialog(model, nodes))
 
     def manage_materials(self) -> None:
         model = self._model_for_dialog()
@@ -6908,6 +7232,72 @@ class MainWindow(QMainWindow):
             annexes.currentData(),
         )
 
+    def _note_unsaved_script(self) -> None:
+        """Keep a copy of unsaved changes, and none of a saved script."""
+        if not self.script_editor.document().isModified():
+            self._recovery_timer.stop()
+            self._recovery.remove()
+        elif not self._recovery_timer.isActive():
+            self._recovery_timer.start()
+
+    def _write_recovery(self) -> bool:
+        if not self.script_editor.document().isModified():
+            return False
+        try:
+            self._recovery.write(
+                self.script_editor.toPlainText(), self.current_script, self._new_model
+            )
+        except OSError as error:
+            self.statusBar().showMessage(
+                f"No copy for a crash could be written: {error}", 5000
+            )
+            return False
+        return True
+
+    def offer_recovery(self) -> bool:
+        """Offer the scripts that a crash left unsaved; return whether one was restored.
+
+        The others are offered at the next start.
+        """
+        for file in self._recovery.left_behind():
+            unsaved = read_copy(file)
+            if unsaved is None:
+                continue
+            answer = self._ask_recovery(unsaved)
+            if answer == QMessageBox.StandardButton.Discard:
+                delete_copy(file)
+            elif answer == QMessageBox.StandardButton.Yes:
+                self.current_script = unsaved.script
+                self.script_editor.setPlainText(unsaved.text)
+                self._new_model = unsaved.new_model
+                self.script_editor.document().setModified(True)
+                if self._write_recovery():
+                    delete_copy(file)
+                self.statusBar().showMessage("Restored. Save the script to keep it.")
+                return True
+        return False
+
+    def _ask_recovery(self, unsaved: UnsavedScript) -> QMessageBox.StandardButton:
+        name = unsaved.script or "a new model"
+        time = datetime.fromtimestamp(unsaved.time).strftime("%Y-%m-%d %H:%M")
+        box = QMessageBox(self)
+        box.setObjectName("recovery_dialog")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Restore unsaved changes?")
+        box.setText(
+            f"MyFEM ended before the changes to {name} were saved.\nLast change: {time}"
+        )
+        box.setInformativeText("The file itself only changes when you save.")
+        buttons = QMessageBox.StandardButton
+        for button, text in (
+            (buttons.Yes, "Restore"),
+            (buttons.Discard, "Delete changes"),
+            (buttons.Cancel, "Ask later"),
+        ):
+            box.addButton(button).setText(text)
+        box.setDefaultButton(buttons.Yes)
+        return QMessageBox.StandardButton(box.exec())
+
     def _confirm_discard(self) -> bool:
         if not self.script_editor.document().isModified():
             return True
@@ -6935,6 +7325,8 @@ class MainWindow(QMainWindow):
         if self._live_temp_directory is not None:
             self._live_temp_directory.cleanup()
         if self._confirm_discard():
+            self._recovery_timer.stop()
+            self._recovery.remove()
             event.accept()
         else:
             event.ignore()

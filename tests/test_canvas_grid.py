@@ -10,6 +10,7 @@
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Tests the places of texts, envelopes, and model RuckZuck
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
 # 2026-12-27 10:15 CET: Claude Opus 5.6: Tests connected beams and the preview of the next one
+# 2026-12-27 11:20 CET: Claude Opus 5.6: Tests zooming to a window
 
 """Tests of the grid, the axes, the view, and selecting on the canvas."""
 
@@ -228,6 +229,45 @@ def test_undo_keeps_a_valid_start_of_the_next_beam(window: MainWindow) -> None:
     _click(window, 2, 2)
     _click(window, 4, 2)
     assert _beams(window)[-1] == "beam B2 N3 N4"
+
+
+def _drag(window: MainWindow, start: QPoint, end: QPoint, **options: object) -> None:
+    viewport, left = window.canvas_2d.viewport(), Qt.MouseButton.LeftButton
+    QTest.mousePress(viewport, left, pos=start, **options)
+    QTest.mouseMove(viewport, end)
+    QTest.mouseRelease(viewport, left, pos=end, **options)
+
+
+def test_zoom_window_shows_the_frame_and_keeps_the_tool(window: MainWindow) -> None:
+    canvas = window.canvas_2d
+    window.add_beam_action.trigger()
+    _click(window, 0, 0)
+    window.zoom_window_action.trigger()
+    assert canvas.zooming
+    zoom = canvas.zoom
+    start, end = _pixel(window, 1, 1), _pixel(window, 5, 3)
+    corners = _place(window, start), _place(window, end)
+    _drag(window, end, start)  # In both directions
+    assert not canvas.zooming and canvas.zoom > 2 * zoom
+    visible = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
+    for corner in corners:
+        assert visible.contains(corner * canvas.pixels_per_meter)
+
+    # The chain of beams goes on.
+    _click(window, 3, 2)
+    assert _beams(window) == ["beam B1 N1 N2"]
+
+
+def test_zoom_window_can_be_canceled(window: MainWindow) -> None:
+    canvas, zoom = window.canvas_2d, window.canvas_2d.zoom
+    window.add_node_action.trigger()
+    window.zoom_window_action.trigger()
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.RightButton)
+    assert not canvas.zooming
+    window.zoom_window_action.trigger()
+    window.select_shortcut.activated.emit()
+    assert not canvas.zooming and canvas.mode == "node" and canvas.zoom == zoom
+    assert not window.script_editor.toPlainText()
 
 
 def test_thin_line_previews_the_next_beam(window: MainWindow) -> None:
@@ -551,6 +591,7 @@ def test_the_pointer_icon_ends_every_tool(window: MainWindow) -> None:
         assert canvas.mode == "select"
         assert [a.isChecked() for a in window._tool_actions.values()] == [
             True,
+            False,
             False,
             False,
         ]

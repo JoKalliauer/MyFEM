@@ -11,6 +11,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 20:41 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request
 2026-12-27 00:32 CET: Claude Opus 5.6: Describes the header comments of Markdown files
 2026-12-27 10:35 CET: Claude Opus 5.6: Describes the real architecture and layout: the script is the model; drops steps that are done
+2026-12-27 11:20 CET: Claude Opus 5.6: Adds the support tool
 -->
 
 # AGENTS.md: Instructions for AI coding assistants
@@ -93,6 +94,7 @@ tests/
 | Create node | click in the selected x-z or x-y projection (grid snapping); edit x, y, and z in a dialog |
 | Move node | edit coordinates in a dialog |
 | Create beam | click node after node; a thin line previews the next beam, a right-click starts at another place |
+| Create support | click nodes or empty places first, then set the support in a dialog; Ctrl+click or a frame for several |
 | Selection | click a node or beam |
 | Technology | QGraphicsView |
 

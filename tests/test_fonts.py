@@ -171,7 +171,11 @@ def test_extensions_dialog(
     assert (liberation.isEnabled(), dejavu.isEnabled()) == (False, True)
     assert messages == ["no network"]
     fonts = dialog.tree.topLevelItem(0)
-    assert (dialog.tree.topLevelItemCount(), fonts.text(0)) == (1, "Fonts")
+    groups = [
+        dialog.tree.topLevelItem(index).text(0)
+        for index in range(dialog.tree.topLevelItemCount())
+    ]
+    assert groups == ["Fonts", "Calculator"]
     children = [fonts.child(index) for index in range(fonts.childCount())]
     assert [(item.text(0), item.text(2)) for item in children] == [
         ("Liberation Mono", "Installed on this computer"),

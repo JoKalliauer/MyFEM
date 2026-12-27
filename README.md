@@ -15,6 +15,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-26 23:56 CET: Claude Opus 5.6: Adds the code signing policy; calculates live like IQ 100 only in the plane if IQ 100 is chosen
 2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
 2026-12-27 10:35 CET: Claude Opus 5.6: Corrects the version rule and the Ubuntu installer; there is no YAML format
+2026-12-27 11:20 CET: Claude Opus 5.6: Documents choosing supports on the canvas, zooming to a window, the calculator, and restoring after a crash
 -->
 
 # MyFEM
@@ -170,7 +171,11 @@ support distributed moments. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
 dialog. The **Beam** tool connects node after node, and a thin line shows the next beam;
-right-click on the canvas to start at another place. Press
+right-click on the canvas to start at another place.
+**Support** works in the same way: click a node, or an empty place to create a node with its
+support, and then set the support. Ctrl+click several places, or drag a frame around nodes, to give
+all of them the same support; a right-click or Enter continues. **Select** in the dialog leads
+back to the canvas to choose other nodes. Press
 **Esc**, or click the mouse pointer icon, to return to Select mode. Scroll the mouse wheel to zoom the canvas,
 drag with the middle button to move it, and double-click the middle button to show the
 whole model. Near a node, a click selects the node rather than a beam or load.
@@ -233,6 +238,15 @@ different ones by `;`. Structures connect to nodes that already exist at the sam
 missing, MyFEM uses the best existing one and shows its name. **Settings > Extensions > Fonts**
 downloads the free fonts Liberation Mono and DejaVu Sans Mono for MyFEM; this works the same on Linux,
 Windows, and macOS.
+
+The **calculator** in the toolbar opens [Qalculate!](https://qalculate.github.io) if it is
+installed, and otherwise the calculator of the system. **Settings > Extensions > Calculator** installs
+the free Qalculate!: on Windows as a download only for MyFEM, on Linux and macOS with the package
+manager, which can ask for an administrator password. The Flatpak of MyFEM cannot open other programs.
+
+If MyFEM or the computer crashes, the next start offers to **restore unsaved changes**. MyFEM keeps
+a copy of the unsaved script in the folder of its settings and deletes it when you save or discard the
+changes. The file of the model itself only changes when you save.
 
 The section dialog fills in [rolled profiles](./docs/mfs/section.md#rolled-profiles)
 (IPE, HEA, HEB, HEM), the material dialog common
@@ -303,7 +317,7 @@ The **View** menu hides parts of the drawing: grid, axes, background image, node
 reference fibers, supports, loads, load values, reactions and their values, and the points
 and values of the diagrams. It also hides the script. MyFEM remembers the choice. Hidden
 loads and supports still act; the status bar then names them. **Zoom to model** (Ctrl+0)
-fits the model into the window.
+fits the model into the window, and **Zoom window** enlarges the part in a frame that you drag.
 
 Texts and symbols keep their size when you zoom, and texts move aside so that they do not
 cover each other. If there is no room for a value at a diagram, it is left out: zoom in, or
@@ -777,7 +791,7 @@ Some are compatible with GPLv3, however I try to keep the original license where
 * everything in https://github.com/JoKalliauer/MyFEM/tree/main/not_GPLv3
   * [Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)](https://creativecommons.org/licenses/by-sa/3.0)
     * [Screenshot_von_RFEM.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM.wiki).
-    * The load icon of the GUI toolbar in [not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM](not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM) is adapted from the image above.
+    * The load and zoom icons of the GUI toolbar in [not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM](not_GPLv3/CC-BY-SA3.0/Screenshot_von_RFEM) are adapted from the image above.
   * [Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/)
     * [RFEM-6-Scaled-Sums-Envelope.png](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.png), by @ndre@s on Wikimedia Commons; see the [attribution record](https://github.com/JoKalliauer/MyFEM/blob/main/not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope.wiki).
     * The GUI toolbar icons (also visible in the [screenshots](docs/screenshots/README.md)) in [not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope](not_GPLv3/CC-BY-SA4.0/RFEM-6-Scaled-Sums-Envelope) are adapted from the image above.

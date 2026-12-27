@@ -7,6 +7,8 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 2026-11-22 19:58 CET: Copilot: Added current implementation status
 2026-12-25 07:50 CET: Claude Opus 5.6: Writes Ⅱ as one character
 2026-12-27 10:35 CET: Claude Opus 5.6: Beschreibt den Stand vom 2026-12-27 und kennzeichnet, was erledigt ist
+2026-12-27 11:20 CET: Claude Opus 5.6: Absturz-Wiederherstellung, Zoom Fenster und Taschenrechner sind erledigt
+2026-12-27 11:20 CET: Claude Opus 5.6: Verschiebt erledigte Ziele zum aktuellen Stand
 -->
 
 # Ziel von „MyFEM“:
@@ -14,18 +16,31 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 ## Aktueller Stand (2026-12-27)
 
 - MyFEM ist eine einfache GUI für ebene Rahmen, Balken und Fachwerke; räumliche Rahmen gehen auch. Knoten und Stäbe zeichnet man mit der Maus, auch als Stabzug. Ohne Material und Querschnitt nimmt MyFEM für alle Stäbe die gleichen an, wie in der ursprünglichen RatzFatz-Idee.
-- Das `.mfs`-Skript ist das Modell; daraus entsteht JSON. **Calculate** speichert `.mfs`, `.json`, `.py` und `.out`. Eine YAML-Datei und eine Wiederherstellung nach einem Absturz gibt es nicht.
+- Das `.mfs`-Skript ist das Modell; daraus entsteht JSON. **Calculate** speichert `.mfs`, `.json`, `.py` und `.out`. Nach einem Absturz bietet der nächste Start an, ungespeicherte Änderungen wiederherzustellen. YAML gibt es nicht.
 - Solver: PyNite (Standard), der eigene analytische Solver und IQ 100 über eine Erweiterung.
 - Berechnung: Theorie I., Ⅱ. und III. Ordnung, Knicken, Eigenfrequenzen, Fließgelenke, Einflusslinien, Imperfektionen, Bauzustände, Umhüllende, Wanderlasten und Kombinationen nach EN 1990.
 - Austausch mit SOFiSTiK, ConDim, INCA2, RuckZuck (nur Export), IQ 100 und STIFF (auch Import). Bemessung nach EC2 bis EC5 nur über Erweiterungen.
 - Einheiten in Dateien sind SI (m, N, Pa, rad); die Ergebnisse stehen in kN, kNm und mm.
 
+### Erledigte Ziele
+
+Ursprünglich „Nice-to-have but out-of-scope“:
+
+1. [x] Eigener Solver
+1. [x] IQ100 als analystischen Solver (nicht numerisch) implementieren [Inputdaten übergeben, solver laufen lassen, Ergebnisse betrachten]
+1. [x] Dateikonvertierung von Program X in Program Y (von opensouce-textbasierten), seperates Programm: abgeschlossen mit den vorhandenen Formaten, mehr ist nicht sinnvoll umsetzbar
+
+Ursprünglich „weitere Schritte mit Status ‚stalled‘“ (eigener Solver und IQ100 stehen schon oben):
+
+1. [x] GUI: Wenn das System instabil ist und min 1 Auflager im System ist, sieht man die kinematatische Kette.
+1. [x] Präprozessor: Exzentrizitäten
+1. [x] Präprozessor: Man kann Rückgängig gemachte Optionen nicht mit ausgeben, so dass die fertige Struktur ohne nachträgliche Bearbeitungen gleich richtig erzeugt wird
+1. [x] Stabsysteme in 3D in MyFEM implementieren
+
 ### Noch offen
 
 - Wählbare Einheiten; nur für Winkel gibt es sie
-- Taschenrechner in der Iconleiste (Zahlenfelder rechnen aber Formeln)
-- Icon „Zoom Fenster“ und Icons für Theorie I./Ⅱ. Ordnung, Gelenke und einzelne Lastarten (derzeit in Menüs und Dialogen)
-- Wiederherstellung nach einem Absturz
+- Icons für Theorie I./Ⅱ. Ordnung, Gelenke und einzelne Lastarten (derzeit in Menüs und Dialogen)
 - Wählbare Anordnung der GUI wie in RuckZuck, SOFiSTiK oder RFEM (nur `model RuckZuck` und `model IQ100` übernehmen Vorzeichen)
 - Einlesen von SOFiSTiK TEDDY und BIM (`.ifc`)
 - Bericht als `.odt`, Querschnittsberechnung als `.ods`
@@ -41,11 +56,8 @@ Die folgenden Abschnitte sind die ursprüngliche Planung. **[x]** ist erledigt, 
 
 ## Ziele: Nice-to-have but out-of-scope
 
-1. [x] Eigener Solver
-1. [~] Dateikonvertierung von Program X in Program Y (von opensouce-textbasierten), seperates Programm
 1. [~] Wählbare GUI, sodass jemand der RuckZuck, Sofistik, RFEM oder Abaqus sich zurechtfindet (Urheberrechte beachten), analog zu LibreOffice/Intellicad, die GUI soll die Namen „RatzFatz“ (sehr schnell), „Sofifem“ (sofia grichisch für Weisheit) und „QFEM“ (Quick-FEM) und „Rechenschieber“ (Deutsch für calculating aid) und soll als solche auch separat Downloadbar sein [wobei man die anderen nachladen kann]. Es geht hier nicht um implementierte Features, sondern nur die Anordnung der Buttons, so wie Libre-office mehrere Themes [Ribbons vs no-Ribbons] hat.
 1. Einlesen von Sofistik-Teddy-Daten
-1. [x] IQ100 als analystischen Solver (nicht numerisch) implementieren [Inputdaten übergeben, solver laufen lassen, Ergebnisse betrachten]
 1. Join ArcCraft (https://github.com/storytold https://getartcraft.com/) as FEM-Craft
 1. [~] Implementierung von Inca2 und ConDim
 1. Einlesen von BIM.ifc-Modellen
@@ -90,19 +102,13 @@ Die folgenden Abschnitte sind die ursprüngliche Planung. **[x]** ist erledigt, 
       1. Datei: Öffnen, Speichern
       1. Optionen: Optionen
       1. ?: Lizenzinformationen
-   1. [~] Präprozessor: Modellbefehle werden in einem `.mfs`-Skript gesammelt, gespeichert und wieder eingelesen. Im Fall eines Absturzes ist der letzte ausgeführte Befehl mitgeschrieben und gespeichert.
+   1. [x] Präprozessor: Modellbefehle werden in einem `.mfs`-Skript gesammelt, gespeichert und wieder eingelesen. Im Fall eines Absturzes ist der letzte ausgeführte Befehl mitgeschrieben und gespeichert.
 
 ## weitere Schritte mit Status „stalled“
 
 1. weitere GUI für PyNite für 2D-Stabwerke
-   1. [x] GUI: Wenn das System instabil ist und min 1 Auflager im System ist, sieht man die kinematatische Kette.
-   1. [x] Präprozessor: Exzentrizitäten
    1. Präprozessor: Man kann optional auch Zoomeinstellungen mitprotokollieren, also man sieht wenn man einen Knoten hin und hinauszoomt
-   1. [x] Präprozessor: Man kann Rückgängig gemachte Optionen nicht mit ausgeben, so dass die fertige Struktur ohne nachträgliche Bearbeitungen gleich richtig erzeugt wird
-1. [x] Eigener Solver
-1. [x] IQ100 (TU-Wien) als analytischen Solver unterstützen
 1. nachvollziehbare Querschnittsberechnung (in Tabellenkalkulation.ods, die von MyFEM geschrieben werden kann)
-1. [x] Stabsysteme in 3D in MyFEM implementieren
 1. Flächensysteme in MyFEM implementieren
 1. [~] Funktionen von ConDIM und Inka implementieren
 1. Volums-elemente in MyFEM implementieren
@@ -118,7 +124,7 @@ Zweizeilige Icon-Leiste.
   d [x] Markiertes Element löschen (mitdokumentieren in *.mfs)
   e. [x] Rückgänig (mitdokumentieren in *.mfs)
   f. [x] Wiederherstellen
-  g Rechner starten (wenn installiert in dieser Reihenfolge: "Qalculate!" "gnome-calculator" "KCalc" "galculator" "xfe4-calc" "calc.exe", wenn keiner dann ausgegraut)
+  g [x] Rechner starten (wenn installiert in dieser Reihenfolge: "Qalculate!" "gnome-calculator" "KCalc" "galculator" "xfe4-calc" "calc.exe", wenn keiner dann ausgegraut)
   h [~] Theorie I-Ordnung (vorausgewählt bei Neuer Datei)
   i [~] Theorie Ⅱ-Ordnung
   j [x] Material & Querschnitt
@@ -133,7 +139,7 @@ Zweizeilige Icon-Leiste.
   s [x] Einzellast an Stab
   t. [x] Trapezlast orthongal zum Stab
   u [x] Zoom +/-
-  v Zoom Fenster
+  v [x] Zoom Fenster
   w [x] Zoom Grenzen und Zentrieren
   x. [x] Berechnen (*.mfs => *.json => *.py => Pynite => *.out)
 2. Zeile Postprocessor

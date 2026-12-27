@@ -8,6 +8,7 @@
 # 2026-12-25 03:35 CET: Claude Opus 5.6: Draws the mouse pointer and the I-section
 # 2026-12-25 03:43 CET: Claude Opus 5.6: Draws a hatched block and a colored load
 # 2026-12-25 03:55 CET: Claude Opus 5.6: Draws sharp lines at the size of the toolbar
+# 2026-12-27 11:20 CET: Claude Opus 5.6: Draws a pocket calculator
 
 """Toolbar icons that MyFEM draws itself."""
 
@@ -73,6 +74,24 @@ def section_icon() -> QIcon:
     def draw(painter: QPainter) -> None:
         painter.setBrush(QColor("#8fb0d6"))
         painter.drawPolygon(_polygon(_I_SECTION))
+
+    return _icon(draw)
+
+
+def calculator_icon() -> QIcon:
+    """Return a pocket calculator."""
+
+    def draw(painter: QPainter) -> None:
+        painter.setBrush(QColor("#dfe5ec"))
+        painter.drawRoundedRect(QRectF(4.5, 2.5, 16, 20), 2, 2)
+        painter.setBrush(QColor("#a8d5a2"))
+        painter.drawRect(QRectF(7.5, 5.5, 10, 4))
+        painter.setPen(Qt.PenStyle.NoPen)
+        for row in range(3):
+            for column in range(3):
+                last = column == 2
+                painter.setBrush(QColor("#e08a2e" if last else _OUTLINE))
+                painter.drawRect(QRectF(7 + 4 * column, 12 + 3 * row, 3, 2))
 
     return _icon(draw)
 

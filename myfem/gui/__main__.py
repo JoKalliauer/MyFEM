@@ -12,6 +12,7 @@
 # 2026-12-23 21:32 CET: Claude Opus 5.6: Names its desktop entry, so that Wayland shows the icon
 # 2026-12-25 08:46 CET: Claude Opus 5.6: Uses the desktop entry of the Flatpak
 # 2026-12-26 16:31 CET: Claude Opus 5.6: Opens IQ 100 files (.esw)
+# 2026-12-27 11:20 CET: Claude Opus 5.6: Offers unsaved scripts after a crash
 
 import ctypes
 import os
@@ -58,7 +59,7 @@ def main() -> int:
     application.setWindowIcon(QIcon(str(_APPLICATION_ICON)))
     window = MainWindow()
     window.show()
-    if len(sys.argv) > 1:
+    if not window.offer_recovery() and len(sys.argv) > 1:
         script_path = Path(sys.argv[-1]).expanduser()
         if script_path.suffix.lower() in (".mfs", ".esw"):
             window.open_script_path(script_path)

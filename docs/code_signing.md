@@ -4,6 +4,7 @@
 <!--Last Changes:
 YYYY-MM-DD HH:mm CET: Author: Changes
 2026-12-26 23:15 CET: Claude Opus 5.6: Describes who signs the Windows program, and how
+2026-12-27 11:20 CET: Claude Opus 5.6: Adds the download of Qalculate! and the copy of unsaved scripts
 -->
 
 # Code signing policy
@@ -34,9 +35,11 @@ MyFEM uses the internet only for these actions of the user:
 |---|---|
 | **Help > Check for updates**, or **Update now** when run from its source | GitHub |
 | Downloading a free font for the command editor | GitHub |
+| Installing the calculator Qalculate! | GitHub on Windows; the package manager on Linux and macOS |
 | Opening a link | the web browser |
 
-Models and results are not transferred. GitHub sees the IP address, see its
+Models and results are not transferred. A copy of an unsaved script stays on the computer, to
+restore it after a crash. GitHub sees the IP address, see its
 [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Changes to the computer

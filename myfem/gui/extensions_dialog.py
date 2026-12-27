@@ -10,13 +10,16 @@
 # 2026-12-25 18:19 CET: Claude Opus 5.6: Shows the programs that extensions use
 # 2026-12-25 20:24 CET: Claude Opus 5.6: Calculates crack widths with INCA2 and offers its download
 # 2026-12-26 10:09 CET: Claude Opus 5.6: Moves the design by EN 1992 to EN 1995 to extensions, with National Annexes
+# 2026-12-27 11:20 CET: Claude Opus 5.6: Installs the calculator Qalculate!
 
 """Dialog with the optional parts of MyFEM: free fonts and other programs."""
 
+import shlex
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt, QUrl
+from PySide6.QtCore import QByteArray, QEventLoop, QProcess, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QFontDatabase
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -30,6 +33,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -37,6 +41,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from myfem.calculator import (
+    QALCULATE_LICENSE,
+    QALCULATE_WEBSITE,
+    CalculatorError,
+    find_qalculate,
+    install_qalculate,
+    own_qalculate,
+    package_command,
+)
 from myfem.extensions import find_extensions
 from myfem.fonts import (
     FREE_FONTS,
@@ -48,6 +61,10 @@ from myfem.fonts import (
 )
 
 _loaded: set[Path] = set()
+
+
+class _Canceled(Exception):
+    """The user has canceled an installation."""
 
 
 def load_fonts(files: list[Path]) -> None:
@@ -68,6 +85,35 @@ def script_font_family(wanted: str) -> str:
     return available_font(wanted, QFontDatabase.families(), fixed)
 
 
+def _run_package_manager(dialog: QProgressDialog) -> None:
+    """Install Qalculate! on Linux or macOS; the system asks for a password."""
+    command = package_command()
+    if command is None:
+        raise CalculatorError(
+            f"No known package manager was found. See {QALCULATE_WEBSITE}."
+        )
+    process = QProcess(dialog)
+    process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+    loop = QEventLoop()
+    process.finished.connect(loop.quit)
+    process.errorOccurred.connect(loop.quit)
+    # Stopping a package manager could leave a broken installation.
+    dialog.setCancelButton(None)
+    process.start(command[0], list(command[1:]))
+    if process.state() != QProcess.ProcessState.NotRunning:
+        loop.exec()
+    if (
+        process.error() == QProcess.ProcessError.FailedToStart
+        or process.exitStatus() != QProcess.ExitStatus.NormalExit
+        or process.exitCode()
+    ):
+        output = process.readAll().data().decode("utf-8", "replace").strip()
+        by_hand = ["sudo", *command[1:]] if command[0] == "pkexec" else command
+        raise CalculatorError(
+            f"Run this in a terminal instead:\n{shlex.join(by_hand)}\n\n{output[-500:]}"
+        )
+
+
 class ExtensionsDialog(QDialog):
     """Install free fonts and show the programs that extensions use."""
 
@@ -77,6 +123,7 @@ class ExtensionsDialog(QDialog):
         folder: Path,
         extensions: str = "",
         programs: dict[str, str] | None = None,
+        calculator_folder: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("extensions_dialog")
@@ -99,10 +146,27 @@ class ExtensionsDialog(QDialog):
             self.tree.setItemWidget(item, 3, button)
             self._rows[font.family] = item, button
         fonts.setExpanded(True)
+        self._calculator_folder = calculator_folder or folder.parent
+        calculators = QTreeWidgetItem(self.tree, ["Calculator"])
+        self._qalculate = QTreeWidgetItem(
+            calculators, ["Qalculate! (new)", QALCULATE_LICENSE]
+        )
+        self._qalculate.setToolTip(
+            0,
+            f"The newer window of Qalculate!, {QALCULATE_WEBSITE}. The toolbar then "
+            "opens it instead of the calculator of the system.",
+        )
+        self._qalculate_button = QPushButton("Install")
+        self._qalculate_button.setObjectName("install_Qalculate")
+        self._qalculate_button.clicked.connect(lambda: self._install_qalculate())
+        self.tree.setItemWidget(self._qalculate, 3, self._qalculate_button)
+        calculators.setExpanded(True)
         note = QLabel(
             f"Install downloads the font from its project into {folder}. Only MyFEM "
             "uses it, and no administrator rights are needed. On Linux, the packages "
-            "fonts-liberation and fonts-dejavu install the fonts for all programs."
+            "fonts-liberation and fonts-dejavu install the fonts for all programs. "
+            "Qalculate! is downloaded in the same way on Windows (65 MB); on Linux "
+            "and macOS, the package manager installs it."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -226,8 +290,51 @@ class ExtensionsDialog(QDialog):
                 else "Installed on this computer",
             )
             button.setEnabled(missing)
+        qalculate = find_qalculate(self._calculator_folder)
+        self._qalculate.setText(
+            2,
+            "Not installed"
+            if qalculate is None
+            else "Installed for MyFEM"
+            if qalculate == own_qalculate(self._calculator_folder)
+            else "Installed on this computer",
+        )
+        self._qalculate_button.setEnabled(qalculate is None)
         for column in range(self.tree.columnCount()):
             self.tree.resizeColumnToContents(column)
+
+    def _install_qalculate(self) -> None:
+        dialog = QProgressDialog("Installing Qalculate!...", "Cancel", 0, 0, self)
+        dialog.setWindowTitle("Qalculate!")
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(0)
+        # The end of the download is not the end of the installation.
+        dialog.setAutoReset(False)
+        dialog.setAutoClose(False)
+        dialog.show()
+        try:
+            if sys.platform == "win32":
+                self._download_qalculate(dialog)
+            else:
+                _run_package_manager(dialog)
+        except _Canceled:
+            pass
+        except CalculatorError as error:
+            QMessageBox.warning(self, "Could not install Qalculate!", str(error))
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+        self._update()
+
+    def _download_qalculate(self, dialog: QProgressDialog) -> None:
+        def progress(done: int, total: int) -> None:
+            dialog.setMaximum(total)
+            dialog.setValue(done)
+            QApplication.processEvents()
+            if dialog.wasCanceled():
+                raise _Canceled
+
+        install_qalculate(self._calculator_folder, progress)
 
     def _install(self, font: FreeFont) -> None:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)

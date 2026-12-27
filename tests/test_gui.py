@@ -393,7 +393,7 @@ def test_toolbar_icons_load_and_new_clears_document(
         assert not action.icon().isNull()
         assert window.file_toolbar.widgetForAction(action) is not None
     actions = window.file_toolbar.actions()
-    assert actions[:13] == [
+    assert actions[:15] == [
         window.new_action,
         window.open_action,
         window.save_action,
@@ -407,11 +407,13 @@ def test_toolbar_icons_load_and_new_clears_document(
         window.manage_materials_action,
         window.manage_sections_action,
         window.calculate_action,
+        window.zoom_window_action,
+        window.calculator_action,
     ]
-    assert actions[13].isSeparator()
-    assert window.file_toolbar.widgetForAction(actions[14]) is window.result_n_button
-    assert window.file_toolbar.widgetForAction(actions[15]) is window.result_v_button
-    assert window.file_toolbar.widgetForAction(actions[16]) is window.result_m_button
+    assert actions[15].isSeparator()
+    assert window.file_toolbar.widgetForAction(actions[16]) is window.result_n_button
+    assert window.file_toolbar.widgetForAction(actions[17]) is window.result_v_button
+    assert window.file_toolbar.widgetForAction(actions[18]) is window.result_m_button
 
     window.new_action.trigger()
 

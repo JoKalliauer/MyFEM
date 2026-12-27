@@ -21,6 +21,7 @@
 #   parallel line
 # 2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other, with a preview of the
 #   next one
+# 2026-12-27 11:20 CET: Claude Opus 5.6: Zooms to a window, and chooses places for supports
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -104,6 +105,7 @@ _LOAD_ARROW_LENGTH = 24.0
 _LOAD_ARROW_HEAD = 7.0
 _NODE_COLOR = "#c62828"
 _NODE_PEN_COLOR = "#8e1b1b"
+_PENDING_COLOR = "#f2a541"
 _REACTION_COLOR = "#2e7d32"
 _REACTION_ARROW_LENGTH = 42.0
 _BUCKLING_COLOR = "#d84315"
@@ -115,6 +117,9 @@ _DEFLECTION_COLOR = "#00796b"
 _EXTEND_SELECTION = (
     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
 )
+
+
+CanvasMode = Literal["select", "node", "beam", "support", "measure"]
 
 
 class _SelectionFrame(QRubberBand):
@@ -269,6 +274,10 @@ class ModelCanvas2D(QGraphicsView):
     message_requested = Signal(str)
     point_measured = Signal(float, float)  # not snapped to the grid
     beam_chain_ended = Signal()
+    # Support tool: node or "" for a free place, its coordinates, and whether to go on
+    support_place_clicked = Signal(str, float, float, bool)
+    support_nodes_framed = Signal(list, bool)
+    support_places_chosen = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -289,7 +298,10 @@ class ModelCanvas2D(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
-        self._mode: Literal["select", "node", "beam", "measure"] = "select"
+        self._mode: CanvasMode = "select"
+        self._zooming = False  # The next frame sets the visible area.
+        # Places for new supports in m, to the right and down
+        self._support_places: list[tuple[float, float]] = []
         self._node_places: dict[str, QPointF] = {}  # m, to the right and down
         self._node_positions: dict[str, QPointF] = {}  # in the scene
         self._beam_endpoints: list[tuple[str, str, str]] = []
@@ -516,18 +528,46 @@ class ModelCanvas2D(QGraphicsView):
         item.setZValue(-1)
         item.setData(0, "background")
 
-    def set_mode(self, mode: Literal["select", "node", "beam", "measure"]) -> None:
+    def set_mode(self, mode: CanvasMode) -> None:
         """Set the active canvas input tool."""
         self._mode = mode
-        cursor = (
-            Qt.CursorShape.CrossCursor
-            if mode in ("node", "beam", "measure")
-            else Qt.CursorShape.ArrowCursor
+        self._show_cursor()
+
+    def _show_cursor(self) -> None:
+        self.setCursor(
+            Qt.CursorShape.ArrowCursor
+            if self._mode == "select" and not self._zooming
+            else Qt.CursorShape.CrossCursor
         )
-        self.setCursor(cursor)
 
     @property
-    def mode(self) -> Literal["select", "node", "beam", "measure"]:
+    def zooming(self) -> bool:
+        """Return whether the next frame sets the visible area."""
+        return self._zooming
+
+    def set_zooming(self, zooming: bool) -> None:
+        """Let the next frame set the visible area; the active tool goes on afterwards."""
+        self._zooming = zooming
+        self._frame_origin = None
+        self._frame.hide()
+        self._show_cursor()
+
+    def _zoom_to_frame(self, area: QRect) -> None:
+        view = self.viewport().size()
+        # A small margin keeps all of the frame visible despite whole pixels.
+        factor = 0.95 * min(view.width() / area.width(), view.height() / area.height())
+        middle = self._scene_area(area).center() / self._pixels_per_meter
+        zoom = max(self._min_zoom(), min(_MAX_ZOOM, self.zoom * factor))
+        self._set_view(zoom, middle)
+
+    def set_support_places(self, places: list[tuple[float, float]]) -> None:
+        """Mark places in m where supports will be added."""
+        down = 1 if self._view_plane == "xz" else -1
+        self._support_places = [(x, down * coordinate) for x, coordinate in places]
+        self.viewport().update()
+
+    @property
+    def mode(self) -> CanvasMode:
         """Return the active input tool."""
         return self._mode
 
@@ -537,8 +577,8 @@ class ModelCanvas2D(QGraphicsView):
         self._redraw_model()
         self.viewport().update()
 
-    def _beam_target(self, position: QPointF) -> tuple[str | None, QPointF]:
-        """Return the node or, without one, the grid point where a beam would end."""
+    def _node_or_grid_point(self, position: QPointF) -> tuple[str | None, QPointF]:
+        """Return the node at a click or, without one, the nearest grid point."""
         node_id = self._nearest_node(position, maximum_distance=_BEAM_NODE_SNAP_RADIUS)
         if node_id is not None:
             return node_id, self._node_positions[node_id]
@@ -549,7 +589,7 @@ class ModelCanvas2D(QGraphicsView):
         start = self._node_positions.get(self._pending_node_id or "")
         if self._mode != "beam" or start is None or self._mouse_pixel is None:
             return None
-        _, end = self._beam_target(self.mapToScene(self._mouse_pixel))
+        _, end = self._node_or_grid_point(self.mapToScene(self._mouse_pixel))
         return QLineF(start, end)
 
     def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:
@@ -560,6 +600,10 @@ class ModelCanvas2D(QGraphicsView):
             pen.setCosmetic(True)
             painter.setPen(pen)
             painter.drawLine(line)
+        painter.setPen(QPen(QColor(_NODE_PEN_COLOR), 1.5))
+        painter.setBrush(QColor(_PENDING_COLOR))
+        for x, down in self._support_places:
+            painter.drawEllipse(QPointF(x, down) * self._pixels_per_meter, 6, 6)
 
     def set_model(self, model: dict[str, object] | None) -> None:
         """Replace the displayed geometry with a compiled model."""
@@ -1241,7 +1285,7 @@ class ModelCanvas2D(QGraphicsView):
                 QRectF(position.x() - 5, position.y() - 5, 10, 10),
                 node_pen,
                 QColor(
-                    "#f2a541"
+                    _PENDING_COLOR
                     if is_pending
                     else "#ffffff"
                     if identifier in self._hinged_nodes
@@ -2498,19 +2542,32 @@ class ModelCanvas2D(QGraphicsView):
             names.append(item[1])
         self.select_nodes_and_beams(nodes, beams)
 
+    def _scene_area(self, area: QRect) -> QRectF:
+        return QRectF(
+            self.mapToScene(area.topLeft()), self.mapToScene(area.bottomRight())
+        )
+
+    def places_of(self, nodes: Iterable[str]) -> dict[str, tuple[float, float]]:
+        """Return x and the vertical coordinate of nodes in m."""
+        sign = 1 if self._view_plane == "xz" else -1
+        places = {name: self._node_places[name] for name in nodes}
+        return {name: (p.x(), sign * p.y()) for name, p in places.items()}
+
+    def _nodes_in(self, area: QRect) -> list[str]:
+        frame = self._scene_area(area)
+        return [
+            name
+            for name, place in self._node_positions.items()
+            if frame.contains(place)
+        ]
+
     def _select_in_frame(self, area: QRect, extend: bool, crossing: bool) -> None:
         """Select the nodes in a frame and the beams that lie in it completely.
 
         With ``crossing``, beams that lie in it partly are selected as well.
         """
-        frame = QRectF(
-            self.mapToScene(area.topLeft()), self.mapToScene(area.bottomRight())
-        )
-        inside = {
-            name
-            for name, place in self._node_positions.items()
-            if frame.contains(place)
-        }
+        frame = self._scene_area(area)
+        inside = set(self._nodes_in(area))
         beams = {
             beam_id
             for beam_id, start, end in self._beam_endpoints
@@ -2549,7 +2606,18 @@ class ModelCanvas2D(QGraphicsView):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
+        if self._zooming:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._frame_origin = event.position().toPoint()
+            else:
+                self.set_zooming(False)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.RightButton:
+            if self._mode == "support" and self._support_places:
+                self.support_places_chosen.emit()
+                event.accept()
+                return
             if self._mode == "beam" and self._pending_node_id is not None:
                 self.beam_chain_ended.emit()
                 event.accept()
@@ -2596,7 +2664,7 @@ class ModelCanvas2D(QGraphicsView):
             else:
                 self.node_position_clicked.emit(x, coordinate)
         elif self._mode == "beam":
-            node_id, _ = self._beam_target(position)
+            node_id, _ = self._node_or_grid_point(position)
             if node_id is not None:
                 self.node_selected.emit(node_id)
             else:
@@ -2605,6 +2673,8 @@ class ModelCanvas2D(QGraphicsView):
                     vertical_screen if self._view_plane == "xz" else -vertical_screen
                 )
                 self.node_position_clicked.emit(x, coordinate)
+        elif self._mode == "support":
+            self._frame_origin = event.position().toPoint()  # Decided at the release.
         elif self._mode == "select":
             selected = self._object_at(position)
             extend = bool(event.modifiers() & _EXTEND_SELECTION)
@@ -2641,7 +2711,11 @@ class ModelCanvas2D(QGraphicsView):
         position = event.position().toPoint()
         distance = (position - self._frame_origin).manhattanLength()
         if self._frame.isVisible() or distance >= QApplication.startDragDistance():
-            self._frame.crossing = position.x() < self._frame_origin.x()
+            self._frame.crossing = (
+                self._mode == "select"
+                and not self._zooming
+                and position.x() < self._frame_origin.x()
+            )
             self._frame.setGeometry(QRect(self._frame_origin, position).normalized())
             self._frame.show()
             self._frame.update()
@@ -2650,26 +2724,50 @@ class ModelCanvas2D(QGraphicsView):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.MiddleButton:
             self._pan_start = None
-            self.set_mode(self._mode)
+            self._show_cursor()
             event.accept()
             return
         if self._frame_origin is None or event.button() != Qt.MouseButton.LeftButton:
             super().mouseReleaseEvent(event)
             return
-        if self._frame.isVisible():
-            self._frame.hide()
-            end = event.position().toPoint()
-            self._select_in_frame(
-                QRect(self._frame_origin, end).normalized(),
-                extend=bool(event.modifiers() & _EXTEND_SELECTION),
-                crossing=end.x() < self._frame_origin.x(),
-            )
+        origin, end = self._frame_origin, event.position().toPoint()
         self._frame_origin = None
+        framed = self._frame.isVisible()
+        self._frame.hide()
+        area = QRect(origin, end).normalized()
+        extend = bool(event.modifiers() & _EXTEND_SELECTION)
         event.accept()
+        if self._zooming:
+            if framed:
+                self.set_zooming(False)
+                self._zoom_to_frame(area)
+        elif self._mode == "support":
+            if framed:
+                self.support_nodes_framed.emit(self._nodes_in(area), extend)
+            else:
+                self._choose_support_place(self.mapToScene(origin), extend)
+        elif framed:
+            self._select_in_frame(area, extend, crossing=end.x() < origin.x())
+
+    def _choose_support_place(self, position: QPointF, extend: bool) -> None:
+        node_id, place = self._node_or_grid_point(position)
+        place = place / self._pixels_per_meter  # A copy: the node must not move.
+        coordinate = place.y() if self._view_plane == "xz" else -place.y()
+        self.support_place_clicked.emit(
+            node_id or "", round(place.x(), 6), round(coordinate, 6), extend
+        )
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.matches(QKeySequence.StandardKey.SelectAll):
             self.select_all()
+            event.accept()
+            return
+        if (
+            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and self._mode == "support"
+            and self._support_places
+        ):
+            self.support_places_chosen.emit()
             event.accept()
             return
         super().keyPressEvent(event)
