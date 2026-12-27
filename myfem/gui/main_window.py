@@ -24,6 +24,7 @@
 #   third-order theory, jumps, and kinks
 # 2026-12-27 00:19 CET: Claude Opus 5.6: Calculates live like IQ 100 only in the plane, and holds
 #   model IQ100 out of its plane with every solver
+# 2026-12-27 01:30 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -282,7 +283,8 @@ _GUI_INSTRUCTIONS = (
     "The grid has at least 0.5 m and grows when you zoom out; Settings > "
     "Preferences sets a fixed grid.\n\n"
     "Left-click the Node or Beam toolbar icon, then click the canvas to create "
-    "objects graphically. Right-click either icon to enter coordinates or "
+    "objects graphically. The Beam tool connects node after node, and a thin line shows "
+    "the next beam; right-click on the canvas to start at another place. Right-click either icon to enter coordinates or "
     "beam endpoints in a dialog.\n\n"
     "Three gray dashes indicate the reference fiber (+local z). Click a node, "
     "beam, or support to select it; double-click to edit. Right-click a node "
@@ -976,6 +978,7 @@ class MainWindow(QMainWindow):
         self.canvas_2d = ModelCanvas2D()
         self.canvas_2d.node_position_clicked.connect(self._add_canvas_node)
         self.canvas_2d.node_selected.connect(self._canvas_node_selected)
+        self.canvas_2d.beam_chain_ended.connect(self._end_beam_chain)
         self.canvas_2d.object_selected.connect(self._canvas_object_selected)
         self.canvas_2d.point_measured.connect(self._measure_point)
         self.canvas_2d.several_selected.connect(
@@ -1109,8 +1112,9 @@ class MainWindow(QMainWindow):
                 "Esc or the mouse pointer icon ends it."
             ),
             "beam": (
-                "Beam mode: click two nodes in order; empty canvas endpoints "
-                "are created automatically. "
+                "Beam mode: click node after node to draw connected beams; empty "
+                "canvas endpoints are created automatically. Right-click to start "
+                "at another place. "
                 "Esc or the mouse pointer icon ends it."
             ),
         }
@@ -1458,8 +1462,18 @@ class MainWindow(QMainWindow):
         beam_id = _next_identifier("B", _record_ids(model, "beams"))
         command = f"beam {beam_id} {start_node} {node_id}"
         if self._append_model_command(command, "Could not add beam"):
-            self._beam_start_node = None
-            self.canvas_2d.set_pending_node(None)
+            self._beam_start_node = node_id
+            self.canvas_2d.set_pending_node(node_id)
+            self.statusBar().showMessage(
+                f"Beam {beam_id} added; click the next node, or right-click to start "
+                "at another place."
+            )
+
+    def _end_beam_chain(self) -> None:
+        """Let the next click of the beam tool start at another place."""
+        self._beam_start_node = None
+        self.canvas_2d.set_pending_node(None)
+        self.statusBar().showMessage("Click the start node of the next beam.")
 
     def _canvas_object_selected(self, kind: str, identifier: str) -> None:
         if not kind:
@@ -2243,7 +2257,8 @@ class MainWindow(QMainWindow):
             _load_icon("newBeam_icon_RFEM6.png"), "Add beam"
         )
         self.add_beam_action.setToolTip(
-            "Left-click: create beams graphically, click again or press Esc to end; "
+            "Left-click: draw connected beams, right-click on the canvas starts at "
+            "another place, click again or press Esc to end; "
             "right-click: enter endpoints"
         )
         self.add_beam_action.triggered.connect(lambda: self._toggle_canvas_mode("beam"))

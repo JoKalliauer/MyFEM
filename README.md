@@ -13,6 +13,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-25 22:00 CET: Claude Opus 5.6: Lists three separate solvers, IQ100 upon request; documented envelopes, extensions, springs, and natural frequencies
 2026-12-26 20:37 CET: Claude Opus 5.6: Puts the simple GUI for plane frames first; links a comparison with other programs; documented model IQ100, STIFF files, and third-order theory
 2026-12-26 23:56 CET: Claude Opus 5.6: Adds the code signing policy; calculates live like IQ 100 only in the plane if IQ 100 is chosen
+2026-12-27 01:30 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
 -->
 
 # MyFEM
@@ -167,7 +168,8 @@ the beam](./docs/mfs/load.md#wind-load-perpendicular-to-the-beam); PyNite does n
 support distributed moments. The Help menu contains
 GUI instructions, version, and update information. Left-click **Node** or
 **Beam** to enter it graphically; right-click to use its coordinate or endpoint
-dialog. Press
+dialog. The **Beam** tool connects node after node, and a thin line shows the next beam;
+right-click on the canvas to start at another place. Press
 **Esc**, or click the mouse pointer icon, to return to Select mode. Scroll the mouse wheel to zoom the canvas,
 drag with the middle button to move it, and double-click the middle button to show the
 whole model. Near a node, a click selects the node rather than a beam or load.

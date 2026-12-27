@@ -19,6 +19,8 @@
 #   jumps, and kinks
 # 2026-12-26 22:03 CET: Claude Opus 5.6: Draws sliding supports as a triangle or block with a
 #   parallel line
+# 2026-12-27 01:30 CET: Claude Opus 5.6: Draws beams one after the other, with a preview of the
+#   next one
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -28,7 +30,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from PySide6.QtCore import QLineF, QPoint, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QLineF, QPoint, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -266,6 +268,7 @@ class ModelCanvas2D(QGraphicsView):
     load_context_requested = Signal(str, QPoint)
     message_requested = Signal(str)
     point_measured = Signal(float, float)  # not snapped to the grid
+    beam_chain_ended = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -326,6 +329,7 @@ class ModelCanvas2D(QGraphicsView):
         self._frame_origin: QPoint | None = None
         self._frame = _SelectionFrame(QRubberBand.Shape.Rectangle, self.viewport())
         self._pending_node_id: str | None = None
+        self._mouse_pixel: QPoint | None = None  # None outside of the canvas
         self.setMinimumSize(360, 300)
         self.viewport().setMouseTracking(True)
         self.set_model(None)
@@ -528,9 +532,34 @@ class ModelCanvas2D(QGraphicsView):
         return self._mode
 
     def set_pending_node(self, node_id: str | None) -> None:
-        """Highlight the first endpoint while a beam is being entered."""
+        """Highlight the start of the next beam and preview the beam to the mouse."""
         self._pending_node_id = node_id
         self._redraw_model()
+        self.viewport().update()
+
+    def _beam_target(self, position: QPointF) -> tuple[str | None, QPointF]:
+        """Return the node or, without one, the grid point where a beam would end."""
+        node_id = self._nearest_node(position, maximum_distance=_BEAM_NODE_SNAP_RADIUS)
+        if node_id is not None:
+            return node_id, self._node_positions[node_id]
+        return None, QPointF(*self._snapped(position)) * self._pixels_per_meter
+
+    def beam_preview(self) -> QLineF | None:
+        """Return the next beam in the scene as a click at the mouse would create it."""
+        start = self._node_positions.get(self._pending_node_id or "")
+        if self._mode != "beam" or start is None or self._mouse_pixel is None:
+            return None
+        _, end = self._beam_target(self.mapToScene(self._mouse_pixel))
+        return QLineF(start, end)
+
+    def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:
+        super().drawForeground(painter, rect)
+        line = self.beam_preview()
+        if line is not None:
+            pen = QPen(QColor("#334155"), 1)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.drawLine(line)
 
     def set_model(self, model: dict[str, object] | None) -> None:
         """Replace the displayed geometry with a compiled model."""
@@ -2521,6 +2550,10 @@ class ModelCanvas2D(QGraphicsView):
             event.accept()
             return
         if event.button() == Qt.MouseButton.RightButton:
+            if self._mode == "beam" and self._pending_node_id is not None:
+                self.beam_chain_ended.emit()
+                event.accept()
+                return
             position = self.mapToScene(event.position().toPoint())
             selected = self._object_at(position)
             if selected is not None:
@@ -2563,10 +2596,7 @@ class ModelCanvas2D(QGraphicsView):
             else:
                 self.node_position_clicked.emit(x, coordinate)
         elif self._mode == "beam":
-            node_id = self._nearest_node(
-                position,
-                maximum_distance=_BEAM_NODE_SNAP_RADIUS,
-            )
+            node_id, _ = self._beam_target(position)
             if node_id is not None:
                 self.node_selected.emit(node_id)
             else:
@@ -2588,7 +2618,15 @@ class ModelCanvas2D(QGraphicsView):
                 self._select_object(selected)
         event.accept()
 
+    def leaveEvent(self, event: QEvent) -> None:
+        self._mouse_pixel = None
+        self.viewport().update()
+        super().leaveEvent(event)
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        self._mouse_pixel = event.position().toPoint()
+        if self._mode == "beam" and self._pending_node_id is not None:
+            self.viewport().update()
         if self._pan_start is not None:
             start, center = self._pan_start
             self._move_to(center - (event.position() - start) / self.transform().m11())

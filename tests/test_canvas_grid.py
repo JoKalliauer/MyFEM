@@ -9,6 +9,7 @@
 # 2026-12-25 02:45 CET: Claude Opus 5.6: Tests zooming out, panning, selecting nodes, and the title
 # 2026-12-25 02:52 CET: Claude Opus 5.6: Tests the places of texts, envelopes, and model RuckZuck
 # 2026-12-26 15:48 CET: Claude Opus 5.6: Adds model IQ100
+# 2026-12-27 01:30 CET: Claude Opus 5.6: Tests connected beams and the preview of the next one
 
 """Tests of the grid, the axes, the view, and selecting on the canvas."""
 
@@ -175,6 +176,96 @@ def test_second_click_ends_a_tool(window: MainWindow) -> None:
     node.trigger()
     window.select_shortcut.activated.emit()
     assert window.canvas_2d.mode == "select" and not node.isChecked()
+
+
+def _pixel(window: MainWindow, x: float, z: float) -> QPoint:
+    canvas = window.canvas_2d
+    return canvas.mapFromScene(QPointF(x, z) * canvas.pixels_per_meter)
+
+
+def _click(window: MainWindow, x: float, z: float) -> None:
+    viewport, pixel = window.canvas_2d.viewport(), _pixel(window, x, z)
+    QTest.mouseMove(viewport, pixel)
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=pixel)
+
+
+def _beams(window: MainWindow) -> list[str]:
+    lines = window.script_editor.toPlainText().splitlines()
+    return [line for line in lines if line.startswith("beam")]
+
+
+def test_beams_are_connected_until_a_right_click(window: MainWindow) -> None:
+    canvas = window.canvas_2d
+    window.add_beam_action.trigger()
+    for x in (0, 2, 4):
+        _click(window, x, 0)
+    assert _beams(window) == ["beam B1 N1 N2", "beam B2 N2 N3"]
+
+    # On a node, too, the right-click only ends the chain.
+    menus = []
+    canvas.node_context_requested.connect(lambda *_: menus.append(1))
+    right = Qt.MouseButton.RightButton
+    QTest.mouseClick(canvas.viewport(), right, pos=_pixel(window, 4, 0))
+    assert canvas.mode == "beam" and not menus
+    _click(window, 0, 3)
+    _click(window, 4, 3)
+    assert _beams(window)[2:] == ["beam B3 N4 N5"]
+
+    # A chain can end at an existing node and go on from there.
+    _click(window, 4, 0)
+    _click(window, 6, 0)
+    assert _beams(window)[3:] == ["beam B4 N5 N3", "beam B5 N3 N6"]
+
+
+def test_undo_keeps_a_valid_start_of_the_next_beam(window: MainWindow) -> None:
+    window.add_beam_action.trigger()
+    for x in (0, 2, 4):
+        _click(window, x, 0)
+    window.script_editor.undo()
+    while "node N3" in window.script_editor.toPlainText():
+        window.script_editor.undo()
+    assert window.canvas_2d.beam_preview() is None
+    _click(window, 2, 2)
+    _click(window, 4, 2)
+    assert _beams(window)[-1] == "beam B2 N3 N4"
+
+
+def test_thin_line_previews_the_next_beam(window: MainWindow) -> None:
+    canvas = window.canvas_2d
+    window.add_beam_action.trigger()
+
+    def preview(x: float, z: float) -> tuple[float, ...] | None:
+        QTest.mouseMove(canvas.viewport(), _pixel(window, x, z))
+        line = canvas.beam_preview()
+        if line is None:
+            return None
+        places = (line.x1(), line.y1(), line.x2(), line.y2())
+        return tuple(round(place / canvas.pixels_per_meter, 6) for place in places)
+
+    assert preview(1, 1) is None
+    _click(window, 0, 0)
+    before = canvas.viewport().grab().toImage()
+    assert preview(3.1, 1.9) == (0, 0, 3, 2)  # Snaps to the grid like a click.
+    middle = _pixel(window, 1.5, 1) * before.devicePixelRatio()
+    colors = {
+        canvas.viewport().grab().toImage().pixel(middle + QPoint(0, dy))
+        for dy in (-1, 0, 1)
+    }
+    assert min(QColor(color).lightness() for color in colors) < 180
+    assert not _beams(window)
+
+    _click(window, 3, 2)
+    assert preview(5, 0) == (3, 2, 5, 0)
+    assert preview(0.2, 0.2) == (3, 2, 0, 0)  # Snaps to an existing node.
+    QTest.mouseClick(
+        canvas.viewport(), Qt.MouseButton.RightButton, pos=_pixel(window, 5, 3)
+    )
+    assert preview(5, 1) is None
+
+    _click(window, 5, 3)
+    assert preview(6, 3) is not None
+    window.select_shortcut.activated.emit()
+    assert preview(6, 2) is None
 
 
 def _wheel(window: MainWindow, steps: int, pixel: QPoint) -> None:
