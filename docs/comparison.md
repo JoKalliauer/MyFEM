@@ -7,6 +7,7 @@
 2026-12-26 14:14 CET: Claude Opus 5.6: Puts the simple GUI for plane frames and the analytical calculation first
 2026-12-26 14:31 CET: Claude Opus 5.6: Compares numerical and analytical calculation, and checks RuckZuck and IQ 100 in their manuals
 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
+2026-12-27 14:50 CET: Claude Opus 5.6: Adds FEBio and the exchange of files with Abaqus
 -->
 
 # Comparison with other programs
@@ -25,12 +26,14 @@ A table of functions does not show how easy a program is. The large programs bel
 than MyFEM, but for a plane frame most of that is in the way. RuckZuck and IQ 100 are also simple
 programs for plane frames, but they are not open source and run on Windows only.
 
-State of 2026-12-26, written from the point of view of MyFEM. It helps to choose a program for
+State of 2026-12-27, written from the point of view of MyFEM. It helps to choose a program for
 frames; it does not rank them. The programs have very different purposes and sizes.
 
 **How reliable is this?** Only MyFEM, RuckZuck, IQ 100, and STIFF were run for this comparison;
 the functions of the last three were also looked up in their manuals. PyNite is a solver of MyFEM; its
-column describes PyNite 3.2.1 on its own, by its description and code.
+column describes PyNite 3.2.1 on its own, by its description and code. The column of FEBio comes from its
+description and source code (version 4.13); FEBio was not run. Abaqus was only run to check the
+[exchange of files](../README.md#abaqus-export).
 The other columns come from the [public documentation](#sources) and general knowledge of the
 programs and were not tested. The functions depend on the version and the license. Corrections
 are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
@@ -43,28 +46,28 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 | – | no, or not found in the program |
 | ? | not checked |
 
-| Function | MyFEM | RuckZuck | IQ 100 | STIFF | PyNite | RSTAB 9 | SOFiSTiK 2027 | Abaqus | code_aster | CalculiX | ATENA | LS-DYNA | Ansys |
-| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| GUI made for plane frames | ✓ | ✓ | ✓ | – | – | (✓) | (✓) | – | – | – | – | – | – |
-| Open source | ✓ | – | – | (✓) ¹ | ✓ | – | – | – | ✓ | ✓ | – | – | – |
-| Runs on Linux | ✓ | – | – | – | ✓ | – | ? | ✓ | ✓ | ✓ | – | ✓ | ✓ |
-| Spatial frames | ✓ | – | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Plates and solids | – | – | – | – | (✓) ² | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Input as a text script | ✓ | – | – | – | ✓ | (✓) ³ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Numerical calculation: beams divided into finite elements | ✓ | (✓) ⁴ | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Analytical calculation: exact solution of the beam equations | ✓ | ✓ | ✓ | ✓ | – | ? | – | – | – | – | – | – | – |
-| Second-order theory | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Large deformations | ✓ | – | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Buckling loads | ✓ | ✓ | ✓ | ✓ | – | E | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ✓ |
-| Natural frequencies | ✓ | ✓ | ✓ | – | ✓ | E | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Plastic hinges or plasticity | ✓ | ✓ | – | ✓ | (✓) ⁵ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Elastic bedding | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | ✓ | ✓ | ✓ |
-| Construction stages | ✓ | – | – | (✓) ⁷ | – | ? | ✓ | (✓) | (✓) | (✓) | ✓ | (✓) | (✓) |
-| Influence lines | ✓ ⁸ | ✓ | – | ✓ | – | ? | ✓ | (✓) | ? | ? | ? | ? | (✓) |
-| Moving loads | ✓ | ✓ | – | – | – | ? | ✓ | (✓) | ? | ? | ? | (✓) | (✓) |
-| Combinations by EN 1990 | ✓ | ✓ | – | – | – | ✓ | ✓ | ? | ? | ? | ? | ? | ? |
-| Design by Eurocodes | E ⁹ | (✓) ¹⁰ | – | – | – | E | ✓ | ? | (✓) ¹¹ | ? | ? | ? | ? |
-| Cables with sag | – | ✓ | – | – | – | ? | (✓) | (✓) | ✓ | (✓) | (✓) | (✓) | (✓) |
+| Function | MyFEM | RuckZuck | IQ 100 | STIFF | PyNite | RSTAB 9 | SOFiSTiK 2027 | Abaqus | code_aster | FEBio | CalculiX | ATENA | LS-DYNA | Ansys |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| GUI made for plane frames | ✓ | ✓ | ✓ | – | – | (✓) | (✓) | – | – | – | – | – | – | – |
+| Open source | ✓ | – | – | (✓) ¹ | ✓ | – | – | – | ✓ | ✓ | ✓ | – | – | – |
+| Runs on Linux | ✓ | – | – | – | ✓ | – | ? | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ |
+| Spatial frames | ✓ | – | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | (✓) ¹² | ✓ | ✓ | ✓ | ✓ |
+| Plates and solids | – | – | – | – | (✓) ² | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Input as a text script | ✓ | – | – | – | ✓ | (✓) ³ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Numerical calculation: beams divided into finite elements | ✓ | (✓) ⁴ | – | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Analytical calculation: exact solution of the beam equations | ✓ | ✓ | ✓ | ✓ | – | ? | – | – | – | – | – | – | – | – |
+| Second-order theory | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Large deformations | ✓ | – | – | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Buckling loads | ✓ | ✓ | ✓ | ✓ | – | E | ✓ | ✓ | ✓ | – | ✓ | ? | ✓ | ✓ |
+| Natural frequencies | ✓ | ✓ | ✓ | – | ✓ | E | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
+| Plastic hinges or plasticity | ✓ | ✓ | – | ✓ | (✓) ⁵ | ✓ | ✓ | ✓ | ✓ | ✓ ¹³ | ✓ | ✓ | ✓ | ✓ |
+| Elastic bedding | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | ✓ | ✓ | ✓ | ✓ | (✓) ⁶ | (✓) ⁶ | ✓ | ✓ | ✓ |
+| Construction stages | ✓ | – | – | (✓) ⁷ | – | ? | ✓ | (✓) | (✓) | (✓) | (✓) | ✓ | (✓) | (✓) |
+| Influence lines | ✓ ⁸ | ✓ | – | ✓ | – | ? | ✓ | (✓) | ? | – | ? | ? | ? | (✓) |
+| Moving loads | ✓ | ✓ | – | – | – | ? | ✓ | (✓) | ? | ? | ? | ? | (✓) | (✓) |
+| Combinations by EN 1990 | ✓ | ✓ | – | – | – | ✓ | ✓ | ? | ? | – | ? | ? | ? | ? |
+| Design by Eurocodes | E ⁹ | (✓) ¹⁰ | – | – | – | E | ✓ | ? | (✓) ¹¹ | – | ? | ? | ? | ? |
+| Cables with sag | – | ✓ | – | – | – | ? | (✓) | (✓) | ✓ | ? | (✓) | (✓) | (✓) | (✓) |
 
 1. The code of the Excel workbook can be viewed.
 2. Plates and shear walls, but no solids.
@@ -77,13 +80,16 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
 9. The extensions are not part of this repository.
 10. Steel by EN 1993 and timber by EN 1995; concrete by the Austrian ÖNORM B 4700.
 11. Reinforcement of plates and shells by EN 1992-1-1.
+12. FEBio takes the sum of both moments of inertia as the torsion constant of a beam. This is only right for
+    circles and round tubes.
+13. In solids. The beams of FEBio are linear elastic.
 
 ## What stands out
 
 * **MyFEM**: a very simple GUI for plane frames, and the only one here that is open source and runs on
   Linux, too. Spatial frames work in the same GUI. Every model can be calculated numerically and, within
   the [limits](mfs/analysis.md#analytical-solver) of the analytical solver, analytically for comparison.
-  MyFEM exports to six other programs: RuckZuck, IQ 100, STIFF, SOFiSTiK, ConDim, and INCA2.
+  MyFEM exports to seven other programs: RuckZuck, IQ 100, STIFF, Abaqus, SOFiSTiK, ConDim, and INCA2.
 * **RuckZuck**: cables with sag and the design of steel and timber in a small and quick plane frame
   program.
 * **IQ 100**: forced harmonic vibration, and exact solutions also for beams with a varying cross section.
@@ -98,6 +104,8 @@ are welcome as an [issue](https://github.com/JoKalliauer/MyFEM/issues).
   concrete, and coupled thermal and mechanical analyses.
 * **CalculiX**: open-source solver for solids whose input files resemble those of Abaqus, also with heat
   and flow networks.
+* **FEBio**: open-source solver for biomechanics, such as soft tissues with large strains, contact, and
+  fluids in tissues, with the open-source GUI FEBio Studio.
 * **ATENA**: cracks in concrete and reinforced concrete.
 * **LS-DYNA**: crash, impact, and blast with explicit time integration.
 * **Ansys**: coupled physics, such as structures, heat, fluids, and electromagnetics.
@@ -133,6 +141,10 @@ must be checked.
   [reinforcement](https://code-aster.org/doc/v15/fr/man_u/u4/u4.81.42.pdf),
   [concrete](https://www.sandia.gov/app/uploads/sites/172/2022/04/EDF_2010-07-01_A.pdf)
 * CalculiX: [overview and license](https://www.calculix.de/), [manual 2.22](https://www.dhondt.de/ccx_2.22.pdf)
+* FEBio: [description and license](https://github.com/febiosoftware/FEBio),
+  [list of its elements, materials, and loads](https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEBioMechModule.cpp),
+  [beam material](https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticBeamMaterial.cpp),
+  [FEBio Studio](https://github.com/febiosoftware/FEBioStudio)
 * ATENA: [operating system](https://www.cervenka.cz/support/faq/),
   [crack models](https://typeset.io/pdf/atena-a-tool-for-engineering-analysis-of-fracture-in-1ap6j6fnqe.pdf),
   [input file format](https://www.scribd.com/document/453911802/ATENA-Input-File-Format)

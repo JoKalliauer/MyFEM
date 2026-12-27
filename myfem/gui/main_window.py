@@ -27,6 +27,7 @@
 # 2026-12-27 10:15 CET: Claude Opus 5.6: Draws beams one after the other until a right-click
 # 2026-12-27 11:20 CET: Claude Opus 5.6: Chooses the nodes of supports on the canvas, restores
 #   unsaved scripts after a crash, zooms to a window, and opens a calculator
+# 2026-12-27 14:50 CET: Claude Opus 5.6: Exports to Abaqus and imports its input files
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -105,6 +106,8 @@ from PySide6.QtWidgets import (
 )
 from sofistik_converter import write_dat
 
+from myfem.abaqus_export import abaqus_text
+from myfem.abaqus_import import abaqus_commands
 from myfem.beam_results import CombinationResult, envelope, read_beam_results
 from myfem.buckling_results import (
     BucklingResult,
@@ -2101,6 +2104,8 @@ class MainWindow(QMainWindow):
         import_iq100_action.triggered.connect(lambda: self.import_iq100())
         import_stiff_action = self.import_menu.addAction("&STIFF, frame (.xlsx)...")
         import_stiff_action.triggered.connect(lambda: self.import_stiff())
+        import_abaqus_action = self.import_menu.addAction("&Abaqus, frame (.inp)...")
+        import_abaqus_action.triggered.connect(lambda: self.import_abaqus())
         self.export_menu = file_menu.addMenu("&Export")
         export_teddy_action = self.export_menu.addAction("SOFiSTiK &TEDDY (.dat)...")
         export_teddy_action.triggered.connect(self.export_teddy_dat)
@@ -2116,6 +2121,8 @@ class MainWindow(QMainWindow):
         export_iq100_action.triggered.connect(self.export_iq100)
         export_stiff_action = self.export_menu.addAction("&STIFF, frame (.xlsx)...")
         export_stiff_action.triggered.connect(self.export_stiff)
+        export_abaqus_action = self.export_menu.addAction("&Abaqus, frame (.inp)...")
+        export_abaqus_action.triggered.connect(self.export_abaqus)
         export_ruckzuck_action = self.export_menu.addAction(
             "&RuckZuck, nodes and beams (.csv)..."
         )
@@ -6241,16 +6248,18 @@ class MainWindow(QMainWindow):
             "Open MyFEM script",
             str(self._open_start_directory()),
             "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;"
-            "IQ 100 files (*.esw);;All files (*)",
+            "IQ 100 files (*.esw);;Abaqus files (*.inp);;All files (*)",
         )
         if not filename:
             return
         self.open_script_path(Path(filename))
 
     def open_script_path(self, path: Path) -> bool:
-        """Open a .mfs script, or import a MyFEM JSON model or an IQ 100 file."""
+        """Open a .mfs script, or import a JSON model or a file of IQ 100 or Abaqus."""
         if path.suffix.lower() == ".esw":
             return self._import_iq100_file(path)
+        if path.suffix.lower() == ".inp":
+            return self._import_abaqus_file(path)
         if path.suffix.lower() == ".json":
             script_path = path.with_suffix(".mfs")
             if script_path.is_file():
@@ -6892,6 +6901,29 @@ class MainWindow(QMainWindow):
         self._show_imported(text, notes, "STIFF")
         return True
 
+    def import_abaqus(self) -> bool:
+        """Import an input file of Abaqus as a new model that is not saved yet."""
+        if not self._confirm_discard():
+            return False
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import from Abaqus (SI units)",
+            str(self._open_start_directory()),
+            "Abaqus files (*.inp);;All files (*)",
+        )
+        return bool(filename) and self._import_abaqus_file(Path(filename))
+
+    def _import_abaqus_file(self, path: Path) -> bool:
+        try:
+            # Comments of older files can have another encoding.
+            data = path.read_text(encoding="utf-8", errors="replace")
+            text, notes = abaqus_commands(data, path.name)
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, "Could not import from Abaqus", str(error))
+            return False
+        self._show_imported(text, notes, "Abaqus")
+        return True
+
     def _show_imported(self, text: str, notes: list[str], program: str) -> None:
         """Show an imported model that is not saved yet, and what differs."""
         self.current_script = None
@@ -7049,6 +7081,44 @@ class MainWindow(QMainWindow):
             return False
         notes.append(f"Saved as {path}. Open it and choose Calculate.")
         QMessageBox.information(self, "Relevant combinations", "\n\n".join(notes))
+        return True
+
+    def export_abaqus(self) -> bool:
+        """Export the model as one Abaqus file with a step for each combination."""
+        title = "Could not export to Abaqus"
+        try:
+            data, notes = abaqus_text(
+                compile_commands(self.script_editor.toPlainText())
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        script = self.current_script
+        suggested = (
+            script.with_name(f"{script.stem}_Abaqus.inp")
+            if script is not None
+            else Path.home() / "MyFEM_Abaqus.inp"
+        )
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Export to Abaqus", str(suggested), "Abaqus input file (*.inp)"
+        )
+        if not selected:
+            return False
+        path = Path(selected)
+        try:
+            path.write_text(data, encoding="ascii", newline="\n")
+        except OSError as error:
+            QMessageBox.critical(self, title, str(error))
+            return False
+        notes = [
+            (
+                f"Saved as {path}\n\nThe units are N, m, kg, and s. Each load combination "
+                "is a step, whose loads contain the factors."
+            ),
+            *notes,
+            "Results must be verified by a qualified person.",
+        ]
+        QMessageBox.information(self, "Abaqus export", "\n\n".join(notes))
         return True
 
     def export_ruckzuck(self) -> bool:

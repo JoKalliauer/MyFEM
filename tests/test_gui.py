@@ -267,7 +267,10 @@ def test_open_dialog_starts_at_recent_file_parent(
 
     assert selected_directory == [str(existing_parent)]
     assert selected_filters == [
-        "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;IQ 100 files (*.esw);;All files (*)"
+        (
+            "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;"
+            "IQ 100 files (*.esw);;Abaqus files (*.inp);;All files (*)"
+        )
     ]
     window.close()
 
