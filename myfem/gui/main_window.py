@@ -6918,7 +6918,7 @@ class MainWindow(QMainWindow):
         try:
             # Comments of older files can have another encoding.
             data = path.read_text(encoding="utf-8", errors="replace")
-            text, notes = abaqus_commands(data, path.name)
+            text, notes = abaqus_commands(data, path.name, path.parent)
         except (OSError, TypeError, ValueError) as error:
             QMessageBox.critical(self, "Could not import from Abaqus", str(error))
             return False

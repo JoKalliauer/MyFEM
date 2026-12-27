@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Turns beams and trusses of Abaqus into commands
 # 2026-12-27 15:14 CET: Claude Opus 5.6: Finds loads that vary along elements with three nodes
+# 2026-12-27 15:22 CET: Claude Opus 5.6: Reads included files, and keeps nodes in the plane
 
 """Turn input files (.inp) of Abaqus with beams and trusses into MyFEM commands.
 
@@ -19,6 +20,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import groupby
+from pathlib import Path
 
 from myfem.abaqus_export import GRAVITY
 from myfem.abaqus_reader import (
@@ -57,12 +59,15 @@ _VIEWS = {
 }
 
 
-def abaqus_commands(text: str, source: str) -> tuple[str, list[str]]:
+def abaqus_commands(
+    text: str, source: str, folder: Path | None = None
+) -> tuple[str, list[str]]:
     """Return the commands for a file, and notes on what differs.
 
+    Included files are read from ``folder``.
     A ``ValueError`` explains what MyFEM cannot represent.
     """
-    importer = _Importer(read_abaqus(text))
+    importer = _Importer(read_abaqus(text, folder))
     commands = importer.commands()
     notes = list(dict.fromkeys(importer.notes))
     if importer.large:
@@ -191,6 +196,11 @@ class _Importer:
             )
         for step in self.file.skipped:
             self.notes.append(f"NOT IMPORTED: THE STEP {step}.")
+        if self.kept & set(self.inside):
+            self.notes.append(
+                "The file also holds nodes inside straight beams in the plane. In MyFEM, "
+                "these beams can give way sideways between their ends."
+            )
         if not self.file.steps:
             self.notes.append("The file has no static step, so there are no loads.")
         if any(
@@ -675,6 +685,7 @@ class _Importer:
     def _find_plane(self) -> None:
         """Choose 2D if the structure and all loads lie in the x-y or x-z plane."""
         self.view = ""
+        self.kept: set[str] = set()  # nodes that are held in the plane
         acting = {key[1] for key, values in self.at_nodes.items() if any(values)}
         acting |= {key for key, values in self.gravity.items() if any(values)}
         for (element, direction), values in self.on_parts.items():
@@ -717,7 +728,11 @@ class _Importer:
         if self.flat and self.view != "xy":
             raise ValueError("Plane elements must lie in the plane z = 0")
         if self.view:
-            # Supports that only hold the plane are not needed in 2D.
+            # Supports that only hold the plane are not needed in 2D, unless the
+            # beams could give way sideways.
+            others = set(range(1, 7)) - set(self.dofs)
+            if self.large:
+                self.kept = {n for n, held in self.fixed.items() if others <= {*held}}
             self.fixed = {
                 node: {dof: value for dof, value in held.items() if dof in self.dofs}
                 for node, held in self.fixed.items()
@@ -941,7 +956,7 @@ class _Importer:
         lines = []
         for node, name in self.labels.items():
             fixed, springs = self.fixed.get(node, {}), self.held.get(node, {})
-            if not fixed and not springs:
+            if not fixed and not springs and node not in self.kept:
                 continue
             line = f"support {name}"
             for dof, direction in enumerate(_DOFS, 1):

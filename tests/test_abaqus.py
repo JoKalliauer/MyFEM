@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Tests the export to Abaqus and the import
 # 2026-12-27 15:14 CET: Claude Opus 5.6: Tests plane elements, and quadratic ones for shear
+# 2026-12-27 15:24 CET: Claude Opus 5.6: Tests included files and steps that write matrices
 
 """Test the exchange of frames with Abaqus.
 
@@ -467,6 +468,66 @@ def test_import_refuses_what_myfem_cannot_represent(
     assert old in _ASSEMBLY
     with pytest.raises(ValueError, match=message):
         abaqus_commands(_ASSEMBLY.replace(old, new), "a.inp")
+
+
+_ARCH = """*Include, input=arch.inpData
+*Step, name=Lambda-1
+*Matrix generate, stiffness
+*Matrix output, stiffness, format=matrix input
+*End Step
+*Step, name=Load, nlgeom=YES
+*Static
+*Cload
+Top, 2, -2000.
+*End Step
+"""
+_ARCH_DATA = """*Node
+1, -4., 0.
+2, 0., 3.
+3, 4., 0.
+4, -2.2, 2.
+5, 2.2, 2.
+*Element, type=B32H, elset=Arch
+1, 1, 4, 2
+2, 2, 5, 3
+*Nset, nset=All, generate
+1, 5, 1
+*Nset, nset=Top
+2,
+*Beam Section, elset=Arch, material=Steel, section=RECT
+0.1, 0.2
+0., 0., -1.
+*Material, name=Steel
+*Elastic
+2.1e11, 0.3
+*Boundary
+1, 1, 6
+3, 1, 2
+All, 3, 5
+"""
+
+
+def test_import_of_included_file(tmp_path) -> None:
+    """A file from an Abaqus user: an arch, with steps that only write matrices."""
+    with pytest.raises(ValueError, match=r"Line 1, \*INCLUDE.*arch.inpData cannot"):
+        abaqus_commands(_ARCH, "arch.inp", tmp_path)
+    (tmp_path / "arch.inpData").write_text(_ARCH_DATA, encoding="utf-8")
+    text, notes = abaqus_commands(_ARCH, "arch.inp", tmp_path)
+    assert "model 2D xy x=right y=up\n" in text
+    assert text.count("\nbeam ") == 4
+    assert text.count("\ncombination ") == 1
+    assert "analysis order=3\n" in text
+    assert not any("NOT IMPORTED" in note for note in notes)
+    # With large deformations, the arch must not give way out of its plane.
+    assert "support Top DX=false DY=false DZ=true RX=true RY=true RZ=false\n" in text
+    linear = _ARCH.replace("nlgeom=YES", "nlgeom=NO")
+    assert "support Top" not in abaqus_commands(linear, "arch.inp", tmp_path)[0]
+
+    (tmp_path / "arch.inpData").write_text(
+        _ARCH_DATA.replace("*Elastic", "*Plastic"), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=r"Line 18 of arch.inpData, \*PLASTIC"):
+        abaqus_commands(_ARCH, "arch.inp", tmp_path)
 
 
 def test_import_warns_about_other_units_and_skipped_steps() -> None:

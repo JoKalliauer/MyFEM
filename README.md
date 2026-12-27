@@ -740,7 +740,11 @@ and writes it as comments at the top of the script.
   offsets.
 * Each static step becomes a load combination, with the loads that stay from the steps before it. `NLGEOM`
   becomes `analysis order=3`, or `order=2` with springs between nodes or offsets.
-* If everything lies in the x-y or x-z plane, the model is 2D.
+* Files that `*INCLUDE` names are read from the folder of the input file. Steps that only write matrices
+  (`*MATRIX GENERATE`) are skipped.
+* If everything lies in the x-y or x-z plane, the model is 2D. With `NLGEOM`, nodes that the file holds out of the
+  plane keep a support for it, so that MyFEM does not let them give way sideways.
+* A curved element with three nodes (B22, B32) becomes two straight beams.
 * A beam with a varying section becomes one beam for each element.
 
 Every other keyword stops the import with its line, for example plates, solids, contact, plasticity,
@@ -754,6 +758,10 @@ differed by up to 27 % from its result with 40. Files for CalculiX were not test
 With large deformations, very small axial forces that only arise from the deflection of a restrained beam can differ,
 in one test 71 N in MyFEM and 85 N in Abaqus, beside a load of 270 kN. A separate solution of the
 exact beam equations gave the value of MyFEM.
+
+For an arch of 20 curved B32H elements under a point load, the displacements at the load differed by about
+0.5 % up to 94 % of the ultimate load, although they reached the size of the arch. MyFEM found the ultimate load at
+339 kN; Abaqus stopped between 338 kN and 340 kN.
 
 ## Tests
 

@@ -6,6 +6,7 @@
 # Last Changes:
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Reads the keywords of Abaqus input files
+# 2026-12-27 15:22 CET: Claude Opus 5.6: Reads included files, and skips steps that write matrices
 
 """Read an input file (.inp) of Abaqus with beams and trusses into plain records.
 
@@ -14,8 +15,10 @@ instance start with the name of the instance and a dot, as Abaqus writes them.
 """
 
 import math
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from myfem.transform import Vector
 
@@ -27,6 +30,7 @@ _IGNORED = frozenset(
         *("EL PRINT", "NODE FILE", "EL FILE", "ENERGY PRINT", "ENERGY FILE"),
         *("SECTION POINTS", "CONTROLS", "SURFACE", "PHYSICAL CONSTANTS"),
         *("END PART", "END ASSEMBLY", "AMPLITUDE", "NODAL THICKNESS"),
+        "MATRIX OUTPUT",
     )
 )
 # Type of element: number of its nodes, whether it is plane, a truss, and soft in shear
@@ -63,7 +67,7 @@ class Block:
     keyword: str
     parameters: Parameters
     rows: Rows
-    line: int
+    line: str  # its number, and the name of an included file
 
 
 @dataclass
@@ -144,12 +148,34 @@ def cross(a: Vector, b: Vector) -> Vector:
     )
 
 
-def blocks(text: str) -> Iterator[Block]:
+def _lines(
+    text: str, folder: Path | None, source: str = "", depth: int = 0
+) -> Iterator[tuple[str, str]]:
+    """Yield the place and text of each line, also of included files."""
+    for index, raw in enumerate(text.splitlines(), 1):
+        line, place = raw.strip(), f"{index}{source}"
+        found = re.fullmatch(r"\*include\s*,\s*input\s*=\s*(.+)", line, re.IGNORECASE)
+        if not found or folder is None:
+            yield place, line
+            continue
+        name = found[1].strip().strip('"').replace("\\", "/")
+        if depth == 5:
+            raise ValueError(f"Line {place}, *INCLUDE: too many files in each other")
+        try:
+            inner = (folder / name).read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            raise ValueError(
+                f"Line {place}, *INCLUDE: the file {name} cannot be read. It must be in "
+                "the folder of the input file"
+            ) from error
+        yield from _lines(inner, folder, f" of {name}", depth + 1)
+
+
+def blocks(text: str, folder: Path | None = None) -> Iterator[Block]:
     """Divide the file into keywords with their data lines."""
     current: Block | None = None
-    header, first = "", 0
-    for index, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
+    header, first = "", ""
+    for index, line in _lines(text, folder):
         if not line or line.startswith("**"):
             continue
         if line.startswith("*") or header.endswith(","):
@@ -173,7 +199,7 @@ def blocks(text: str) -> Iterator[Block]:
     yield current
 
 
-def _block(header: str, line: int) -> Block:
+def _block(header: str, line: str) -> Block:
     keyword, *options = header[1:].split(",")
     parameters = {}
     for option in options:
@@ -182,13 +208,13 @@ def _block(header: str, line: int) -> Block:
     return Block(" ".join(keyword.upper().split()), parameters, [], line)
 
 
-def read_abaqus(text: str) -> AbaqusFile:
-    """Return the content of an input file.
+def read_abaqus(text: str, folder: Path | None = None) -> AbaqusFile:
+    """Return the content of an input file, with included files from its folder.
 
     A ``ValueError`` names the line and what MyFEM cannot represent.
     """
     reader = _Reader()
-    for block in blocks(text):
+    for block in blocks(text, folder):
         try:
             reader.take(block)
         except IndexError as error:
@@ -651,13 +677,16 @@ class _Reader:
             fixed,
         )
         self.linear = "PERTURBATION" in block.parameters
-        self.static = False
+        self.static = self.matrices = False
         self.changed = set()
 
     def _read_static(self, block: Block) -> None:
         if "RIKS" in block.parameters:
             raise ValueError("the Riks method cannot be imported")
         self.static = True
+
+    def _read_matrix_generate(self, _block: Block) -> None:
+        self.linear = self.matrices = True  # The step only writes matrices to a file.
 
     def _other_analysis(self, block: Block) -> None:
         self.linear = True  # Its loads do not stay for the next step.
@@ -671,7 +700,7 @@ class _Reader:
             raise ValueError("there is no *STEP before it")
         if self.static:
             self.file.steps.append(self.step)
-        elif not any(
+        elif not self.matrices and not any(
             item.startswith(f"{self.step.name} (") for item in self.file.skipped
         ):
             raise ValueError(f"step {self.step.name} has no *STATIC")
