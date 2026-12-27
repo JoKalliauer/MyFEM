@@ -318,7 +318,8 @@ The **View** menu hides parts of the drawing: grid, axes, background image, node
 reference fibers, supports, loads, load values, reactions and their values, and the points
 and values of the diagrams. It also hides the script. MyFEM remembers the choice. Hidden
 loads and supports still act; the status bar then names them. **Zoom to model** (Ctrl+0)
-fits the model into the window, and **Zoom window** enlarges the part in a frame that you drag.
+fits the model into the window, as after opening or importing a file, and **Zoom window**
+enlarges the part in a frame that you drag.
 
 Texts and symbols keep their size when you zoom, and texts move aside so that they do not
 cover each other. If there is no room for a value at a diagram, it is left out: zoom in, or

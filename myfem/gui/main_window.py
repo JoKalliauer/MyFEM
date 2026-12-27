@@ -6297,6 +6297,7 @@ class MainWindow(QMainWindow):
         self.script_editor.setPlainText(text)
         self.script_editor.document().setModified(False)
         self._new_model = False
+        self.canvas_2d.zoom_to_model()
         self._record_recent_file(path)
         self.statusBar().showMessage(f"Opened {path}", 3000)
         return True

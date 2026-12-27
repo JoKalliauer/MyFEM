@@ -189,6 +189,23 @@ def test_open_script_path_loads_existing_file(
     window.close()
 
 
+def test_open_script_shows_the_whole_model(qapp: QApplication, tmp_path: Path) -> None:
+    path = tmp_path / "far.mfs"
+    path.write_text(
+        "node A x=500 z=90\nnode B x=560 z=90\nbeam AB A B\n", encoding="utf-8"
+    )
+    window = MainWindow()
+    window.show()
+    assert window.open_script_path(path)
+    canvas = window.canvas_2d
+    shown = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
+    first, last = canvas._node_positions.values()
+    assert shown.contains(first)
+    assert shown.contains(last)
+    assert last.x() - first.x() > shown.width() / 2
+    window.close()
+
+
 def test_open_json_imports_model_when_matching_script_is_missing(
     qapp: QApplication, tmp_path: Path
 ) -> None:
