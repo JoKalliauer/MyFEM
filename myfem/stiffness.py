@@ -9,6 +9,7 @@
 # 2026-12-22 01:17 CET: Claude Opus 5.6: Includes shear deformation
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Handles beams with a varying cross section
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Adds springs between nodes and at beam ends, and offset beam ends
+# 2026-12-28 23:47 CET: Claude Opus 5.6: Refuses rigid beams
 
 """Elastic 12x12 stiffness matrix of one beam, as used by the solver."""
 
@@ -47,6 +48,8 @@ def beam_stiffness(
     beam = find("beams", beam_id)
     if "section_end" in beam:
         raise ValueError("Not available for beams with a varying cross section")
+    if beam.get("rigid"):
+        raise ValueError("Not available for rigid beams")
     if unsupported_connections({"beams": [beam]}):
         raise ValueError(
             "Not available for beams with springs or offsets at their ends"

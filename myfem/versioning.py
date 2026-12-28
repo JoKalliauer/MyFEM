@@ -20,7 +20,7 @@ from datetime import datetime
 
 FORMAT_BASE_VERSION = "0.3"
 # Version of the model format and of MyFEM itself; pyproject.toml has the same one.
-FORMAT_VERSION = "0.3.2026-12-27_00-19"
+FORMAT_VERSION = "0.3.2026-12-28_23-46"
 
 _CANONICAL_VERSION_PATTERN = re.compile(
     r"(?P<base>\d+\.\d+)"

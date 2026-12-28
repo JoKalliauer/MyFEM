@@ -201,7 +201,8 @@ added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
 
 For a truss, make its nodes [hinges](./docs/mfs/node.md#hinged-nodes): select them, right-click
-one, and choose **Hinge**. Beam dialogs offer end releases (hinges) and tension- or compression-only
+one, and choose **Hinge**. Beam dialogs offer end releases (hinges), [rigid beams](./docs/mfs/beam.md#rigid-beams)
+(EA, GA, or EI = ∞, with the analytical solver), and tension- or compression-only
 behavior. Support dialogs offer a spring stiffness for each free direction and a
 prescribed displacement for each restrained one. **Edit > Springs between nodes** couples two
 nodes by [springs](./docs/mfs/spring.md). Beams can have [springs](./docs/mfs/beam.md#springs-at-the-beam-ends) or an

@@ -13,6 +13,7 @@
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
 # 2026-12-26 20:59 CET: Claude Opus 5.6: Solves the transcendental equations of second-order axial forces with Newton's method
 # 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
+# 2026-12-28 23:46 CET: Claude Opus 5.6: Adds rigid beams (EA, GA, EI, GI_T)
 
 """Analytical solver: frames from the exact solution of the beam equations.
 
@@ -41,7 +42,12 @@ from scipy.sparse.linalg import SuperLU, splu
 from myfem.connections import ENDS
 from myfem.distributed_loads import beam_axes
 from myfem.stages import STAGE_CASE, release_loads
-from myfem.structural_options import GLOBAL_DOFS, LOCAL_DOFS, analysis_order
+from myfem.structural_options import (
+    GLOBAL_DOFS,
+    LOCAL_DOFS,
+    RIGID_PARTS,
+    analysis_order,
+)
 
 FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
 _MAX_ITERATIONS = 100
@@ -56,6 +62,13 @@ _STEPS = 16  # Places of a part between which extremes are searched
 _VARYING_PIECES = 8  # Pieces of a part whose axial force varies
 # An axial force with an offset along y or z has a moment about z or y.
 _MOMENTS = {1: (5, -1), 2: (4, 1)}
+# Rigid beams strain a million times less than their cross section would. This is not
+# zero, so that forces are also defined between several rigid beams.
+_RIGID = 1e-6
+# Their equations have a singular block where cos = 0, so their parts are this much
+# shorter to stay below pi / 2.
+_RIGID_DIVISION = 4
+_GIVES_WAY = 0.01  # Largest share of an imposed displacement that rigid beams may take
 # State: displacements 0 to 5, internal forces 6 to 11, loads per length 12, 13
 _SIZE = 14
 
@@ -81,6 +94,9 @@ class _Part:
     loads: np.ndarray  # Six loads per length at the start (row 0) and end (row 1)
     # What the ends move more than their nodes, because of jumps
     shift: np.ndarray = field(default_factory=lambda: np.zeros(12))
+    # Which strains are zero. The internal forces of a rigid beam cannot follow from
+    # displacements without rounding errors, so they are unknowns of their own.
+    rigid: tuple[int, ...] = ()
     # Unknowns that move the ends, and the matrix from them to both ends
     used: np.ndarray | None = None
     place: np.ndarray | None = None
@@ -156,9 +172,25 @@ class _Part:
         return result
 
     def stiffness(self) -> tuple[np.ndarray, np.ndarray]:
-        """Return the forces on both ends: a matrix for their displacements, and loads."""
+        """Return the forces on both ends: a matrix for their displacements, and loads.
+
+        For a rigid beam, six rows and columns for its internal forces follow. These
+        rows say that both ends fit together, and the matrix is symmetric again.
+        """
         whole = self.transfer(self.length)
         loads = whole[:12, 12]
+        if self.rigid:
+            moves, soft = whole[:6, :6], whole[:6, 6:12]
+            bent, carried = whole[6:12, :6], whole[6:12, 6:12]
+            one = np.eye(6)
+            matrix = np.block(
+                [
+                    [-bent.T @ moves, bent.T, -moves.T],
+                    [bent, np.zeros((6, 6)), one],
+                    [-moves, one, -soft @ np.linalg.inv(carried)],
+                ]
+            )
+            return matrix, np.concatenate([-bent.T @ loads[:6], loads[6:], -loads[:6]])
         inverse = np.linalg.inv(whole[:6, 6:12])
         # Internal forces at the start from the displacements of both ends
         start = np.hstack([-inverse @ whole[:6, :6], inverse])
@@ -325,6 +357,8 @@ class Frame:
         turn = np.kron(np.eye(2), axes)
         own = self._cases(name)
         flexibility = _flexibility(material, section)
+        rigid = tuple(i for part in beam.get("rigid", []) for i in RIGID_PARTS[part])
+        flexibility[list(rigid)] *= _RIGID
         strain = _strains(own, material, section)
         bedding = _bedding(beam, axes)
         spread = self._spread_loads(name, own, material, section, axes, length)
@@ -341,7 +375,7 @@ class Frame:
                 places.append(place)
         places[-1] = length
         places = self._refined(
-            places, flexibility, bedding, self._expected.get(name, 0.0)
+            places, flexibility, bedding, self._expected.get(name, 0.0), bool(rigid)
         )
 
         ends = []
@@ -391,6 +425,7 @@ class Frame:
                         share = (place - start) / (stop - start)
                         loads[row, :3] += one + share * (two - one)
             part = _Part(name, begin, end - begin, flexibility, strain, bedding, loads)
+            part.rigid = rigid
             self.parts[name].append(part)
             self._rows.append((part, chain[index], chain[index + 1]))
         for load, factor in own:
@@ -444,6 +479,7 @@ class Frame:
         flexibility: np.ndarray,
         bedding: np.ndarray,
         axial: float,
+        rigid: bool,
     ) -> list[float]:
         """Divide long parts, so that the exponentials neither overflow nor buckle."""
         growth = 0.0
@@ -454,6 +490,7 @@ class Frame:
             matrix[6:, :6] = bedding
             growth = np.abs(np.linalg.eigvals(_balanced(matrix))).max()
         growth += math.sqrt(axial * max(flexibility[4], flexibility[5]))
+        growth *= _RIGID_DIVISION if rigid else 1
         result = places[:1]
         for begin, end in pairwise(places):
             count = max(1, math.ceil((end - begin) * growth / _MAX_ARGUMENT))
@@ -471,13 +508,21 @@ class Frame:
                 result[:, unknown] = column
             return result
 
+        self._inner: list[int] = []  # Unknown internal forces of rigid beams
         for part, first, last in self._rows:
-            part.used = np.array([*first, *last])
-            part.place = np.zeros((12, len(part.used)))
+            inner = [self.count + index for index in range(6 if part.rigid else 0)]
+            self.count += len(inner)
+            self._inner += inner
+            part.used = np.array([*first, *last, *inner])
+            part.shift = np.concatenate([part.shift, np.zeros(len(inner))])
+            part.place = np.eye(
+                12 + len(inner), len(part.used), len(first) + len(last) - 12
+            )
+            part.place[:12] = 0.0
             for index, column in enumerate(first.values()):
                 part.place[:6, index] = column
             for index, column in enumerate(last.values(), len(first)):
-                part.place[6:, index] = column
+                part.place[6:12, index] = column
         self.nodes = {name: matrix(rows) for name, rows in self._node_maps.items()}
         self.loads = np.zeros(self.count)
         for rows, vector in self._ends:
@@ -499,6 +544,7 @@ class Frame:
         self.residuals: list[float] = []
         self._balance(loaded=False)
         if not self.second_order:
+            self._check_rigid()
             return
         self._set_axial(self._axial_forces())
         ends = self._balance(loaded=True)
@@ -508,6 +554,7 @@ class Frame:
             size = max(float(np.abs(found).max()), 1e-9)
             self.residuals.append(float(np.abs(used - found).max()))
             if self.residuals[-1] <= 1e-10 * size + self._rounding():
+                self._check_rigid()
                 return
             step = self._newton_step(ends, found - used)
             for _ in range(_MAX_HALVINGS):
@@ -520,6 +567,30 @@ class Frame:
             else:
                 raise _CriticalLoadError(_CRITICAL)
         raise AnalyticError("Second-order theory found no equilibrium")
+
+    def _check_rigid(self) -> None:
+        """Reject imposed displacements that only a deformed rigid beam can follow."""
+        for beam, parts in self.parts.items():
+            if not parts[0].rigid:
+                continue
+            length = self.length(beam)
+            sizes = np.repeat([1.0, length], 3)  # Rotations become displacements
+            imposed = max((abs(value) for value in self.known.values()), default=0.0)
+            for part in self._all_parts():
+                imposed = max(
+                    imposed,
+                    np.abs(part.shift[:12] * np.tile(sizes, 2)).max(),
+                    np.abs(part.strain * sizes).max() * part.length,
+                )
+            for part in parts:
+                rigid = list(part.rigid)
+                forces = [part.at(share * part.length)[6:] for share in (0.0, 0.5, 1.0)]
+                strain = np.abs(forces).max(axis=0) * part.flexibility * sizes
+                if strain[rigid].max() * length > _GIVES_WAY * imposed > 0:
+                    raise AnalyticError(
+                        f"Beam {beam!r} is rigid, but temperature, prescribed "
+                        "displacements, or jumps force it to deform"
+                    )
 
     def _axial_forces(self) -> np.ndarray:
         """Return the axial forces at the start, middle, and end of each part."""
@@ -614,7 +685,7 @@ class Frame:
         # Displacements and forces have very different sizes.
         size = np.ones(len(free))
         inner = free < self.count
-        size[inner] = 1 / np.sqrt(np.abs(matrix.diagonal()[inner]))
+        size[inner] = self._scales(matrix[np.ix_(inner, inner)])
         scale = diags(size)
         found = np.zeros(count)
         found[free] = size * splu((scale @ matrix @ scale).tocsc()).solve(
@@ -697,19 +768,54 @@ class Frame:
             * float(np.abs(part.state[:3]).max())
             / part.flexibility[0]
             / part.length
+            * (_RIGID if 0 in part.rigid else 1.0)
             for part in self._all_parts()
         )
+
+    def _scales(self, matrix: csc_matrix) -> np.ndarray:
+        """Return factors for rows and columns that make their sizes similar."""
+        size = np.sqrt(np.abs(matrix.diagonal()))
+        if not self._inner:
+            if not size.all():
+                raise AnalyticError("The structure is unstable: it can move freely")
+            return 1 / size
+        # Nodes between rigid beams have no stiffness on the diagonal.
+        size = np.ones(matrix.shape[0])
+        for _ in range(20):
+            rows = abs(diags(size) @ matrix @ diags(size)).max(axis=1).toarray().ravel()
+            if not rows.all():
+                raise AnalyticError("The structure is unstable: it can move freely")
+            size /= np.sqrt(rows)
+        return size
+
+    def _is_stable(self, scaled: np.ndarray) -> bool:
+        """Return whether a structure with rigid beams has a stable equilibrium.
+
+        Its matrix has one negative eigenvalue for each unknown internal force, unless
+        the beam itself buckles, and all others must be positive.
+        """
+        negative = 0
+        for part in self._all_parts():
+            if part.rigid:
+                block = part.stiffness()[0][12:, 12:]
+                negative += int(
+                    (np.linalg.eigvalsh(_balanced_symmetric(block)) < 0).sum()
+                )
+        return int((eigvalsh(scaled) > 1e-11).sum()) >= len(scaled) - negative
 
     def _equilibrium(
         self, matrix: csc_matrix, right: np.ndarray, loaded: bool
     ) -> np.ndarray:
         """Return the displacements; reject mechanisms and more than the critical load."""
-        diagonal = np.sqrt(np.abs(matrix.diagonal()))
-        if not diagonal.all():
-            raise AnalyticError("The structure is unstable: it can move freely")
+        diagonal = 1 / self._scales(matrix)
         scale = diags(1 / diagonal)
         scaled = (scale @ matrix @ scale).tocsc()
-        if len(right) <= _DENSE:
+        if self._inner:
+            full = scaled.toarray()
+            if self._is_stable((full + full.T) / 2):
+                return np.linalg.solve(full, right / diagonal) / diagonal
+            smallest = 0.0
+        elif len(right) <= _DENSE:
             full = scaled.toarray()
             smallest = eigvalsh(full, subset_by_index=[0, 0])[0]
         else:
@@ -731,6 +837,7 @@ class Frame:
         return max(
             part.length
             * math.sqrt(max(map(_growing, part.axial)) * max(part.flexibility[4:]))
+            * (_RIGID_DIVISION if part.rigid else 1)
             for part in self._all_parts()
         )
 
@@ -813,6 +920,12 @@ class Frame:
         return (
             self.nodes[node][:, first : first + 6] @ self.unbalanced[first : first + 6]
         )
+
+
+def _balanced_symmetric(matrix: np.ndarray) -> np.ndarray:
+    """Return a symmetric matrix with a diagonal of 1 or -1."""
+    size = np.sqrt(np.abs(matrix.diagonal()))
+    return (matrix + matrix.T) / 2 / np.outer(size, size)
 
 
 def _growing(axial: float) -> float:

@@ -31,6 +31,7 @@
 #   imports its input files
 # 2026-12-27 16:15 CET: Claude Opus 5.6: Can calculate only the last load combination, and shows the whole
 #   model after opening a file
+# 2026-12-28 23:47 CET: Claude Opus 5.6: Adds rigid beams to the beam dialogs
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -737,6 +738,24 @@ class _BeamOptionFields:
         current = next((flag for flag in AXIAL_FLAGS if beam.get(flag)), "")
         self._axial.setCurrentIndex(self._axial.findData(current))
         form.addRow("Axial behavior", self._axial)
+        self._rigid: dict[str, QCheckBox] = {}
+        row = QHBoxLayout()
+        for part, effect in (
+            ("EA", "change of length"),
+            ("GA", "shear deformation"),
+            ("EI", "bending"),
+            ("GI_T", "twist"),
+        ):
+            checkbox = QCheckBox(f"{part} = ∞")
+            checkbox.setChecked(part in beam.get("rigid", []))
+            self._rigid[part] = checkbox
+            # A 2D model has no torsion.
+            if part == "GI_T" and plane is not None and not checkbox.isChecked():
+                continue
+            checkbox.setObjectName(f"{prefix}_rigid_{part.lower()}")
+            checkbox.setToolTip(f"No {effect}; needs the analytical solver")
+            row.addWidget(checkbox)
+        form.addRow("Rigid", row)
         self._bedding: dict[str, QDoubleSpinBox] = {}
         bedding = beam.get("bedding", {})
         in_plane = {"xz": ("DX", "DZ", "Dz", "Ry"), "xy": ("DX", "DY", "Dy", "Rz")}
@@ -853,6 +872,9 @@ class _BeamOptionFields:
                 options += f" release_{end}={','.join(released)}"
         if self._axial.currentData():
             options += f" {self._axial.currentData()}=true"
+        rigid = [part for part, box in self._rigid.items() if box.isChecked()]
+        if rigid:
+            options += f" rigid={','.join(rigid)}"
         for dof, field in self._bedding.items():
             if field.value():
                 options += f" bedding_{dof}={_format_number(field.value())}"
@@ -2332,7 +2354,11 @@ class MainWindow(QMainWindow):
     def _solver_of(self, model: dict[str, object]) -> str:
         """Return the solver that Calculate uses: that of the script comes first."""
         chosen = analysis_solver(model)
-        if "solver" in model.get("analysis", {}) or analysis_order(model) == 3:
+        if (
+            "solver" in model.get("analysis", {})
+            or analysis_order(model) == 3
+            or any(beam.get("rigid") for beam in model["beams"])
+        ):
             return chosen
         return self._user_config.solver
 

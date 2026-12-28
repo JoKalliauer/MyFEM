@@ -12,6 +12,7 @@
 2026-12-26 20:03 CET: Claude Opus 5.6: Explains beam ends that slide across the axis in second-order theory
 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
 2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
+2026-12-28 23:46 CET: Claude Opus 5.6: Adds rigid beams
 -->
 
 # `beam`
@@ -19,7 +20,7 @@
 Adds a beam between existing nodes.
 
 ```text
-beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section_end=SECTION_ID] [sections_between=SECTION_IDS] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [bedding_DIRECTION=K] [k_start_DIRECTION=K] [k_end_DIRECTION=K] [offset_start=X,Y,Z] [offset_end=X,Y,Z]
+beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section_end=SECTION_ID] [sections_between=SECTION_IDS] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [rigid=STIFFNESSES] [bedding_DIRECTION=K] [k_start_DIRECTION=K] [k_end_DIRECTION=K] [offset_start=X,Y,Z] [offset_end=X,Y,Z]
 ```
 
 | Argument | Required | Default |
@@ -32,6 +33,7 @@ beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section
 | `section_end`, `sections_between` | no | constant cross section |
 | `release_start`, `release_end` | no | rigid connection |
 | `tension_only`, `compression_only` | no | `false` |
+| `rigid` | no | stiffness of the cross section |
 | `bedding_DX`, `bedding_DY`, `bedding_DZ` (global axes) | no | no bedding |
 | `bedding_Dx`, `bedding_Dy`, `bedding_Dz` (local axes) | no | no bedding |
 | `bedding_Rx`, `bedding_Ry`, `bedding_Rz` (rotation about local axes) | no | no bedding |
@@ -138,6 +140,35 @@ split at an inner node. In a second-order analysis they are not subdivided, so
 buckling of the beam itself between its nodes is not captured accurately. The
 separate [buckling analysis](analysis.md#buckling-loads-and-shapes) does
 capture it.
+
+## Rigid beams
+
+`rigid` makes stiffnesses of a beam infinite, separated by commas:
+
+| Value | The beam has no |
+|---|---|
+| `EA` | change of length |
+| `GA` | shear deformation |
+| `EI` | bending, about both local axes |
+| `GI_T` | twist |
+
+```text
+beam B1 N1 N2 section=HEB300 rigid=EA
+beam B2 N2 N3 section=HEB300 rigid=EA,GA,EI
+```
+
+* Only the [analytical solver](analysis.md#analytical-solver) supports rigid beams, with `order=1`
+  and `order=2`. MyFEM chooses it if the script names no solver.
+* The beam still needs a material and a cross section, for example for self-weight.
+  Without `A_Vy` and `A_Vz` of the section, `GA` is infinite anyway.
+* `EA`, `EI`, and `GI_T` are calculated as a million times the value of the cross section. So the forces are
+  also defined where rigid beams act side by side, for example `N` in a beam with `EA`
+  that is held along its axis at both ends: they are shared as with the real cross sections.
+* If temperature, a prescribed displacement, or a jump forces a rigid beam to deform, the
+  forces would be infinite, and MyFEM stops with a message.
+* The exports to IQ 100, STIFF, Abaqus, and SOFiSTiK, and the stiffness matrix do not support rigid beams.
+
+For a rigid arm between a node and a beam end, use an [offset](#offsets-eccentric-connections).
 
 ## Elastic bedding
 

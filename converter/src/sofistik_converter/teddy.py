@@ -19,6 +19,7 @@
 # 2026-12-25 21:51 CET: Claude Opus 5.6: Handles varying cross sections; rejects envelopes, trains,
 #   and springs between nodes
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Rejects construction stages, and jumps and kinks in beams
+# 2026-12-28 23:47 CET: Claude Opus 5.6: Rejects rigid beams
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -254,6 +255,7 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
             "springs_end",
             "offset_start",
             "offset_end",
+            "rigid",
         ):
             if beam.get(key):
                 found.append(f"{key} on beam {beam.get('id')!r}")

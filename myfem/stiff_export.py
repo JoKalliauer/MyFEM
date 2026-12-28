@@ -9,6 +9,7 @@
 # 2026-12-26 12:03 CET: Claude Opus 5.6: Rejects construction stages
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Refuses jumps and kinks in beams
+# 2026-12-28 23:47 CET: Claude Opus 5.6: Refuses rigid beams
 
 """Write plane models as input files (.xlsx) for STIFF 2D of TU Munich.
 
@@ -180,6 +181,7 @@ class _Writer:
                     "compression_only",
                     "section_end",
                     "sections_between",
+                    "rigid",
                 ),
                 *("springs_start", "springs_end", "offset_start", "offset_end"),
             ):

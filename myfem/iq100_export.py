@@ -17,6 +17,7 @@
 # 2026-12-26 20:27 CET: Claude Opus 5.6: Exports bedding across beams and against rotation
 # 2026-12-26 23:56 CET: Claude Opus 5.6: Calculates like IQ 100 only in the plane if IQ 100 is
 #   chosen
+# 2026-12-28 23:47 CET: Claude Opus 5.6: Refuses rigid beams
 
 """Write plane frames as input files (.esw) of IQ 100.
 
@@ -241,7 +242,7 @@ def _reject_unsupported(
         found.append(f"nodes with different {plane.normal} (IQ 100 is plane)")
     for beam in model["beams"]:
         name = f"beam {beam['id']!r}"
-        for key in ("tension_only", "compression_only", "section_end"):
+        for key in ("tension_only", "compression_only", "section_end", "rigid"):
             if beam.get(key):
                 found.append(f"{key} of {name}")
         ends = (nodes[beam[key]] for key in ("node_start", "node_end"))

@@ -137,7 +137,7 @@ A new part starts at every point load and at the ends of distributed loads.
   for the bending moments; the values are still calculated.
 * With `order=2`, temperature, prestress, [jumps and kinks](load.md#load-jump), and beam ends that
   [slide across the axis](beam.md#springs-at-the-beam-ends) are possible, unlike with PyNite.
-* Shear deformation, bedding, supports with springs, springs at beam ends, releases, inclined supports,
+* [Rigid beams](beam.md#rigid-beams), shear deformation, bedding, supports with springs, springs at beam ends, releases, inclined supports,
   and prescribed displacements are supported.
 * Beams beyond the critical load are rejected.
 

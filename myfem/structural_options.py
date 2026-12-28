@@ -18,6 +18,7 @@
 #   checks, and natural frequencies
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds model IQ100, third-order theory, jumps, and kinks
 # 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
+# 2026-12-28 23:46 CET: Claude Opus 5.6: Adds rigid beams (EA, GA, EI, GI_T)
 
 """Shared validation of optional structural model fields.
 
@@ -35,6 +36,9 @@ LOCAL_DOFS = ("Dx", "Dy", "Dz", "Rx", "Ry", "Rz")
 # Bedding along global axes, and along and about local axes
 BEDDING_DOFS = (*GLOBAL_DOFS[:3], *LOCAL_DOFS)
 AXIAL_FLAGS = ("tension_only", "compression_only")
+# Stiffnesses that can be infinite, with the local directions of the strains that they
+# prevent: along x, y, z, and about x, y, z
+RIGID_PARTS = {"EA": (0,), "GA": (1, 2), "EI": (4, 5), "GI_T": (3,)}
 MAX_BUCKLING_MODES = 20
 MAX_VIBRATION_MODES = 50
 STRAIN_LOADS = {
@@ -128,6 +132,12 @@ def validate_beam_options(beam: dict[str, object]) -> None:
     if all(beam.get(flag, False) for flag in AXIAL_FLAGS):
         raise ValueError(f"{kind} cannot be both tension_only and compression_only")
 
+    rigid = beam.get("rigid", [])
+    if not isinstance(rigid, list) or any(part not in RIGID_PARTS for part in rigid):
+        raise ValueError(f"{kind} rigid must list values from {', '.join(RIGID_PARTS)}")
+    if len(set(rigid)) != len(rigid):
+        raise ValueError(f"{kind} rigid lists a value more than once")
+
     bedding = beam.get("bedding", {})
     if not isinstance(bedding, dict):
         raise TypeError(f"{kind} bedding must be an object")
@@ -215,11 +225,18 @@ def analysis_order(
 def analysis_solver(data: dict[str, object]) -> str:
     """Return the validated solver of a model: ``pynite`` or ``analytic``."""
     large = analysis_order(data) == 3
-    solver = _analysis_options(data).get("solver", "analytic" if large else "pynite")
+    rigid = next((b.get("id") for b in data.get("beams", []) if b.get("rigid")), None)
+    solver = _analysis_options(data).get(
+        "solver", "analytic" if large or rigid is not None else "pynite"
+    )
     if solver not in ("pynite", "analytic"):
         raise ValueError("The analysis solver must be pynite or analytic")
     if large and solver == "pynite":
         raise ValueError("PyNite has no third-order theory. Use solver=analytic")
+    if rigid is not None and solver == "pynite":
+        raise ValueError(
+            f"Beam {rigid!r} is rigid, which PyNite does not support. Use solver=analytic"
+        )
     if solver == "pynite" and analysis_order(data) == 2 and (loose := _sliding(data)):
         raise ValueError(
             f"Beam {loose!r} has a release or a spring in Dy or Dz. PyNite leaves out "
@@ -252,6 +269,7 @@ def analysis_solver(data: dict[str, object]) -> str:
                 and any(beam.get(f"springs_{end}") for beam in beams for end in ENDS),
                 "springs at beam ends",
             ),
+            (large and rigid is not None, "rigid beams"),
             (
                 large
                 and any(load["type"] == JUMP_LOAD for load in data.get("loads", [])),

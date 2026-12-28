@@ -7,6 +7,7 @@
 # YYYY-MM-DD HH:mm CET: Author: Changes
 # 2026-12-27 14:50 CET: Claude Opus 5.6: Writes input files (.inp) for Abaqus
 # 2026-12-27 15:14 CET: Claude Opus 5.6: Writes plane elements for 2D models, and quadratic ones for shear
+# 2026-12-28 23:47 CET: Claude Opus 5.6: Refuses rigid beams
 
 """Write a model as an input file (.inp) for Abaqus/Standard, in SI units.
 
@@ -251,6 +252,7 @@ class _Writer:
                 "compression_only",
                 "springs_start",
                 "springs_end",
+                "rigid",
             ):
                 _refuse(beam.get(key), f"Beam {beam['id']}: {key} is not exported.")
 

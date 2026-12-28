@@ -21,6 +21,7 @@
 #   with National Annexes
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds model IQ100, third-order theory, jumps, and kinks
 # 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
+# 2026-12-28 23:47 CET: Claude Opus 5.6: Adds rigid beams
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -77,6 +78,7 @@ from myfem.structural_options import (
     GLOBAL_DOFS,
     JUMP_LOAD,
     LOCAL_DOFS,
+    RIGID_PARTS,
     SHEAR_AREAS,
     STRAIN_LOADS,
     analysis_order,
@@ -1217,6 +1219,7 @@ class CommandScript:
                 *_VARYING_OPTIONS,
                 *_RELEASE_OPTIONS,
                 *AXIAL_FLAGS,
+                "rigid",
                 *_BEDDING_OPTIONS,
                 *_HINGE_SPRING_OPTIONS,
                 *_OFFSET_OPTIONS,
@@ -1285,6 +1288,15 @@ class CommandScript:
                 raise TypeError(f"Option {flag!r} must be true or false")
             if value:
                 beam[flag] = True
+        if "rigid" in options:
+            requested = _identifier(options["rigid"], "rigid").split(",")
+            unknown = [part for part in requested if part not in RIGID_PARTS]
+            if unknown or len(set(requested)) != len(requested):
+                raise ValueError(
+                    f"Option 'rigid' accepts each of {', '.join(RIGID_PARTS)} once, "
+                    "separated by commas"
+                )
+            beam["rigid"] = [part for part in RIGID_PARTS if part in requested]
         bedding = {
             key.removeprefix("bedding_"): _number(options[key], key)
             for key in _BEDDING_OPTIONS
@@ -2071,6 +2083,8 @@ def model_to_commands(data: object) -> str:
             if beam.get(field):
                 tokens.append(f"{option_name}={','.join(beam[field])}")
         tokens.extend(f"{flag}=true" for flag in AXIAL_FLAGS if beam.get(flag))
+        if beam.get("rigid"):
+            tokens.append(f"rigid={','.join(beam['rigid'])}")
         tokens.extend(
             f"bedding_{dof}={value}" for dof, value in beam.get("bedding", {}).items()
         )

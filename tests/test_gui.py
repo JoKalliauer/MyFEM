@@ -2468,6 +2468,28 @@ def test_accepting_unchanged_dialogs_keeps_beam_and_support_options(
     _close(window)
 
 
+def test_dialog_makes_a_beam_rigid(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _option_window()
+
+    def fill(dialog: QDialog) -> QDialog.DialogCode:
+        for part in ("ea", "ei"):
+            dialog.findChild(QCheckBox, f"edit_beam_rigid_{part}").setChecked(True)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fill)
+    window.edit_beam("B1")
+    text = window.script_editor.toPlainText()
+    assert "rigid=EA,EI" in text
+    # The preferred solver does not matter, because only one can calculate it.
+    assert window._solver_of(compile_commands(text)) == "analytic"
+    monkeypatch.setattr(QDialog, "exec", lambda _: QDialog.DialogCode.Accepted)
+    window.edit_beam("B1")
+    assert window.script_editor.toPlainText() == text
+    _close(window)
+
+
 def test_dialogs_edit_releases_springs_and_displacements(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:

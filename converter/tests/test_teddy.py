@@ -351,6 +351,7 @@ def test_without_combinations_ase_ends_normally() -> None:
     (
         ("beams", {"releases_end": ["Ry"]}, "releases_end on beam"),
         ("beams", {"tension_only": True}, "tension_only on beam"),
+        ("beams", {"rigid": ["EA"]}, "rigid on beam"),
         ("beams", {"bedding": {"DZ": 1e7}}, "bedding on beam"),
         ("supports", {"springs": {"RY": 1000.0}}, "springs at node"),
         ("supports", {"rotation": {"RY": 0.5}}, "rotation at node"),
