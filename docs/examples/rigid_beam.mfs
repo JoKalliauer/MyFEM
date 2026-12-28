@@ -1,0 +1,25 @@
+# AI created the file
+# Author: Claude Opus 5.6
+# Copyright, License: GPLv3
+# Created: 2026-12-29
+
+# Last Changes:
+# YYYY-MM-DD HH:mm CET: Author: Changes
+# 2026-12-29 00:28 CET: Claude Opus 5.6: Shows rigid beams
+
+# Frame with rigid=...: the columns keep their length, and the beam BC does not deform.
+# Sway of B and C: H*h^3/(24*E*I) = 2.54 mm
+model 2D xz x=right z=down
+material steel E=210E9 G=81E9 nu=0.3 rho=78500
+section column A=0.01 I_yy=1E-4 I_zz=1E-4 I_T=1E-5
+node A x=0 z=0
+node B x=0 z=-4
+node C x=6 z=-4
+node D x=6 z=0
+beam AB A B material=steel section=column rigid=EA
+beam BC B C material=steel section=column rigid=EA,GA,EI
+beam DC D C material=steel section=column rigid=EA
+support A DX=true DZ=true RY=true
+support D DX=true DZ=true RY=true
+load node B direction=FX value=20000 case=default
+load distributed BC direction=FZ value_start=10000 value_end=10000 case=default

@@ -93,6 +93,12 @@ def test_frame_with_rigid_beam() -> None:
     )
 
 
+def test_example_in_the_documentation() -> None:
+    path = Path(__file__).parents[1] / "docs" / "examples" / "rigid_beam.mfs"
+    frame = _solved(path.read_text(encoding="utf-8"))
+    assert frame.displacement("C")[0] == pytest.approx(2.54e-3, rel=1e-3)
+
+
 def test_frame_with_rigid_beam_in_second_order_theory() -> None:
     push = "".join(
         f"load node {node} direction=FZ value=300000 case=default\n" for node in "BC"

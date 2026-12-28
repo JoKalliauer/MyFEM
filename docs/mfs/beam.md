@@ -157,6 +157,8 @@ beam B1 N1 N2 section=HEB300 rigid=EA
 beam B2 N2 N3 section=HEB300 rigid=EA,GA,EI
 ```
 
+The example [`rigid_beam.mfs`](../examples/rigid_beam.mfs) is a frame with rigid beams.
+
 * Only the [analytical solver](analysis.md#analytical-solver) supports rigid beams, with `order=1`
   and `order=2`. MyFEM chooses it if the script names no solver.
 * The beam still needs a material and a cross section, for example for self-weight.
