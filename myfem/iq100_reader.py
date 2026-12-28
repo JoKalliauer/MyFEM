@@ -8,6 +8,7 @@
 # 2026-12-25 04:42 CET: Claude Opus 5.6: Reads frames and load combinations of IQ 100
 # 2026-12-25 05:25 CET: Claude Opus 5.6: Reads polynomials as derivatives
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
+# 2026-12-28 17:54 CET: Claude Opus 5.6: Names beams without a cross section
 
 """Read the values of input files (.esw) of IQ 100 without converting them.
 
@@ -178,10 +179,18 @@ def read_iq100(data: bytes) -> Iq100File:
     file = Iq100File()
     for _ in range(reader.count()):
         file.nodes.append(_read_node(reader))
+    without_section = []
     for number in range(1, reader.count() + 1):
-        beam = _read_beam(reader)
-        if beam is not None:
+        beam, has_section = _read_beam(reader)
+        if has_section:
             file.beams[number] = beam
+        elif any(beam.ends):  # The places of deleted beams have no nodes.
+            without_section.append(clean_name(beam.label) or str(number))
+    if without_section:
+        raise ValueError(
+            f"These beams have no cross section: {', '.join(without_section)}. "
+            "Enter their cross sections in IQ 100 and save the file again"
+        )
     file.across = _read_lines(reader)
     file.along = _read_lines(reader)
     _read_lines(reader)  # Distributed moments; no example with them is known.
@@ -204,11 +213,11 @@ def _read_node(reader: _Reader) -> Node:
     return Node(x, y, label, unused, rigid, kinds, amounts, loads)
 
 
-def _read_beam(reader: _Reader) -> Beam | None:
-    """Read a beam; empty places of deleted beams give None."""
+def _read_beam(reader: _Reader) -> tuple[Beam, bool]:
+    """Return a beam and whether it has a cross section; deleted beams have none."""
     values = reader.numbers(18)
     label = reader.text()
-    used = reader.number() != 0
+    has_section = reader.number() != 0
     reader.numbers(_SECTION_VALUES)
     inertia, area, inertia_by_height = (reader.polynomial() for _ in range(3))
     points, across, along = (
@@ -220,9 +229,7 @@ def _read_beam(reader: _Reader) -> Beam | None:
     )
     strain_difference, rotation, bow = reader.numbers(3)
     reader.polynomial()  # mass
-    if not used:
-        return None
-    return Beam(
+    beam = Beam(
         label=label,
         second_order=values[1] != 0,
         shear=values[2] != 0,
@@ -244,6 +251,7 @@ def _read_beam(reader: _Reader) -> Beam | None:
         rotation=rotation,
         bow=bow,
     )
+    return beam, has_section
 
 
 def _read_lines(reader: _Reader) -> list[tuple[float, ...]]:

@@ -17,6 +17,7 @@
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Imports jumps, kinks, and springs inside beams
 # 2026-12-26 20:37 CET: Claude Opus 5.6: Names the different bedding of IQ 100; chooses varying
 #   sections that are right on average
+# 2026-12-28 17:55 CET: Claude Opus 5.6: Names beams without a cross section
 
 """Test the import of plane frames from IQ 100.
 
@@ -556,6 +557,8 @@ def test_varying_section_agrees_with_iq100(tmp_path: Path) -> None:
         ({"b6": "abc"}, "must be a number"),
         ({"b10": 7}, "missing node 7"),
         ({"b78": 0}, "positive E, I, and A"),
+        ({"b19": 0}, "no cross section: AB"),
+        ({"b10": 0, "b11": 0, "b19": 0}, "contains no beams"),  # deleted
     ],
 )
 def test_unreadable_files_are_explained(

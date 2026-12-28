@@ -636,6 +636,7 @@ comments at the top of the script.
 * IQ 100 has no weight and no values out of the plane. `rho=0`, `I_yy`, and `I_T` are placeholders,
   so MyFEM does not check buckling out of the plane.
 * Very large areas, often used for rigid beams, are reduced to a value that is still rigid.
+* Files with beams that have no cross section yet are not imported; the message names these beams.
 
 Not imported are factors of prescribed
 displacements, bedding that varies along a beam, strain differences of beams with varying height,
