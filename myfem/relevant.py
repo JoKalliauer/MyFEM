@@ -12,6 +12,7 @@
 # 2026-12-26 16:06 CET: Claude Opus 5.6: Adds third-order theory (large deformations)
 # 2026-12-26 19:40 CET: Claude Opus 5.6: Selects the governing load combinations of each beam
 # 2026-12-26 20:52 CET: Claude Opus 5.6: Shows results with three decimals
+# 2026-12-29 01:12 CET: Claude Opus 5.6: Ignores beams that are switched off
 
 """Reduce a model to the load combinations that matter for second-order theory.
 
@@ -26,6 +27,7 @@ import shlex
 
 from myfem.beam_results import CombinationResult, GoverningLoads
 from myfem.envelopes import train_positions
+from myfem.inactive import active_model
 from myfem.script import _script_line, _split_command_comment, compile_commands
 from myfem.structural_options import (
     analysis_order,
@@ -98,7 +100,7 @@ def relevant_script(text: str, results: Results) -> tuple[str, list[str]]:
     else:
         chosen, left = _distinct(
             _governing_combinations(
-                model, {name: results[name] for name in combinations}
+                active_model(model), {name: results[name] for name in combinations}
             )
         )
         kept = {name for _, factors in chosen for name in factors}

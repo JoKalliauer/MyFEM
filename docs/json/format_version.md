@@ -8,6 +8,7 @@
 2026-12-23 22:26 CET: Claude Opus 5.6: Dates the bars of circles, and snow and wind loads
 2026-12-25 08:16 CET: Claude Opus 5.6: Dates model RuckZuck, hinged nodes, varying sections, envelopes, and the solver field
 2026-12-26 16:31 CET: Claude Opus 5.6: Dates third-order theory and model IQ100; connects beams only at their ends
+2026-12-29 01:12 CET: Claude Opus 5.6: Adds beams and loads that are switched off
 -->
 
 # `format_version`
@@ -15,7 +16,7 @@
 Identifies the model schema.
 
 ```json
-"format_version": "0.3.2026-12-28_23-46"
+"format_version": "0.3.2026-12-29_01-12"
 ```
 
 | Type | Required | Default |
@@ -68,5 +69,6 @@ value `axes` draws positive shear forces along the local axis. Version
 `0.3.2026-12-26_19-40` lists the governing loads of each beam in the results of envelopes. Version
 `0.3.2026-12-26_20-03` adds the load type `beam_jump` for jumps and kinks in beams. Version
 `0.3.2026-12-27_00-19` holds all nodes of a plane `model IQ100` out of its plane, with every solver. The format did not change. Version
-`0.3.2026-12-28_23-46` adds `rigid` of beams. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
+`0.3.2026-12-28_23-46` adds `rigid` of beams. Version
+`0.3.2026-12-29_01-12` adds `active` of beams and loads. Older 0.3 files stay valid. Older MyFEM versions ignore most of these
 fields, so do not calculate newer models with them.

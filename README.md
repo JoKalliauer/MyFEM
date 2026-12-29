@@ -17,6 +17,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-27 10:35 CET: Claude Opus 5.6: Corrects the version rule and the Ubuntu installer; there is no YAML format
 2026-12-27 11:20 CET: Claude Opus 5.6: Documents choosing supports on the canvas, zooming to a window, the calculator, and restoring after a crash
 2026-12-27 15:14 CET: Claude Opus 5.6: Documents the exchange of files with Abaqus
+2026-12-29 01:14 CET: Claude Opus 5.6: Documents beams and loads that are switched off
 -->
 
 # MyFEM
@@ -199,6 +200,10 @@ On the first save of a new GUI model, the `.mfs` file receives version/date
 comments and, unless it is declared, `model 2D xz x=right z=down` at the top (`3D` if the model leaves the plane). [`model RuckZuck`](./docs/mfs/model.md#ruckzuck) and [`model IQ100`](./docs/mfs/model.md#iq100) take over the settings of these programs. This metadata is not
 added when saving an opened script. The save dialog suggests
 `MyFEM-Model-YYYY-MM-DD_HH_mm.mfs`, using the local date and time.
+
+To compare variants, right-click a beam or load and choose **Switch off**. It stays in the script with
+[`active=false`](./docs/mfs/beam.md#switching-beams-off) and in the drawing in gray, but MyFEM
+calculates without it. The status bar shows how much is switched off.
 
 For a truss, make its nodes [hinges](./docs/mfs/node.md#hinged-nodes): select them, right-click
 one, and choose **Hinge**. Beam dialogs offer end releases (hinges), [rigid beams](./docs/mfs/beam.md#rigid-beams)

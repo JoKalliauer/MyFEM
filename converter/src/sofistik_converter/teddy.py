@@ -20,6 +20,7 @@
 #   and springs between nodes
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Rejects construction stages, and jumps and kinks in beams
 # 2026-12-28 23:47 CET: Claude Opus 5.6: Rejects rigid beams
+# 2026-12-29 01:12 CET: Claude Opus 5.6: Rejects beams and loads that are switched off
 
 """Write a MyFEM model as SOFiSTiK TEDDY input.
 
@@ -259,12 +260,16 @@ def _reject_unsupported_options(data: dict[str, object]) -> None:
         ):
             if beam.get(key):
                 found.append(f"{key} on beam {beam.get('id')!r}")
+        if beam.get("active") is False:
+            found.append(f"switched-off beam {beam.get('id')!r}")
     for support in _records(data, "supports"):
         for key in ("springs", "displacements", "rotation"):
             if support.get(key):
                 found.append(f"{key} at node {support.get('node')!r}")
     if any(load.get("type") == "self_weight" for load in _records(data, "loads")):
         found.append("self-weight load")
+    if any(load.get("active") is False for load in _records(data, "loads")):
+        found.append("switched-off load")
     for load in _records(data, "loads"):
         if load.get("type") in ("beam_temperature", "beam_prestress", "beam_jump"):
             kind = str(load["type"]).removeprefix("beam_")

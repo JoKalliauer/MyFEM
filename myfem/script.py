@@ -22,6 +22,7 @@
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds model IQ100, third-order theory, jumps, and kinks
 # 2026-12-27 00:02 CET: Claude Opus 5.6: The axes of the model command are enough without xz or xy
 # 2026-12-28 23:47 CET: Claude Opus 5.6: Adds rigid beams
+# 2026-12-29 01:10 CET: Claude Opus 5.6: Switches beams and loads off
 
 """Compile MyFEM command scripts into deterministic JSON model files."""
 
@@ -62,6 +63,7 @@ from myfem.envelopes import (
     validate_trains,
 )
 from myfem.formula import evaluate_formula, pi_text
+from myfem.inactive import is_active, validate_active
 from myfem.node_hinges import with_node_hinges
 from myfem.section_shapes import (
     BAR_FIELDS,
@@ -279,6 +281,43 @@ def set_node_hinges(text: str, node_ids: Iterable[str], hinged: bool) -> str:
     result = "\n".join(lines)
     compile_commands(result)
     return result
+
+
+def set_active(
+    text: str, beam_ids: Iterable[str], load_numbers: Iterable[int], active: bool
+) -> str:
+    """Switch beams and loads on or off; loads count from 0 in the order of the script."""
+    beams, loads = set(beam_ids), set(load_numbers)
+    lines = text.split("\n")
+    number = -1
+    for index, line in enumerate(lines):
+        source, comment = _split_command_comment(line)
+        tokens = shlex.split(source)
+        number += tokens[:1] == ["load"]
+        if not (
+            (tokens[:1] == ["beam"] and len(tokens) > 1 and tokens[1] in beams)
+            or (tokens[:1] == ["load"] and number in loads)
+        ):
+            continue
+        changed = [token for token in tokens if token.partition("=")[0] != "active"]
+        if not active:
+            changed.append("active=false")
+        if changed != tokens:
+            indentation = source[: len(source) - len(source.lstrip())]
+            lines[index] = _script_line(changed, indentation, comment)
+    result = "\n".join(lines)
+    compile_commands(result)
+    return result
+
+
+def _split_active(args: list[str]) -> tuple[list[str], bool]:
+    """Return the arguments without the option ``active``, and its value."""
+    given = [arg for arg in args if arg.startswith("active=")]
+    rest = [arg for arg in args if not arg.startswith("active=")]
+    value = _parse_options(given).get("active", True)
+    if not isinstance(value, bool):
+        raise TypeError("Option 'active' must be true or false")
+    return rest, value
 
 
 def keep_formulas(tokens: list[str], command: str) -> str:
@@ -746,7 +785,7 @@ def split_beams_at_node(
             options = _required(
                 _parse_options(tokens[3:]),
                 ("direction", "value", "position", "case"),
-                ("height",),
+                ("height", "active"),
             )
             position = _number(options["position"], "position")
             if position < -_BEAM_SPLIT_TOLERANCE or position > (
@@ -790,7 +829,7 @@ def split_beams_at_node(
                     "position_end",
                     "case",
                 ),
-                ("height", "reference"),
+                ("height", "reference", "active"),
             )
             value_start = _number(options["value_start"], "value_start")
             value_end = _number(options["value_end"], "value_end")
@@ -1208,6 +1247,7 @@ class CommandScript:
         _record(self._nodes, node)
 
     def _beam(self, args: list[str]) -> None:
+        args, active = _split_active(args)
         if len(args) < 3:
             raise ValueError("beam syntax: beam ID NODE_START NODE_END key=value...")
         options = _required(
@@ -1313,6 +1353,8 @@ class CommandScript:
             if springs:
                 beam[f"springs_{end}"] = springs
         beam.update({key: offset for key, offset in offsets.items() if any(offset)})
+        if not active:
+            beam["active"] = False
         validate_beam_options(beam)
         validate_beam_connections(beam)
         existing = next(
@@ -1548,6 +1590,12 @@ class CommandScript:
         return path
 
     def _load(self, args: list[str]) -> None:
+        args, active = _split_active(args)
+        self._add_load(args)
+        if not active:
+            self._loads[-1]["active"] = False
+
+    def _add_load(self, args: list[str]) -> None:
         if args and args[0] == "self_weight":
             self._self_weight(args[1:])
             return
@@ -2095,6 +2143,8 @@ def model_to_commands(data: object) -> str:
             if any(beam.get(f"offset_{end}", ())):
                 offset = ",".join(map(str, beam[f"offset_{end}"]))
                 tokens.append(f"offset_{end}={offset}")
+        if not is_active(beam):
+            tokens.append("active=false")
         lines.append(_script_line(tokens, ""))
     for spring in validate_connections(data):
         tokens = ["spring", spring["id"], spring["node_start"], spring["node_end"]]
@@ -2176,6 +2226,9 @@ def model_to_commands(data: object) -> str:
         validate_load_height(load)
         if "height" in load:
             tokens.append(option(load, "height", kind))
+        validate_active(load, kind)
+        if not is_active(load):
+            tokens.append("active=false")
         lines.append(_script_line(tokens, ""))
     for combination in records("load_combinations"):
         kind = f"Load combination {combination.get('id', '')!r}"

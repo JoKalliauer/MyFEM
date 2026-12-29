@@ -9,6 +9,7 @@
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents snow and wind loads
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+2026-12-29 01:12 CET: Claude Opus 5.6: Adds beams and loads that are switched off
 -->
 
 # `load node`
@@ -85,6 +86,19 @@ load distributed B1 direction=Fz value_start=800 value_end=800
 In the x-z view, positive values act towards the dashed reference fiber; use negative
 values for suction on the other side. When beams are copied, rotated, or mirrored, local
 loads always turn with them.
+
+# Switching loads off
+
+Every load command accepts `active=false`. The load stays in the script and is drawn gray, but
+nothing is calculated with it. In the drawing, right-click a load and choose **Switch off** or
+**Switch on**. Add the option in the script for loads that are not drawn as arrows, such as self-weight or
+temperature.
+
+```text
+load node N2 direction=FX value=20000 case=W active=false
+```
+
+Loads on a [beam that is switched off](beam.md#switching-beams-off) do not act either.
 
 # Load height
 

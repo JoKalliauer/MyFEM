@@ -13,6 +13,7 @@
 2026-12-26 20:27 CET: Claude Opus 5.6: Names the different bedding against rotation of IQ 100
 2026-12-26 20:37 CET: Claude Opus 5.6: Describes the number of elements and the mean sections of the IQ 100 import
 2026-12-28 23:46 CET: Claude Opus 5.6: Adds rigid beams
+2026-12-29 01:12 CET: Claude Opus 5.6: Adds beams and loads that are switched off
 -->
 
 # `beam`
@@ -20,7 +21,7 @@
 Adds a beam between existing nodes.
 
 ```text
-beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section_end=SECTION_ID] [sections_between=SECTION_IDS] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [rigid=STIFFNESSES] [bedding_DIRECTION=K] [k_start_DIRECTION=K] [k_end_DIRECTION=K] [offset_start=X,Y,Z] [offset_end=X,Y,Z]
+beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section_end=SECTION_ID] [sections_between=SECTION_IDS] [release_start=DIRECTIONS] [release_end=DIRECTIONS] [tension_only=true] [compression_only=true] [rigid=STIFFNESSES] [bedding_DIRECTION=K] [k_start_DIRECTION=K] [k_end_DIRECTION=K] [offset_start=X,Y,Z] [offset_end=X,Y,Z] [active=false]
 ```
 
 | Argument | Required | Default |
@@ -39,10 +40,30 @@ beam ID NODE_START NODE_END [material=MATERIAL_ID] [section=SECTION_ID] [section
 | `bedding_Rx`, `bedding_Ry`, `bedding_Rz` (rotation about local axes) | no | no bedding |
 | `k_start_Dx` to `k_start_Rz`, `k_end_Dx` to `k_end_Rz` (local axes) | no | rigid connection |
 | `offset_start`, `offset_end` | no | beam ends at the nodes |
+| `active` | no | `true` |
 
 The endpoints must exist and must be different. With `default`, MyFEM uses an explicitly named `default` record if present. Otherwise, it uses the first declared named material or section; if none exists, it generates the fallback property.
 
 Identical repeated definitions are merged. If a beam ID is repeated with different endpoints or properties, the GUI asks whether to replace the earlier definition or keep it; the command-line compiler reports an error.
+
+## Switching beams off
+
+With `active=false`, MyFEM calculates as if the beam were not there, for example to compare a frame
+with and without a brace. The beam stays in the script and is drawn gray and dashed.
+
+```text
+beam B4 A C section=HEB300 active=false
+```
+
+In the drawing, right-click a beam and choose **Switch off** or **Switch on**. If several beams are
+selected, this applies to all of them. [Loads](load.md#switching-loads-off) can be switched off too.
+
+* Loads on the beam and its bow imperfection are left out with it. So are nodes that no other beam
+  or spring reaches, with their supports and loads.
+* Influence lines of the beam and design members that contain it are left out. A
+  [train](train.md) cannot run over it; MyFEM then stops with a message.
+* The status bar always shows how much is switched off, and the `.out` file names the beams.
+* Exports, checks, and design leave these parts out as well.
 
 ## End releases (hinges)
 

@@ -23,6 +23,7 @@
 #   next one
 # 2026-12-27 11:20 CET: Claude Opus 5.6: Zooms to a window, and chooses places for supports
 # 2026-12-27 15:45 CET: Claude Opus 5.6: Shows the whole structure despite many texts at one place
+# 2026-12-29 01:12 CET: Claude Opus 5.6: Draws gray what is switched off, and has a context menu for beams
 
 """Interactive 2D canvas for entering 3D models through planar projections."""
 
@@ -67,6 +68,7 @@ from PySide6.QtWidgets import (
 from myfem.beam_results import Deflections
 from myfem.buckling_results import BucklingShape
 from myfem.distributed_loads import beam_axes
+from myfem.inactive import acts, beams_off, nodes_left_out
 from myfem.structural_options import IMPOSED_LOADS, validate_distributed_load
 from myfem.transform import Vector, support_axes
 
@@ -103,6 +105,7 @@ _MAX_FIT = 10.0
 _LEAST_SHARE = 0.25  # of the view that the structure takes, despite many texts
 _LARGEST_DIAGRAMS = 2.5  # Diagrams grow up to this zoom.
 _LOAD_COLOR = "#1976d2"
+_INACTIVE_COLOR = "#a3abb4"  # Beams, loads, and supports that are switched off
 _LOAD_ARROW_LENGTH = 24.0
 _LOAD_ARROW_HEAD = 7.0
 _NODE_COLOR = "#c62828"
@@ -272,6 +275,7 @@ class ModelCanvas2D(QGraphicsView):
     several_selected = Signal(int, int)  # numbers of nodes and beams
     object_double_clicked = Signal(str, str)
     node_context_requested = Signal(str, QPoint)
+    beam_context_requested = Signal(str, QPoint)
     load_context_requested = Signal(str, QPoint)
     message_requested = Signal(str)
     point_measured = Signal(float, float)  # not snapped to the grid
@@ -320,6 +324,9 @@ class ModelCanvas2D(QGraphicsView):
         self._couplings: list[tuple[str, str]] = []
         self._hinged_nodes: set[str] = set()
         self._loads: list[dict[str, object]] = []
+        self._load_color = _LOAD_COLOR
+        self._inactive_beams: set[str] = set()
+        self._inactive_nodes: set[str] = set()
         self._local_axes: dict[str, tuple[Vector, Vector, Vector]] = {}
         self._support_reactions: dict[str, tuple[float, float]] = {}
         self._beam_diagrams: dict[str, dict[str, list[tuple[float, float]]]] = {}
@@ -621,6 +628,8 @@ class ModelCanvas2D(QGraphicsView):
         self._couplings = []
         self._hinged_nodes = set()
         self._loads = []
+        self._inactive_beams = set()
+        self._inactive_nodes = set()
         self._support_reactions = {}
         self._beam_diagrams = {}
         self._lower_diagrams = {}
@@ -711,6 +720,8 @@ class ModelCanvas2D(QGraphicsView):
             (str(spring["node_start"]), str(spring["node_end"]))
             for spring in model.get("springs", [])
         ]
+        self._inactive_beams = beams_off(model)
+        self._inactive_nodes = nodes_left_out(model)
         self._local_axes = beam_axes(model)
         self._fit_scene_rect()
 
@@ -1169,10 +1180,13 @@ class ModelCanvas2D(QGraphicsView):
         fiber_pen = QPen(QColor(_REFERENCE_FIBER_COLOR), 1)
         support_pen = QPen(QColor("#46525e"), 1.5)
         selected_pen = QPen(QColor("#e67700"), 4)
+        inactive_pen = QPen(QColor(_INACTIVE_COLOR), 2, Qt.PenStyle.DashLine)
         self._draw_connections()
         for beam_id in self._beam_ends:
             start, end = self._ends_of(beam_id)
-            pen = selected_pen if self._is_selected(("beam", beam_id)) else beam_pen
+            pen = inactive_pen if beam_id in self._inactive_beams else beam_pen
+            if self._is_selected(("beam", beam_id)):
+                pen = selected_pen
             self._scene.addLine(start.x(), start.y(), end.x(), end.y(), pen)
             dx = end.x() - start.x()
             dz = end.y() - start.y()
@@ -1212,6 +1226,7 @@ class ModelCanvas2D(QGraphicsView):
             self._draw_strain_labels()
         for load in loads:
             load_type = load["type"]
+            self._load_color = self._color_of(load)
             if load_type == "self_weight" or load_type in IMPOSED_LOADS:
                 continue  # Self-weight acts everywhere; strains are only labeled.
             if load_type == "node":
@@ -1249,6 +1264,8 @@ class ModelCanvas2D(QGraphicsView):
             pen = (
                 QPen(QColor("#e67700"), 2.5)
                 if self._selected_object == ("support", node_id)
+                else inactive_pen
+                if node_id in self._inactive_nodes
                 else support_pen
             )
             springs = self._support_springs[node_id]
@@ -1568,13 +1585,20 @@ class ModelCanvas2D(QGraphicsView):
         distance = f"{place * self._beam_lengths.get(beam_id, 1.0):.4g}"
         return f"{beam_id}, {distance} m from {node}\n{text}"
 
+    def _color_of(self, load: dict[str, object]) -> str:
+        """Return the color of a load, which is gray if it does not act."""
+        acting = acts(load, self._inactive_beams, self._inactive_nodes)
+        return _LOAD_COLOR if acting else _INACTIVE_COLOR
+
     def _draw_strain_labels(self) -> None:
         """Write temperature, prestress, and jumps next to their beams."""
         for beam_id in self._beam_ends:
             texts = []
+            self._load_color = _INACTIVE_COLOR
             for load in self._loads:
                 if load.get("beam") != beam_id:
                     continue
+                before = len(texts)
                 if load["type"] == "beam_prestress":
                     texts.append(f"P = {float(load['value']) / 1000:g} kN")
                 elif load["type"] == "beam_temperature":
@@ -1591,10 +1615,14 @@ class ModelCanvas2D(QGraphicsView):
                         f"{load['direction']} jump {1000 * float(load['value']):g} "
                         f"{'mrad' if turn else 'mm'} at {float(load['position']):g} m"
                     )
+                if self._color_of(load) == _LOAD_COLOR:
+                    self._load_color = _LOAD_COLOR
+                else:
+                    texts[before:] = [f"({text}: off)" for text in texts[before:]]
             if texts:
                 label = self._scene.addSimpleText(", ".join(texts))
                 label.setData(0, "strain_label")
-                label.setBrush(QColor(_LOAD_COLOR))
+                label.setBrush(QColor(self._load_color))
                 start, end = self._ends_of(beam_id)
                 middle = (start + end) / 2
                 width = label.boundingRect().width()
@@ -1702,9 +1730,9 @@ class ModelCanvas2D(QGraphicsView):
             start.x() + dx * fraction_end,
             start.y() + dz * fraction_end,
         )
-        load_pen = QPen(QColor(_LOAD_COLOR), 2)
+        load_pen = QPen(QColor(self._load_color), 2)
         load_pen.setCosmetic(True)
-        load_brush = QBrush(QColor(_LOAD_COLOR))
+        load_brush = QBrush(QColor(self._load_color))
 
         span = math.hypot(
             loaded_end.x() - loaded_start.x(),
@@ -1845,7 +1873,7 @@ class ModelCanvas2D(QGraphicsView):
         outside = tail - midpoint
         if outside.manhattanLength() < 1:
             outside = QPointF(0, -1)
-        self._add_label(label_text, "load_values", _LOAD_COLOR, tail, outside)
+        self._add_label(label_text, "load_values", self._load_color, tail, outside)
 
     @staticmethod
     def _is_number(value: object) -> bool:
@@ -1877,7 +1905,7 @@ class ModelCanvas2D(QGraphicsView):
         return None
 
     def _draw_point_load(self, position: QPointF, direction: str, value: float) -> None:
-        pen = QPen(QColor(_LOAD_COLOR), 2)
+        pen = QPen(QColor(self._load_color), 2)
         pen.setCosmetic(True)
         screen_vector = self._projected_load_vector(direction)
         if direction.startswith("M") or screen_vector is None:
@@ -1916,7 +1944,7 @@ class ModelCanvas2D(QGraphicsView):
                     )
                 ),
                 pen,
-                QBrush(QColor(_LOAD_COLOR)),
+                QBrush(QColor(self._load_color)),
             )
             anchor, direction_out, gap = tail, tail - position, 4.0
 
@@ -1930,7 +1958,7 @@ class ModelCanvas2D(QGraphicsView):
         self._add_label(
             f"{direction} {sign}{shown_value:.3g} {unit}",
             "load_values",
-            _LOAD_COLOR,
+            self._load_color,
             anchor,
             direction_out,
             gap,
@@ -2651,6 +2679,8 @@ class ModelCanvas2D(QGraphicsView):
                 )
                 if kind == "node":
                     self.node_context_requested.emit(identifier, global_position)
+                elif kind == "beam":
+                    self.beam_context_requested.emit(identifier, global_position)
                 elif kind == "load":
                     self.load_context_requested.emit(identifier, global_position)
                 event.accept()

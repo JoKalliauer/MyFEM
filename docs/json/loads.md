@@ -9,6 +9,7 @@
 2026-12-22 00:38 CET: Claude Opus 5.6: Documents temperature and prestress
 2026-12-23 22:26 CET: Claude Opus 5.6: Documents local and projected distributed loads
 2026-12-26 20:03 CET: Claude Opus 5.6: Adds jumps and kinks in beams
+2026-12-29 01:12 CET: Claude Opus 5.6: Adds beams and loads that are switched off
 -->
 
 # `loads`
@@ -34,6 +35,9 @@ are not supported by PyNite.
 
 Point and distributed forces on beams accept an optional `height` (m), see
 [`load`](../mfs/load.md#load-height).
+
+Every load accepts an optional `"active": false`, which
+[switches it off](../mfs/load.md#switching-loads-off).
 
 A self-weight load acts on every beam and has no target:
 

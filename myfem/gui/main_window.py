@@ -32,6 +32,7 @@
 # 2026-12-27 16:15 CET: Claude Opus 5.6: Can calculate only the last load combination, and shows the whole
 #   model after opening a file
 # 2026-12-28 23:47 CET: Claude Opus 5.6: Adds rigid beams to the beam dialogs
+# 2026-12-29 01:12 CET: Claude Opus 5.6: Switches beams and loads off and on in their context menus
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -190,6 +191,7 @@ from myfem.gui.recovery import (
 )
 from myfem.gui.reinforcement_dialog import CrackBox, ReinforcementDialog
 from myfem.gui.section_shape import SectionShapeEditor
+from myfem.inactive import active_model, inactive_notes, is_active
 from myfem.inca2_export import (
     Inca2Section,
     file_names,
@@ -223,6 +225,7 @@ from myfem.script import (
     keep_formulas,
     model_to_commands,
     option_number,
+    set_active,
     set_beam_properties,
     set_node_hinges,
     split_beams_at_node,
@@ -1070,6 +1073,7 @@ class MainWindow(QMainWindow):
         # Script of the result file; live calculations do not change that file.
         # Whether the results lack load combinations, because of the preferences
         self._only_last = False
+        self._left_out: list[str] = []  # Notes for the messages of exports
         self._output_signature: tuple[Path | None, str] | None = None
         self._active_result_diagram: str | None = None
         self._has_influence_lines = False
@@ -1145,6 +1149,7 @@ class MainWindow(QMainWindow):
         )
         self.canvas_2d.object_double_clicked.connect(self._edit_canvas_object)
         self.canvas_2d.node_context_requested.connect(self._show_node_context_menu)
+        self.canvas_2d.beam_context_requested.connect(self._show_beam_context_menu)
         self.canvas_2d.load_context_requested.connect(self._show_load_context_menu)
         self.canvas_2d.message_requested.connect(
             lambda message: self.statusBar().showMessage(message, 5000)
@@ -1312,6 +1317,7 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
             self.canvas_2d.set_model(None)
+            self._inactive_note.clear()
             self._live_calculation_timer.stop()
             if self.script_editor.toPlainText().strip():
                 self.statusBar().showMessage(f"Model view unavailable: {error}", 5000)
@@ -1322,6 +1328,7 @@ class MainWindow(QMainWindow):
             self._beam_start_node = None
             self.canvas_2d.set_pending_node(None)
         self.canvas_2d.set_model(model)
+        self._show_inactive(model)
         conventions = model.get("conventions", {})
         shown_like = "RuckZuck" if "shear_drawing" in conventions else None
         shown_like = conventions.get("signs", shown_like)
@@ -1392,7 +1399,7 @@ class MainWindow(QMainWindow):
             model.get("analysis", {}).keys() - {"order", "solver"}
         ):
             with contextlib.suppress(KeyError, TypeError, ValueError):
-                text = json.dumps(held_in_plane(model))
+                text = json.dumps(held_in_plane(active_model(model)))
                 model_path.write_text(text, encoding="utf-8")
                 self._live_in_plane = True
         replaces_iq100 = solver is None and self._user_config.solver == "iq100"
@@ -1483,9 +1490,10 @@ class MainWindow(QMainWindow):
         self._set_buckling_results(
             buckling, influence, plastic=plastic, vibration=vibration
         )
+        active = active_model(model)
         warnings = [
-            *section_warnings(model),
-            *hinge_warnings(model),
+            *section_warnings(active),
+            *hinge_warnings(active),
             *envelope_warnings(model),
             *stage_warnings(model),
             *(text for result in (*buckling, *plastic) for text in result.warnings),
@@ -1968,6 +1976,57 @@ class MainWindow(QMainWindow):
         self.canvas_2d.set_result_diagram(None)
         self.canvas_2d.set_buckling_shape(*data[1:])
 
+    def _active_model(self) -> dict[str, object]:
+        """Return the model without what is switched off, and remember notes on it."""
+        model = compile_commands(self.script_editor.toPlainText())
+        self._left_out = inactive_notes(model)
+        return active_model(model)
+
+    def _show_inactive(self, model: dict[str, object]) -> None:
+        """Say permanently that parts of the model are switched off."""
+        parts = [
+            f"{count} {name}{'s' * (count > 1)}"
+            for name in ("beam", "load")
+            if (count := sum(not is_active(item) for item in model[f"{name}s"]))
+        ]
+        self._inactive_note.setText(f"Switched off: {', '.join(parts)}" * bool(parts))
+        self._inactive_note.setToolTip("\n".join(inactive_notes(model)))
+
+    def set_active(self, beams: list[str], loads: list[int], active: bool) -> None:
+        """Switch beams and loads on or off in one undo step."""
+        try:
+            text = set_active(self.script_editor.toPlainText(), beams, loads, active)
+        except (TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Could not change the script", str(error))
+            return
+        self._replace_script_text(text)
+        self.canvas_2d.select_nodes_and_beams([], beams)
+
+    def _show_beam_context_menu(self, beam_id: str, position: QPoint) -> None:
+        model = self._model_for_dialog()
+        if model is None:
+            return
+        _, selected = self.canvas_2d.selected_nodes_and_beams()
+        beams = selected if beam_id in selected else [beam_id]
+        off = all(not is_active(b) for b in model["beams"] if b["id"] in beams)
+        count = f" {len(beams)} beams" if len(beams) > 1 else ""
+        menu = QMenu(self)
+        edit_action = menu.addAction("Edit beam")
+        edit_action.setObjectName("edit_beam_context_action")
+        edit_action.triggered.connect(lambda _checked=False: self.edit_beam(beam_id))
+        delete_action = menu.addAction("Delete beam")
+        delete_action.setObjectName("delete_beam_context_action")
+        delete_action.triggered.connect(
+            lambda _checked=False: self.delete_beam(beam_id)
+        )
+        menu.addSeparator()
+        active_action = menu.addAction(f"Switch{count} {'on' if off else 'off'}")
+        active_action.setObjectName("active_beam_context_action")
+        active_action.triggered.connect(
+            lambda _checked=False: self.set_active(beams, [], off)
+        )
+        self._execute_context_menu(menu, position)
+
     def _edit_canvas_object(self, kind: str, identifier: str) -> None:
         if kind == "node":
             self.edit_node(identifier)
@@ -2001,6 +2060,14 @@ class MainWindow(QMainWindow):
         delete_action.triggered.connect(
             lambda _checked=False: self.delete_distributed_load(int(load_id))
         )
+        if edit_action.isEnabled():
+            off = not is_active(loads[load_index])
+            menu.addSeparator()
+            active_action = menu.addAction("Switch on" if off else "Switch off")
+            active_action.setObjectName("active_load_context_action")
+            active_action.triggered.connect(
+                lambda _checked=False: self.set_active([], [load_index], off)
+            )
         self._execute_context_menu(menu, position)
 
     def _show_node_context_menu(self, node_id: str, position: QPoint) -> None:
@@ -2234,6 +2301,10 @@ class MainWindow(QMainWindow):
         self._hidden_note = QLabel(self)
         self._hidden_note.setObjectName("hidden_note")
         self.statusBar().addPermanentWidget(self._hidden_note)
+        self._inactive_note = QLabel(self)
+        self._inactive_note.setObjectName("inactive_note")
+        self._inactive_note.setStyleSheet("color: #b45309; font-weight: bold")
+        self.statusBar().addPermanentWidget(self._inactive_note)
         self._apply_view()
 
         self.analysis_menu = self.menuBar().addMenu("&Analysis")
@@ -3306,6 +3377,8 @@ class MainWindow(QMainWindow):
                 indentation = source[: len(source) - len(source.lstrip())]
                 comment_suffix = f" {comment.lstrip()}" if comment else ""
                 kept = keep_formulas(tokens, replacement)
+                if "active=false" in tokens:
+                    kept += " active=false"
                 lines[index] = f"{indentation}{kept}{comment_suffix}"
                 matched_line = index
                 break
@@ -4025,7 +4098,7 @@ class MainWindow(QMainWindow):
                 printer,
                 self.canvas_2d,
                 self._print_title(),
-                results,
+                ". ".join(filter(None, (results, self._inactive_note.text()))),
                 self.script_editor.toPlainText(),
             )
         except RuntimeError as error:
@@ -5914,6 +5987,8 @@ class MainWindow(QMainWindow):
             if len(tokens) >= 2 and tokens[0] == "load":
                 if matched == load_index:
                     lines[index] = keep_formulas(tokens, replacement)
+                    if "active=false" in tokens:
+                        lines[index] += " active=false"
                     case = _chosen_case(load_case)
                     candidate, covered = cover_case("\n".join(lines), case)
                     try:
@@ -6529,9 +6604,10 @@ class MainWindow(QMainWindow):
         self._set_buckling_results(
             buckling, influence, plastic=plastic, vibration=vibration
         )
+        active = active_model(model_data)
         warnings = [
-            *section_warnings(model_data),
-            *hinge_warnings(model_data),
+            *section_warnings(active),
+            *hinge_warnings(active),
             *envelope_warnings(model_data),
             *stage_warnings(model_data),
             *(text for result in (*buckling, *plastic) for text in result.warnings),
@@ -6563,12 +6639,15 @@ class MainWindow(QMainWindow):
         with tempfile.TemporaryDirectory(
             prefix="myfem-iq100-", ignore_cleanup_errors=True
         ) as folder:
-            if last_only:
-                model = json.loads(model_path.read_text(encoding="utf-8"))
+            model = json.loads(model_path.read_text(encoding="utf-8"))
+            notes = inactive_notes(model)
+            if last_only or notes:
+                model = active_model(model)
+                if last_only:
+                    model = with_last_combination(model)
                 model_path = Path(folder, model_path.name)
-                text = json.dumps(with_last_combination(model))
-                model_path.write_text(text, encoding="utf-8")
-            return run_extension(
+                model_path.write_text(json.dumps(model), encoding="utf-8")
+            finished = run_extension(
                 self,
                 extension,
                 [
@@ -6580,6 +6659,10 @@ class MainWindow(QMainWindow):
                 ],
                 "IQ 100 calculates without showing its window...",
             )
+            if finished and notes and output.is_file():
+                with output.open("a", encoding="utf-8", newline="\n") as log:
+                    log.writelines(f"WARNING: {note}\n" for note in notes)
+            return finished
 
     def determine_reinforcement(self, extension: Extension) -> bool:
         """Let another program design the concrete beams at a few places."""
@@ -6624,7 +6707,7 @@ class MainWindow(QMainWindow):
                 prefix="myfem-design-", ignore_cleanup_errors=True
             ) as folder:
                 files = [Path(folder, name) for name in ("m.json", "d.json", "r.json")]
-                files[0].write_text(json.dumps(model), encoding="utf-8")
+                files[0].write_text(json.dumps(active_model(model)), encoding="utf-8")
                 files[1].write_text(
                     json.dumps(dataclasses.asdict(design)), encoding="utf-8"
                 )
@@ -6680,7 +6763,7 @@ class MainWindow(QMainWindow):
             return False
 
         def calculate(design: dict[str, object]) -> tuple[list[Check], str]:
-            changed = {**model, "design": design}
+            changed = active_model({**model, "design": design})
             service = service_combinations(changed)
             checks = stress_checks(changed, results)
             checks += deflection_checks(changed, results, service)
@@ -6711,7 +6794,7 @@ class MainWindow(QMainWindow):
                     prefix="myfem-checks-", ignore_cleanup_errors=True
                 ) as folder:
                     source, found = Path(folder, "m.json"), Path(folder, "c.json")
-                    changed = {**model, "design": design}
+                    changed = active_model({**model, "design": design})
                     source.write_text(json.dumps(changed), encoding="utf-8")
                     arguments = [str(source), "--results", str(output_path)]
                     arguments += ["--output", str(found)]
@@ -6759,7 +6842,7 @@ class MainWindow(QMainWindow):
     def export_teddy_dat(self) -> bool:
         """Export the current script's model as a SOFiSTiK TEDDY .dat file."""
         try:
-            model = compile_commands(self.script_editor.toPlainText())
+            model = self._active_model()
         except (TypeError, ValueError) as error:
             QMessageBox.critical(self, "Could not export TEDDY model", str(error))
             return False
@@ -6789,9 +6872,16 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(
             self,
             "SOFiSTiK export",
-            f"Saved {destination}. Check units, local axes, supports, and loads "
-            "in TEDDY. SOFiSTiK results must be verified independently by a "
-            "qualified person.",
+            "\n\n".join(
+                [
+                    (
+                        f"Saved {destination}. Check units, local axes, supports, and loads "
+                        "in TEDDY. SOFiSTiK results must be verified independently by a "
+                        "qualified person."
+                    ),
+                    *self._left_out,
+                ]
+            ),
         )
         return True
 
@@ -6801,7 +6891,7 @@ class MainWindow(QMainWindow):
         if self._lacks_results() and not self.calculate(whole=True):
             return False
         try:
-            model = compile_commands(self.script_editor.toPlainText())
+            model = self._active_model()
             results = {
                 name: result
                 for name, result in self._results.items()
@@ -6853,6 +6943,7 @@ class MainWindow(QMainWindow):
                 "Statik-Ergebnissen."
             ),
             *export.notes,
+            *self._left_out,
         ]
         if export.skipped:
             notes.append("Not exported:\n" + "\n".join(export.skipped))
@@ -6869,7 +6960,7 @@ class MainWindow(QMainWindow):
         if self._lacks_results() and not self.calculate(whole=True):
             return False
         try:
-            model = compile_commands(self.script_editor.toPlainText())
+            model = self._active_model()
             results = {
                 name: result
                 for name, result in self._results.items()
@@ -6912,7 +7003,7 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
             return False
-        notes = [f"Saved in {folder}:"]
+        notes = [*self._left_out, f"Saved in {folder}:"]
         for name, item in zip(names, items, strict=True):
             cases = (f"LF {i}: {case.name}" for i, case in enumerate(item.cases, 1))
             notes.append(f"{name}\n" + "\n".join(cases))
@@ -7013,7 +7104,7 @@ class MainWindow(QMainWindow):
         """Export the frame as one IQ 100 file for each load combination."""
         title = "Could not export to IQ 100"
         try:
-            model = compile_commands(self.script_editor.toPlainText())
+            model = self._active_model()
             second_order = analysis_order(model) == 2
         except (TypeError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
@@ -7047,7 +7138,7 @@ class MainWindow(QMainWindow):
         """Export the frame as one STIFF file for each load combination."""
         title = "Could not export to STIFF"
         try:
-            model = compile_commands(self.script_editor.toPlainText())
+            model = self._active_model()
             combinations = model["load_combinations"]
             if not combinations:
                 raise ValueError("The model has no load combination.")
@@ -7105,6 +7196,7 @@ class MainWindow(QMainWindow):
         notes = [
             f"Saved in {folder}:\n" + "\n".join(names),
             *notes,
+            *self._left_out,
             (
                 "The loads contain the factors of the combination. Results must be verified "
                 "by a qualified person."
@@ -7156,7 +7248,7 @@ class MainWindow(QMainWindow):
         """Export the model as one Abaqus file with a step for each combination."""
         title = "Could not export to Abaqus"
         try:
-            model = compile_commands(self.script_editor.toPlainText())
+            model = self._active_model()
             data, notes = abaqus_text(model, self._plane_if_2d(model) is not None)
         except (KeyError, TypeError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
@@ -7184,6 +7276,7 @@ class MainWindow(QMainWindow):
                 "is a step, whose loads contain the factors."
             ),
             *notes,
+            *self._left_out,
             "Results must be verified by a qualified person.",
         ]
         QMessageBox.information(self, "Abaqus export", "\n\n".join(notes))
@@ -7193,7 +7286,7 @@ class MainWindow(QMainWindow):
         """Export the nodes and beams as a structure for RuckZuck."""
         title = "Could not export to RuckZuck"
         try:
-            data = ruckzuck_text(compile_commands(self.script_editor.toPlainText()))
+            data = ruckzuck_text(self._active_model())
         except (TypeError, ValueError) as error:
             QMessageBox.critical(self, title, str(error))
             return False
@@ -7221,7 +7314,7 @@ class MainWindow(QMainWindow):
             "Datei > Importieren > Struktur aus Textdatei. Then click where the first "
             "node shall be, and right-click to finish.\n\nThe file contains only nodes "
             "and beams. Add sections, materials, supports, hinges, and loads in "
-            "RuckZuck.",
+            "RuckZuck." + "".join(f"\n\n{note}" for note in self._left_out),
         )
         return True
 

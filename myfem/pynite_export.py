@@ -23,6 +23,7 @@
 #   the number of elements; shows three decimals
 # 2026-12-27 00:19 CET: Claude Opus 5.6: Holds model IQ100 out of its plane with every solver
 # 2026-12-27 16:15 CET: Claude Opus 5.6: Can calculate only the last load combination
+# 2026-12-29 01:10 CET: Claude Opus 5.6: Leaves out beams and loads that are switched off
 
 """Generate and run a standalone PyNite script from a MyFEM JSON model."""
 
@@ -44,6 +45,7 @@ from myfem.envelopes import (
     validate_envelopes,
     with_train_positions,
 )
+from myfem.inactive import active_model, inactive_notes, validate_active
 from myfem.node_hinges import (
     hinge_warnings,
     touching_node_warnings,
@@ -4625,6 +4627,7 @@ def _normalize_model_data(data: dict[str, object]) -> dict[str, object]:
         if not isinstance(load, dict):
             raise TypeError("Each model load must be an object")
         validate_load_height(load)
+        validate_active(load, "Each model load")
         if "member" in load or load.get("type") == "member_distributed":
             raise ValueError("Model format 0.3 loads must reference beams")
         load_type = load.get("type")
@@ -4892,8 +4895,10 @@ def generate_python_script(
     data = _ensure_precision(data)
     data = _ensure_default_combination(data)
     data, combination_comment = _strip_combination_metadata(data)
-    warnings = section_warnings(data) + hinge_warnings(data) + envelope_warnings(data)
-    warnings += stage_warnings(data)
+    # Before, because a load case is not unknown if its loads are switched off.
+    warnings = inactive_notes(data) + envelope_warnings(data) + stage_warnings(data)
+    data = active_model(data)
+    warnings += section_warnings(data) + hinge_warnings(data)
     if last_only:
         warnings += last_combination_note(data)
         data = with_last_combination(data)
@@ -4950,7 +4955,7 @@ def generate_and_run(
                 if line.startswith(prefix):
                     # A node that lies loosely on a beam is often the reason.
                     data = json.loads(model_path.read_text(encoding="utf-8"))
-                    loose = touching_node_warnings(data)[:3]
+                    loose = touching_node_warnings(active_model(data))[:3]
                     message = "\n".join([line.removeprefix(prefix), *loose])
                     raise CalculationError(message)
         result.check_returncode()

@@ -19,6 +19,7 @@
 # 2026-12-26 20:03 CET: Claude Opus 5.6: Adds model IQ100, third-order theory, jumps, and kinks
 # 2026-12-26 23:43 CET: Claude Opus 5.6: Names second- and third-order theory instead of P-Delta
 # 2026-12-28 23:46 CET: Claude Opus 5.6: Adds rigid beams (EA, GA, EI, GI_T)
+# 2026-12-29 01:10 CET: Claude Opus 5.6: Checks beams that are switched off
 
 """Shared validation of optional structural model fields.
 
@@ -29,6 +30,7 @@ model edited by hand is held to the same rules as an ``.mfs`` script.
 import math
 
 from myfem.connections import ENDS, beam_ends, has_offset
+from myfem.inactive import validate_active
 from myfem.section_shapes import shape_properties
 
 GLOBAL_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
@@ -108,6 +110,7 @@ def is_planar(data: dict[str, object], plane: str) -> bool:
 def validate_beam_options(beam: dict[str, object]) -> None:
     """Check the optional end releases and axial behavior of one beam."""
     kind = f"Beam {beam.get('id')!r}"
+    validate_active(beam, kind)
     releases: dict[str, list[object]] = {}
     for key in RELEASE_KEYS:
         value = beam.get(key, [])
