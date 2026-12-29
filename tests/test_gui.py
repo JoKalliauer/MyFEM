@@ -286,7 +286,7 @@ def test_open_dialog_starts_at_recent_file_parent(
     assert selected_filters == [
         (
             "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;"
-            "IQ 100 files (*.esw);;Abaqus files (*.inp);;All files (*)"
+            "IQ 100 files (*.esw);;Abaqus files (*.inp);;Tables (*.csv);;All files (*)"
         )
     ]
     window.close()
