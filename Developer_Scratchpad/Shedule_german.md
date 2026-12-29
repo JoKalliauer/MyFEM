@@ -20,7 +20,7 @@ YYYY-MM-DD HH:mm CET: Author: Changes
 - Das `.mfs`-Skript ist das Modell; daraus entsteht JSON. **Calculate** speichert `.mfs`, `.json`, `.py` und `.out`. Nach einem Absturz bietet der nächste Start an, ungespeicherte Änderungen wiederherzustellen. YAML gibt es nicht.
 - Solver: PyNite (Standard), der eigene analytische Solver und IQ 100 über eine Erweiterung.
 - Berechnung: Theorie I., Ⅱ. und III. Ordnung, Knicken, Eigenfrequenzen, Fließgelenke, Einflusslinien, Imperfektionen, Bauzustände, Umhüllende, Wanderlasten und Kombinationen nach EN 1990.
-- Austausch mit SOFiSTiK, ConDim, INCA2, RuckZuck (nur Export), IQ 100, STIFF und Abaqus (auch Import). Bemessung nach EC2 bis EC5 nur über Erweiterungen.
+- Austausch mit SOFiSTiK, ConDim, INCA2, RuckZuck (nur Knoten und Stäbe), IQ 100, STIFF und Abaqus (auch Import). Knoten und Stäbe lassen sich aus CSV- und Textdateien einlesen. Bemessung nach EC2 bis EC5 nur über Erweiterungen.
 - Einheiten in Dateien sind SI (m, N, Pa, rad); die Ergebnisse stehen in kN, kNm und mm.
 
 ### Erledigte Ziele

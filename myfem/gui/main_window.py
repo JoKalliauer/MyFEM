@@ -33,6 +33,7 @@
 #   model after opening a file
 # 2026-12-28 23:47 CET: Claude Opus 5.6: Adds rigid beams to the beam dialogs
 # 2026-12-29 01:12 CET: Claude Opus 5.6: Switches beams and loads off and on in their context menus
+# 2026-12-29 01:15 CET: Claude Opus 5.6: Imports nodes and beams from tables (.csv, .txt)
 
 """Command-oriented MyFEM window for recording replayable model scripts."""
 
@@ -251,6 +252,7 @@ from myfem.structural_options import (
     validate_distributed_load,
     vibration_mode_count,
 )
+from myfem.table_import import table_commands
 from myfem.transform import (
     Transformation,
     TransformResult,
@@ -2211,6 +2213,10 @@ class MainWindow(QMainWindow):
         import_stiff_action.triggered.connect(lambda: self.import_stiff())
         import_abaqus_action = self.import_menu.addAction("&Abaqus, frame (.inp)...")
         import_abaqus_action.triggered.connect(lambda: self.import_abaqus())
+        import_table_action = self.import_menu.addAction(
+            "&Table of nodes and beams (.csv, .txt)..."
+        )
+        import_table_action.triggered.connect(lambda: self.import_table())
         self.export_menu = file_menu.addMenu("&Export")
         export_teddy_action = self.export_menu.addAction("SOFiSTiK &TEDDY (.dat)...")
         export_teddy_action.triggered.connect(self.export_teddy_dat)
@@ -6382,18 +6388,20 @@ class MainWindow(QMainWindow):
             "Open MyFEM script",
             str(self._open_start_directory()),
             "MyFEM scripts (*.mfs);;MyFEM files (*.mfs *.json);;"
-            "IQ 100 files (*.esw);;Abaqus files (*.inp);;All files (*)",
+            "IQ 100 files (*.esw);;Abaqus files (*.inp);;Tables (*.csv);;All files (*)",
         )
         if not filename:
             return
         self.open_script_path(Path(filename))
 
     def open_script_path(self, path: Path) -> bool:
-        """Open a .mfs script, or import a JSON model or a file of IQ 100 or Abaqus."""
+        """Open a .mfs script, or import a JSON model or a file of another program."""
         if path.suffix.lower() == ".esw":
             return self._import_iq100_file(path)
         if path.suffix.lower() == ".inp":
             return self._import_abaqus_file(path)
+        if path.suffix.lower() == ".csv":
+            return self._import_table_file(path)
         if path.suffix.lower() == ".json":
             script_path = path.with_suffix(".mfs")
             if script_path.is_file():
@@ -7087,13 +7095,39 @@ class MainWindow(QMainWindow):
         self._show_imported(text, notes, "Abaqus")
         return True
 
-    def _show_imported(self, text: str, notes: list[str], program: str) -> None:
+    def import_table(self) -> bool:
+        """Import a table of nodes and beams as a new model that is not saved yet."""
+        if not self._confirm_discard():
+            return False
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import nodes and beams (m)",
+            str(self._open_start_directory()),
+            "Tables (*.csv *.txt);;All files (*)",
+        )
+        return bool(filename) and self._import_table_file(Path(filename))
+
+    def _import_table_file(self, path: Path) -> bool:
+        try:
+            text, notes = table_commands(path.read_bytes(), path.name)
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.critical(self, "Could not import the table", str(error))
+            return False
+        self._show_imported(text, notes)
+        return True
+
+    def _show_imported(
+        self, text: str, notes: list[str], program: str | None = None
+    ) -> None:
         """Show an imported model that is not saved yet, and what differs."""
         self.current_script = None
         self._new_model = True
         self.script_editor.setPlainText(text)
         self.script_editor.document().setModified(True)
         self.canvas_2d.zoom_to_model()
+        if program is None:
+            QMessageBox.information(self, "Table import", "\n\n".join(notes))
+            return
         notes = [
             *notes,
             f"Compare the results with {program} before you use the model.",

@@ -18,6 +18,7 @@ YYYY-MM-DD HH:mmCEST: Author:      Changes
 2026-12-27 11:20 CET: Claude Opus 5.6: Documents choosing supports on the canvas, zooming to a window, the calculator, and restoring after a crash
 2026-12-27 15:14 CET: Claude Opus 5.6: Documents the exchange of files with Abaqus
 2026-12-29 01:14 CET: Claude Opus 5.6: Documents beams and loads that are switched off
+2026-12-29 01:15 CET: Claude Opus 5.6: Documents the import of nodes and beams from a table
 -->
 
 # MyFEM
@@ -560,8 +561,35 @@ area. Polygons with more than 99 corners are left out, because INCA2 rejects the
 RuckZuck, open or create a system, choose **Datei > Importieren > Struktur aus Textdatei**, click
 where the first node shall be, and right-click to finish. The
 [manual](https://www.ruckzuck.co.at/Download.aspx) of RuckZuck 6 describes this format. It has no
-sections, materials, supports, hinges, or loads, so add them in RuckZuck. MyFEM cannot read or
-write `.rzf` files.
+sections, materials, supports, hinges, or loads, so add them in RuckZuck. MyFEM can
+[read this file again](#import-of-nodes-and-beams-from-a-table), but cannot read or write `.rzf` files.
+
+## Import of nodes and beams from a table
+
+**File > Import > Table of nodes and beams** makes a new model from a `.csv` or `.txt` file, for
+example from a spreadsheet, a survey, or the RuckZuck export:
+
+```text
+Nodes
+name;x;z
+A;0;0
+B;0;-3,5
+C;6;-3,5
+Beams
+name;start;end
+1;A;B
+2;B;C
+```
+
+* Coordinates are in m. `z` points down, as in the x-z view. With the titles `x;y`, the model lies in the
+  x-y plane and `y` points up; `x;y;z` is a 3D model.
+* The titles are optional. Without them, the columns are `x;z`, `name;x;z`, or `name;x;y;z` for
+  nodes, and `start;end` or `name;start;end` for beams. Nodes without names are counted from 1.
+* The second table starts with `Beams`, `Members`, or `Stäbe`. A file with nodes only is fine.
+* Columns are divided by semicolons, tabs, commas, or spaces. With semicolons or tabs, the decimal
+  mark can be a comma or a point, but not both in one file. Lines with `#` are comments.
+* MyFEM reads only nodes and beams. It names the line of everything it cannot read for certain, and nodes
+  that lie at the same place.
 
 ## Relevant combinations for second-order theory
 
